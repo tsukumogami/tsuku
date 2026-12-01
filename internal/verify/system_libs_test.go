@@ -267,7 +267,7 @@ func TestDefaultRegistry_PatternCount(t *testing.T) {
 	// Verify the pattern counts match what the design specifies
 	t.Run("linux soname patterns", func(t *testing.T) {
 		got := len(DefaultRegistry.linuxSonamePatterns)
-		want := 25
+		want := 26
 		if got != want {
 			t.Errorf("len(linuxSonamePatterns) = %d, want %d", got, want)
 		}
@@ -311,7 +311,7 @@ func TestDefaultRegistry_PatternCount(t *testing.T) {
 			len(DefaultRegistry.linuxPathPatterns) +
 			len(DefaultRegistry.darwinPathPatterns) +
 			len(DefaultRegistry.pathVariablePrefixes)
-		want := 54
+		want := 55
 		if total != want {
 			t.Errorf("total patterns = %d, want %d", total, want)
 		}
