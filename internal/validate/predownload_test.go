@@ -82,6 +82,9 @@ func TestPreDownloader_Download_FilenameWithQuery(t *testing.T) {
 }
 
 func TestPreDownloader_Download_HTTPError(t *testing.T) {
+	// 500 and 403 are retried; skip the backoff so the test stays fast.
+	noRetryDelay(t)
+
 	tests := []struct {
 		name       string
 		statusCode int

@@ -140,12 +140,17 @@ func (a *DownloadFileAction) Execute(ctx *ExecutionContext, params map[string]in
 	return nil
 }
 
-// isRetryableStatusCode returns true if the HTTP status code is transient and
+// IsRetryableStatusCode returns true if the HTTP status code is transient and
 // the request should be retried. This includes:
 // - 403 Forbidden: Often caused by rate limiting or bot detection
 // - 429 Too Many Requests: Explicit rate limiting
 // - 5xx Server Errors: Temporary server issues
-func isRetryableStatusCode(statusCode int) bool {
+//
+// Any code of 500 or more counts, including non-standard ones such as the 618
+// that GitHub's release asset host returns when a signed redirect has already
+// expired. The plan-time downloader in internal/validate uses the same rule,
+// so both download paths agree on what is worth retrying.
+func IsRetryableStatusCode(statusCode int) bool {
 	return statusCode == http.StatusForbidden ||
 		statusCode == http.StatusTooManyRequests ||
 		statusCode >= 500
@@ -277,7 +282,7 @@ func downloadFileHTTP(ctx context.Context, downloadURL, destPath string, reporte
 		// Check if error is retryable (contains status code info)
 		// Non-retryable errors (400, 404, etc.) fail immediately
 		if httpErr, ok := err.(*httpStatusError); ok {
-			if !isRetryableStatusCode(httpErr.StatusCode) {
+			if !IsRetryableStatusCode(httpErr.StatusCode) {
 				return err
 			}
 			// Retryable error, continue to next attempt

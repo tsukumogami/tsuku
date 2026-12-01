@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -77,7 +78,7 @@ func (p *PreDownloader) Download(ctx context.Context, url string) (*DownloadResu
 	destPath := filepath.Join(downloadDir, filename)
 
 	// Download with cleanup on failure
-	result, err := p.downloadWithChecksum(ctx, url, destPath)
+	result, err := p.downloadWithRetry(ctx, url, destPath)
 	if err != nil {
 		// Clean up temp directory on failure
 		os.RemoveAll(downloadDir)
@@ -87,7 +88,86 @@ func (p *PreDownloader) Download(ctx context.Context, url string) (*DownloadResu
 	return result, nil
 }
 
-// downloadWithChecksum performs the actual download and computes SHA256 during transfer.
+// preDownloadMaxRetries is how many times a transient failure is retried after
+// the first attempt. It matches the install-time downloader in
+// internal/actions.
+const preDownloadMaxRetries = 3
+
+// preDownloadRetryBaseDelay is the wait before the first retry. Each later
+// retry doubles it: 1s, 2s, 4s. Tests set it to zero.
+var preDownloadRetryBaseDelay = time.Second
+
+// downloadWithRetry calls downloadWithChecksum, retrying transient failures
+// with exponential backoff. Retryable failures are the status codes
+// actions.IsRetryableStatusCode accepts (403, 429 and 5xx) and errors reaching
+// the server or reading its response. Anything else fails at once.
+//
+// Every attempt sends a new request for the original URL, so the client
+// follows any redirect afresh. This matters for GitHub release downloads,
+// which redirect to a signed asset URL whose token can lapse before it is
+// used; the asset host then answers 618, and a new request to the original URL
+// is issued a new token.
+func (p *PreDownloader) downloadWithRetry(ctx context.Context, url, destPath string) (*DownloadResult, error) {
+	var lastErr error
+	for attempt := 0; attempt <= preDownloadMaxRetries; attempt++ {
+		if attempt > 0 {
+			delay := preDownloadRetryBaseDelay * time.Duration(1<<(attempt-1))
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-time.After(delay):
+			}
+		}
+
+		result, err := p.downloadWithChecksum(ctx, url, destPath)
+		if err == nil {
+			return result, nil
+		}
+		lastErr = err
+
+		// Drop whatever the failed attempt left so the next one starts clean.
+		_ = os.Remove(destPath)
+
+		// A canceled context means the caller gave up; don't retry.
+		if ctx.Err() != nil || !isRetryableDownloadError(err) {
+			return nil, err
+		}
+	}
+
+	return nil, fmt.Errorf("download failed after %d retries: %w", preDownloadMaxRetries, lastErr)
+}
+
+// statusError reports a response other than 200 OK.
+type statusError struct {
+	StatusCode int
+	Status     string
+}
+
+func (e *statusError) Error() string {
+	return fmt.Sprintf("bad status: %s", e.Status)
+}
+
+// transientError marks a failure to reach the server or to read its response,
+// which a fresh attempt may not hit.
+type transientError struct {
+	err error
+}
+
+func (e *transientError) Error() string { return e.err.Error() }
+func (e *transientError) Unwrap() error { return e.err }
+
+// isRetryableDownloadError reports whether a failed attempt is worth repeating.
+func isRetryableDownloadError(err error) bool {
+	var se *statusError
+	if errors.As(err, &se) {
+		return actions.IsRetryableStatusCode(se.StatusCode)
+	}
+	var te *transientError
+	return errors.As(err, &te)
+}
+
+// downloadWithChecksum performs a single download attempt and computes SHA256
+// during transfer.
 func (p *PreDownloader) downloadWithChecksum(ctx context.Context, url, destPath string) (*DownloadResult, error) {
 	req, err := http.NewRequestWithContext(ctx, "GET", url, nil)
 	if err != nil {
@@ -99,12 +179,12 @@ func (p *PreDownloader) downloadWithChecksum(ctx context.Context, url, destPath 
 
 	resp, err := p.httpClient.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("failed to download: %w", err)
+		return nil, &transientError{err: fmt.Errorf("failed to download: %w", err)}
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("bad status: %s", resp.Status)
+		return nil, &statusError{StatusCode: resp.StatusCode, Status: resp.Status}
 	}
 
 	// Defense in depth: Reject compressed responses
@@ -129,7 +209,7 @@ func (p *PreDownloader) downloadWithChecksum(ctx context.Context, url, destPath 
 		// Clean up partial file
 		out.Close()
 		os.Remove(destPath)
-		return nil, fmt.Errorf("failed to write file: %w", err)
+		return nil, &transientError{err: fmt.Errorf("failed to write file: %w", err)}
 	}
 
 	// Compute final checksum

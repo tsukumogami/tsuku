@@ -500,7 +500,7 @@ func (a *DownloadAction) downloadFile(ctx context.Context, url, destPath string,
 		// Check if error is retryable (contains status code info)
 		// Non-retryable errors (400, 404, etc.) fail immediately
 		if httpErr, ok := err.(*httpStatusError); ok {
-			if !isRetryableStatusCode(httpErr.StatusCode) {
+			if !IsRetryableStatusCode(httpErr.StatusCode) {
 				return err
 			}
 			// Retryable error, continue to next attempt
