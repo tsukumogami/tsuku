@@ -53,7 +53,11 @@ trap 'rm -rf "$workdir"' EXIT
 
 base="https://github.com/${repo}/releases/download/v${version}"
 
-curl -fsSL --retry 3 -o "$workdir/checksums.txt" "$base/checksums.txt"
+# Release downloads redirect to a signed, short-lived asset URL. GitHub sometimes
+# hands out one that has already expired, and the asset host answers 618, which
+# plain --retry doesn't cover. --retry-all-errors retries it, and each retry starts
+# again from the github.com URL, so it gets a fresh redirect.
+curl -fsSL --retry 3 --retry-all-errors --retry-delay 2 -o "$workdir/checksums.txt" "$base/checksums.txt"
 list_sha="$(sha256_of "$workdir/checksums.txt")"
 if [ "$list_sha" != "$expected_list_sha" ]; then
   echo "::error::setup-tsuku: checksums.txt for v${version} has sha256 ${list_sha}, expected ${expected_list_sha}. Nothing was installed."
@@ -70,7 +74,7 @@ if [ -z "$matches" ] || [ "$(printf '%s\n' "$matches" | wc -l | tr -d ' ')" != "
 fi
 expected_bin_sha="$matches"
 
-curl -fsSL --retry 3 -o "$workdir/tsuku" "$base/$asset"
+curl -fsSL --retry 3 --retry-all-errors --retry-delay 2 -o "$workdir/tsuku" "$base/$asset"
 bin_sha="$(sha256_of "$workdir/tsuku")"
 if [ "$bin_sha" != "$expected_bin_sha" ]; then
   echo "::error::setup-tsuku: ${asset} v${version} has sha256 ${bin_sha}, checksums.txt says ${expected_bin_sha}. Nothing was installed."
