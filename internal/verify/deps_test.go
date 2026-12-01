@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 
 	"fmt"
@@ -818,6 +819,17 @@ func TestValidateDependencies_Integration_RealBinary_SystemLibs(t *testing.T) {
 		if r.Soname == "libc.so.6" {
 			hasLibc = true
 		}
+	}
+
+	// Name every dependency with its classification, so a failure on a new
+	// runner image shows the whole list the binary links, not only the
+	// dependency that broke.
+	if t.Failed() {
+		var deps strings.Builder
+		for _, r := range results {
+			fmt.Fprintf(&deps, "\n  %s: category=%v status=%v", r.Soname, r.Category, r.Status)
+		}
+		t.Logf("%s has %d dependencies:%s", binaryPath, len(results), deps.String())
 	}
 
 	if len(results) > 0 && !hasLibc {

@@ -39,6 +39,10 @@ func TestSystemLibraryRegistry_IsSystemLibrary_LinuxSonames(t *testing.T) {
 		{"libatomic.so.1", "libatomic.so.1", true},
 		{"libgomp.so.1", "libgomp.so.1", true},
 
+		// Base-system libraries distribution coreutils links
+		// (ubuntu-26.04's /bin/ls links libsystemd.so.0)
+		{"libsystemd.so.0", "libsystemd.so.0", true},
+
 		// Non-system libraries
 		{"libssl.so.3", "libssl.so.3", false},
 		{"libcrypto.so.3", "libcrypto.so.3", false},
