@@ -481,9 +481,9 @@ func TestIsRetryableStatusCode(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := isRetryableStatusCode(tt.statusCode)
+			got := IsRetryableStatusCode(tt.statusCode)
 			if got != tt.wantRetry {
-				t.Errorf("isRetryableStatusCode(%d) = %v, want %v", tt.statusCode, got, tt.wantRetry)
+				t.Errorf("IsRetryableStatusCode(%d) = %v, want %v", tt.statusCode, got, tt.wantRetry)
 			}
 		})
 	}
@@ -532,13 +532,13 @@ func TestDownloadAction_NonRetryableErrorFailsImmediately(t *testing.T) {
 	// The TLS cert will fail, but we can test the error type logic
 	// by checking httpStatusError behavior
 	err := &httpStatusError{StatusCode: 404, Status: "404 Not Found"}
-	if isRetryableStatusCode(err.StatusCode) {
+	if IsRetryableStatusCode(err.StatusCode) {
 		t.Error("404 should not be retryable")
 	}
 
 	// Test that a 400-level error fails immediately (via error type check)
 	err400 := &httpStatusError{StatusCode: 400, Status: "400 Bad Request"}
-	if isRetryableStatusCode(err400.StatusCode) {
+	if IsRetryableStatusCode(err400.StatusCode) {
 		t.Error("400 should not be retryable")
 	}
 
