@@ -39,6 +39,10 @@ func TestSystemLibraryRegistry_IsSystemLibrary_LinuxSonames(t *testing.T) {
 		{"libatomic.so.1", "libatomic.so.1", true},
 		{"libgomp.so.1", "libgomp.so.1", true},
 
+		// Base-system libraries distribution coreutils links
+		// (ubuntu-26.04's /bin/ls links libsystemd.so.0)
+		{"libsystemd.so.0", "libsystemd.so.0", true},
+
 		// Non-system libraries
 		{"libssl.so.3", "libssl.so.3", false},
 		{"libcrypto.so.3", "libcrypto.so.3", false},
@@ -263,7 +267,7 @@ func TestDefaultRegistry_PatternCount(t *testing.T) {
 	// Verify the pattern counts match what the design specifies
 	t.Run("linux soname patterns", func(t *testing.T) {
 		got := len(DefaultRegistry.linuxSonamePatterns)
-		want := 25
+		want := 26
 		if got != want {
 			t.Errorf("len(linuxSonamePatterns) = %d, want %d", got, want)
 		}
@@ -307,7 +311,7 @@ func TestDefaultRegistry_PatternCount(t *testing.T) {
 			len(DefaultRegistry.linuxPathPatterns) +
 			len(DefaultRegistry.darwinPathPatterns) +
 			len(DefaultRegistry.pathVariablePrefixes)
-		want := 54
+		want := 55
 		if total != want {
 			t.Errorf("total patterns = %d, want %d", total, want)
 		}

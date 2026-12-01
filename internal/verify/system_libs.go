@@ -26,10 +26,10 @@ type SystemLibraryRegistry struct {
 	pathVariablePrefixes []string
 }
 
-// DefaultRegistry is the default system library registry with 54 patterns
+// DefaultRegistry is the default system library registry with 55 patterns
 // covering Linux and macOS system libraries.
 var DefaultRegistry = &SystemLibraryRegistry{
-	// Linux soname patterns (25 patterns)
+	// Linux soname patterns (26 patterns)
 	// These match libraries that are part of the base Linux system.
 	linuxSonamePatterns: []string{
 		// Virtual dynamic shared objects (kernel-provided, no files on disk)
@@ -68,6 +68,11 @@ var DefaultRegistry = &SystemLibraryRegistry{
 		"libcap.so",     // POSIX capabilities library
 		"libcap-ng.so",  // Capabilities library (alternate implementation)
 		"libaudit.so",   // Linux Audit library
+
+		// Init system libraries
+		// libsystemd ships with systemd itself, so it's on every systemd
+		// distribution and tsuku never provides it. Ubuntu 26.04's ls links it.
+		"libsystemd.so", // systemd client library (journal, sd-bus, login sessions)
 	},
 
 	// macOS library patterns (10 patterns)
