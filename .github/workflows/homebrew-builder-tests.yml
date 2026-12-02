@@ -14,10 +14,13 @@ on:
       - 'internal/actions/homebrew*.go'
       - '.github/workflows/homebrew-builder-tests.yml'
 
+# Both jobs are macOS-only and skip pull requests: hosted macOS runners are
+# scarce and PR legs queue. They run on push to main, on the same paths.
 jobs:
   # Run Homebrew builder unit tests on macOS
   macos-unit-tests:
     name: macOS Unit Tests
+    if: github.event_name != 'pull_request'
     runs-on: macos-latest
     steps:
       - name: Checkout code
@@ -38,6 +41,7 @@ jobs:
   # Integration test: install a Homebrew bottle on macOS
   macos-integration:
     name: macOS Homebrew Integration
+    if: github.event_name != 'pull_request'
     runs-on: macos-latest
     steps:
       - name: Checkout code

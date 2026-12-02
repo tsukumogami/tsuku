@@ -14,9 +14,22 @@ name: tsuku-llm Build
 # (test.yml's LLM job is Linux-only and its paths filter skips tsuku-llm/**).
 # So a runner image change that broke the build, like Homebrew's OpenSSL 4
 # landing on macos-latest (#2757), surfaced only as a half-published release.
+#
+# The macOS legs skip pull requests: hosted macOS runners are scarce and PR
+# macOS legs queue. They run once per merge to main instead (the push trigger,
+# on the same paths as pull_request), so a macOS build break still shows up on
+# main before a release tag, just not on the PR itself.
 
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    # Must match the pull_request paths below.
+    paths:
+      - 'tsuku-llm/**'
+      - 'proto/**'
+      - '.github/workflows/llm-build.yml'
+      - '.github/workflows/release.yml'
   pull_request:
     branches: [main]
     paths:
@@ -27,36 +40,50 @@ on:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  # Only pull request runs cancel each other. A push to main doesn't cancel
+  # the previous merge's run, so each merge keeps its macOS build.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
 
 jobs:
+  # The build matrix, minus the macOS legs on a pull request. A matrix include
+  # list can't be filtered by an expression, so this job emits it.
+  platforms:
+    name: Pick platforms
+    runs-on: ubuntu-latest
+    outputs:
+      include: ${{ steps.pick.outputs.include }}
+    steps:
+      - name: Pick platforms
+        id: pick
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          ALL='[
+            {"platform": "darwin-arm64",       "runner": "macos-latest",     "backend": "metal"},
+            {"platform": "darwin-amd64",       "runner": "macos-15-intel",   "backend": "metal"},
+            {"platform": "linux-amd64-cuda",   "runner": "ubuntu-22.04",     "backend": "cuda"},
+            {"platform": "linux-amd64-vulkan", "runner": "ubuntu-22.04",     "backend": "vulkan"},
+            {"platform": "linux-arm64-cuda",   "runner": "ubuntu-24.04-arm", "backend": "cuda"},
+            {"platform": "linux-arm64-vulkan", "runner": "ubuntu-24.04-arm", "backend": "vulkan"}
+          ]'
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            INCLUDE=$(jq -c 'map(select(.runner | startswith("macos") | not))' <<< "$ALL")
+          else
+            INCLUDE=$(jq -c . <<< "$ALL")
+          fi
+          echo "$INCLUDE" | jq -r '.[].platform'
+          echo "include=$INCLUDE" >> "$GITHUB_OUTPUT"
+
   build-llm:
     name: "Build tsuku-llm (${{ matrix.platform }})"
+    needs: platforms
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - platform: darwin-arm64
-            runner: macos-latest
-            backend: metal
-          - platform: darwin-amd64
-            runner: macos-15-intel
-            backend: metal
-          - platform: linux-amd64-cuda
-            runner: ubuntu-22.04
-            backend: cuda
-          - platform: linux-amd64-vulkan
-            runner: ubuntu-22.04
-            backend: vulkan
-          - platform: linux-arm64-cuda
-            runner: ubuntu-24.04-arm
-            backend: cuda
-          - platform: linux-arm64-vulkan
-            runner: ubuntu-24.04-arm
-            backend: vulkan
+        include: ${{ fromJSON(needs.platforms.outputs.include) }}
     runs-on: ${{ matrix.runner }}
     steps:
       - name: Checkout

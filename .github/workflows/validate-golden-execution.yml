@@ -1,6 +1,21 @@
 name: Validate Golden Files (Execution)
 
+# The macOS job skips pull requests: hosted macOS runners are scarce and PR
+# macOS legs queue. It runs once per merge to main instead (the push trigger
+# below, on the same paths as pull_request), so a golden file that breaks on
+# macOS shows up on main rather than on the PR.
+
 on:
+  push:
+    branches: [main]
+    # Must match the pull_request paths below.
+    paths:
+      - 'testdata/golden/plans/embedded/**/*.json'
+      - 'recipes/**/*.toml'
+      - 'testdata/golden/execution-exclusions.json'
+      - 'scripts/validate-golden.sh'
+      - 'scripts/regenerate-golden.sh'
+      - '.github/workflows/validate-golden-execution.yml'
   pull_request:
     branches: [main]
     paths:
@@ -83,7 +98,30 @@ jobs:
 
       - name: Build execution matrix
         id: build-matrix
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
         run: |
+          # What to diff against. A pull request (or a dispatch) compares with
+          # main: RANGE uses the merge base, BASE_REF the tip. A push to main
+          # compares with the commit main pointed at before the push. GitHub
+          # sends an all-zero before sha when there is no such commit, and after
+          # a force-push the old commit may not be in the clone; both fall back
+          # to the pushed commit alone.
+          if [ "$EVENT_NAME" != "push" ]; then
+            RANGE="origin/main...HEAD"
+            BASE_REF="origin/main"
+          elif [ -n "$BEFORE" ] && [ "$BEFORE" != "0000000000000000000000000000000000000000" ] \
+            && git cat-file -e "${BEFORE}^{commit}" 2>/dev/null; then
+            RANGE="${BEFORE}..HEAD"
+            BASE_REF="$BEFORE"
+          else
+            echo "::notice::No usable before sha ('${BEFORE}'); diffing the pushed commit alone."
+            RANGE="HEAD^..HEAD"
+            BASE_REF="HEAD^"
+          fi
+          echo "Diff range: $RANGE"
+
           EXCLUSIONS_FILE="testdata/golden/exclusions.json"
           EXECUTION_EXCLUSIONS_FILE="testdata/golden/execution-exclusions.json"
 
@@ -126,17 +164,17 @@ jobs:
 
           # Get list of changed embedded golden files (exclude deleted files)
           # Note: Registry golden files are now in R2, not git
-          CHANGED_EMBEDDED=$(git diff --name-only --diff-filter=d origin/main...HEAD -- 'testdata/golden/plans/embedded/**/*.json')
+          CHANGED_EMBEDDED=$(git diff --name-only --diff-filter=d "$RANGE" -- 'testdata/golden/plans/embedded/**/*.json')
 
           # Get list of changed registry recipes (for R2-based execution)
-          CHANGED_REGISTRY_RECIPES=$(git diff --name-only --diff-filter=d origin/main...HEAD -- 'recipes/**/*.toml')
+          CHANGED_REGISTRY_RECIPES=$(git diff --name-only --diff-filter=d "$RANGE" -- 'recipes/**/*.toml')
 
           # Check if exclusions file changed - if so, find re-enabled recipes
           REENABLED_RECIPES=""
-          if git diff --name-only origin/main...HEAD -- 'testdata/golden/execution-exclusions.json' | grep -q .; then
+          if git diff --name-only "$RANGE" -- 'testdata/golden/execution-exclusions.json' | grep -q .; then
             echo "Exclusions file changed, checking for re-enabled recipes..."
-            # Get recipes that were in main's exclusions but not in current
-            MAIN_EXCLUSIONS=$(git show origin/main:testdata/golden/execution-exclusions.json 2>/dev/null | jq -r '.exclusions[].recipe' | sort -u || true)
+            # Get recipes that were in the base's exclusions but not in current
+            MAIN_EXCLUSIONS=$(git show "${BASE_REF}:testdata/golden/execution-exclusions.json" 2>/dev/null | jq -r '.exclusions[].recipe' | sort -u || true)
             CURRENT_EXCLUSIONS=$(jq -r '.exclusions[].recipe' "$EXECUTION_EXCLUSIONS_FILE" 2>/dev/null | sort -u || true)
 
             # Find recipes removed from exclusions (re-enabled)
@@ -562,11 +600,12 @@ jobs:
           echo "Executing: ${{ matrix.file }}"
           ./tsuku install --plan "${{ matrix.file }}" --force
 
-  # Validate embedded macOS golden files (aggregated into single job)
+  # Validate embedded macOS golden files (aggregated into single job).
+  # Skips pull requests (see the note at the top): runs on push to main.
   validate-macos:
     name: "macOS (darwin-arm64)"
     needs: detect-changes
-    if: needs.detect-changes.outputs.has_macos == 'true'
+    if: github.event_name != 'pull_request' && needs.detect-changes.outputs.has_macos == 'true'
     runs-on: macos-latest
     timeout-minutes: 60
     steps:
