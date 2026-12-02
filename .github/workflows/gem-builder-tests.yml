@@ -75,8 +75,11 @@ jobs:
       - name: Verify bundler works
         run: bundler --version
 
+  # macOS skips pull requests: hosted macOS runners are scarce and PR legs
+  # queue. This job runs on push to main, on the schedule and on dispatch.
   gem-builder-macos:
     name: "Gem Builder: macOS"
+    if: github.event_name != 'pull_request'
     runs-on: macos-latest
     timeout-minutes: 30
 

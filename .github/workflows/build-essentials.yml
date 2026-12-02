@@ -27,6 +27,9 @@ on:
       - 'cmd/tsuku/install_lib.go'
       - 'cmd/tsuku/install_sandbox.go'
       - 'testdata/recipes/*.toml'
+      # Matches the pull_request paths, so the macOS job (which skips PRs)
+      # still runs after a change to any path a PR would have tested.
+      - 'scripts/*.sh'
       - 'test/scripts/verify-*.sh'
       - 'test/scripts/test-*-provisioning.sh'
       - 'test/scripts/test-tls-cacerts.sh'
@@ -315,9 +318,12 @@ jobs:
             exit 1
           fi
 
-  # Aggregated macOS Apple Silicon tests (reduces runner queue pressure)
+  # Aggregated macOS Apple Silicon tests (reduces runner queue pressure).
+  # Skips pull requests: hosted macOS runners are scarce and PR legs queue.
+  # Runs on push to main (same paths as PRs) and on the weekly schedule.
   test-macos-arm64:
     name: "macOS Apple Silicon (arm64)"
+    if: github.event_name != 'pull_request'
     runs-on: macos-15
     timeout-minutes: 90
     steps:

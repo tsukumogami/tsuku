@@ -73,8 +73,11 @@ jobs:
       - name: Verify prettier works
         run: prettier --version
 
+  # macOS skips pull requests: hosted macOS runners are scarce and PR legs
+  # queue. This job runs on push to main, on the schedule and on dispatch.
   npm-builder-macos:
     name: "npm Builder: macOS"
+    if: github.event_name != 'pull_request'
     runs-on: macos-latest
     timeout-minutes: 30
 
