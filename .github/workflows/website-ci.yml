@@ -81,8 +81,11 @@ jobs:
           source "$HOME/.tsuku/env"
           tsuku --version
 
+  # macOS skips pull requests: hosted macOS runners are scarce and PR legs
+  # queue. This job runs on push to main, on the same paths.
   install-macos:
     name: Install (macOS)
+    if: github.event_name != 'pull_request'
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
