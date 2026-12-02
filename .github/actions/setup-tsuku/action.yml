@@ -8,13 +8,13 @@ inputs:
     description: >
       tsuku release to install. Change it only together with checksums-sha256.
     required: false
-    default: '0.15.2'
+    default: '0.15.6'
   checksums-sha256:
     description: >
       sha256 of the checksums.txt published with that release. The binary is
       checked against its line in this file, so this one value pins every platform.
     required: false
-    default: '1dadbf2bddc4788c0a5198eb642695f173bd5590b77d837da14a60893ae927d5'
+    default: '241c63acf32b6f175e8980b0bc211a72640e821b8638ab0415b4334bfe9f830c'
 
 runs:
   using: composite
