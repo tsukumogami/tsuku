@@ -7,20 +7,28 @@ on:
       - 'internal/builders/homebrew*.go'
       - 'internal/actions/homebrew*.go'
       - '.github/workflows/homebrew-builder-tests.yml'
+  # ready_for_review starts the macOS jobs when a draft is marked ready.
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     branches: [main]
     paths:
       - 'internal/builders/homebrew*.go'
       - 'internal/actions/homebrew*.go'
       - '.github/workflows/homebrew-builder-tests.yml'
 
-# Both jobs are macOS-only and skip pull requests: hosted macOS runners are
-# scarce and PR legs queue. They run on push to main, on the same paths.
+# Both jobs are macOS-only. They run on a ready pull request and on push to
+# main, on the same paths; a draft pull request skips them.
+concurrency:
+  # A newer push to a pull request cancels its older run, macOS jobs included.
+  # Push, schedule and dispatch runs each get their own group, so they are never cancelled.
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   # Run Homebrew builder unit tests on macOS
   macos-unit-tests:
     name: macOS Unit Tests
-    if: github.event_name != 'pull_request'
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     runs-on: macos-latest
     steps:
       - name: Checkout code
@@ -41,7 +49,7 @@ jobs:
   # Integration test: install a Homebrew bottle on macOS
   macos-integration:
     name: macOS Homebrew Integration
-    if: github.event_name != 'pull_request'
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     runs-on: macos-latest
     steps:
       - name: Checkout code
