@@ -1,9 +1,9 @@
 name: Validate Golden Files (Execution)
 
-# The macOS job skips pull requests: hosted macOS runners are scarce and PR
-# macOS legs queue. It runs once per merge to main instead (the push trigger
-# below, on the same paths as pull_request), so a golden file that breaks on
-# macOS shows up on main rather than on the PR.
+# The macOS job runs on a ready pull request and on push to main (the push
+# trigger below, on the same paths as pull_request); a draft pull request
+# skips it. A golden file that breaks on macOS shows up on the PR once it is
+# ready for review.
 
 on:
   push:
@@ -16,7 +16,9 @@ on:
       - 'scripts/validate-golden.sh'
       - 'scripts/regenerate-golden.sh'
       - '.github/workflows/validate-golden-execution.yml'
+  # ready_for_review starts the macOS job when a draft is marked ready.
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     branches: [main]
     paths:
       # Embedded golden files (still in git)
@@ -29,6 +31,12 @@ on:
       - 'scripts/regenerate-golden.sh'
       - '.github/workflows/validate-golden-execution.yml'
   workflow_dispatch:
+
+concurrency:
+  # A newer push to a pull request cancels its older run, macOS jobs included.
+  # Push, schedule and dispatch runs each get their own group, so they are never cancelled.
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   # Check R2 availability for registry recipe execution validation
@@ -601,11 +609,12 @@ jobs:
           ./tsuku install --plan "${{ matrix.file }}" --force
 
   # Validate embedded macOS golden files (aggregated into single job).
-  # Skips pull requests (see the note at the top): runs on push to main.
+  # Runs on a ready pull request, on push to main and on dispatch; a draft
+  # pull request skips it (see the note at the top).
   validate-macos:
     name: "macOS (darwin-arm64)"
     needs: detect-changes
-    if: github.event_name != 'pull_request' && needs.detect-changes.outputs.has_macos == 'true'
+    if: (github.event_name != 'pull_request' || github.event.pull_request.draft == false) && needs.detect-changes.outputs.has_macos == 'true'
     runs-on: macos-latest
     timeout-minutes: 60
     steps:

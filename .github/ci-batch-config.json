@@ -2,7 +2,8 @@
   "batch_sizes": {
     "test-recipe": {
       "linux": {"default": {"max": 20, "min_batches": 5}, "rust": 3},
-      "darwin": 20
+      "darwin": 20,
+      "darwin_arm64": 2
     },
     "validate-golden-recipes": {
       "default": 20
