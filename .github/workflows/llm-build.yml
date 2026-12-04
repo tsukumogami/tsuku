@@ -15,10 +15,10 @@ name: tsuku-llm Build
 # So a runner image change that broke the build, like Homebrew's OpenSSL 4
 # landing on macos-latest (#2757), surfaced only as a half-published release.
 #
-# The macOS legs skip pull requests: hosted macOS runners are scarce and PR
-# macOS legs queue. They run once per merge to main instead (the push trigger,
-# on the same paths as pull_request), so a macOS build break still shows up on
-# main before a release tag, just not on the PR itself.
+# A ready pull request builds darwin-arm64 along with the Linux legs, so a macOS
+# build break shows up on the PR. A draft builds the Linux legs only.
+# darwin-amd64 builds on push to main (same paths as pull_request) and on
+# dispatch, before a release tag.
 
 on:
   workflow_dispatch:
@@ -30,7 +30,9 @@ on:
       - 'proto/**'
       - '.github/workflows/llm-build.yml'
       - '.github/workflows/release.yml'
+  # ready_for_review starts the darwin-arm64 leg when a draft is marked ready.
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     branches: [main]
     paths:
       - 'tsuku-llm/**'
@@ -39,17 +41,19 @@ on:
       - '.github/workflows/release.yml'
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  # Only pull request runs cancel each other. A push to main doesn't cancel
-  # the previous merge's run, so each merge keeps its macOS build.
+  # A newer push to a pull request cancels its older run, macOS jobs included.
+  # Push, schedule and dispatch runs each get their own group, so they are never
+  # cancelled or held pending: each merge keeps its macOS build.
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
 
 jobs:
-  # The build matrix, minus the macOS legs on a pull request. A matrix include
-  # list can't be filtered by an expression, so this job emits it.
+  # The build matrix: every leg on push and dispatch, the Linux legs and
+  # darwin-arm64 on a ready pull request, the Linux legs alone on a draft. A
+  # matrix include list can't be filtered by an expression, so this job emits it.
   platforms:
     name: Pick platforms
     runs-on: ubuntu-latest
@@ -60,6 +64,7 @@ jobs:
         id: pick
         env:
           EVENT_NAME: ${{ github.event_name }}
+          DRAFT: ${{ github.event.pull_request.draft == true }}
         run: |
           ALL='[
             {"platform": "darwin-arm64",       "runner": "macos-latest",     "backend": "metal"},
@@ -69,8 +74,10 @@ jobs:
             {"platform": "linux-arm64-cuda",   "runner": "ubuntu-24.04-arm", "backend": "cuda"},
             {"platform": "linux-arm64-vulkan", "runner": "ubuntu-24.04-arm", "backend": "vulkan"}
           ]'
-          if [ "$EVENT_NAME" = "pull_request" ]; then
+          if [ "$EVENT_NAME" = "pull_request" ] && [ "$DRAFT" = "true" ]; then
             INCLUDE=$(jq -c 'map(select(.runner | startswith("macos") | not))' <<< "$ALL")
+          elif [ "$EVENT_NAME" = "pull_request" ]; then
+            INCLUDE=$(jq -c 'map(select(.platform != "darwin-amd64"))' <<< "$ALL")
           else
             INCLUDE=$(jq -c . <<< "$ALL")
           fi
