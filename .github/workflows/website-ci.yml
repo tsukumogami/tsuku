@@ -9,7 +9,9 @@ on:
       - 'internal/dashboard/**'
       - 'scripts/check-pipeline-links.sh'
       - '.github/workflows/website-ci.yml'
+  # ready_for_review starts the macOS job when a draft is marked ready.
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     branches: [main]
     paths:
       - 'website/install.sh'
@@ -17,6 +19,12 @@ on:
       - 'internal/dashboard/**'
       - 'scripts/check-pipeline-links.sh'
       - '.github/workflows/website-ci.yml'
+
+concurrency:
+  # A newer push to a pull request cancels its older run, macOS jobs included.
+  # Push, schedule and dispatch runs each get their own group, so they are never cancelled.
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   shellcheck:
@@ -81,11 +89,11 @@ jobs:
           source "$HOME/.tsuku/env"
           tsuku --version
 
-  # macOS skips pull requests: hosted macOS runners are scarce and PR legs
-  # queue. This job runs on push to main, on the same paths.
+  # Runs on a ready pull request and on push to main, on the same paths; a
+  # draft pull request skips it.
   install-macos:
     name: Install (macOS)
-    if: github.event_name != 'pull_request'
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
