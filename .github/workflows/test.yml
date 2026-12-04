@@ -40,6 +40,12 @@ on:
     # Run nightly at 00:00 UTC for recipe validation
     - cron: '0 0 * * *'
 
+concurrency:
+  # A newer push to a pull request cancels its older run, macOS jobs included.
+  # Push, schedule and dispatch runs each get their own group, so they are never cancelled.
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   unit-tests:
     name: Unit Tests
@@ -187,10 +193,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # A pull request gets the Linux leg only: hosted macOS runners are
-        # scarce and PR macOS legs queue. The macOS leg runs on push to main
-        # (same paths as PRs), on the nightly schedule and on dispatch.
-        os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest"]' || '["ubuntu-latest", "macos-latest"]') }}
+        # A draft pull request gets the Linux leg only. A ready pull request,
+        # a push to main and the schedule get both legs.
+        os: ${{ fromJSON((github.event_name == 'pull_request' && github.event.pull_request.draft) && '["ubuntu-latest"]' || '["ubuntu-latest", "macos-latest"]') }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
@@ -435,12 +440,13 @@ jobs:
         id: matrix
         env:
           PULL_REQUEST: ${{ github.event_name == 'pull_request' }}
+          DRAFT: ${{ github.event.pull_request.draft == true }}
         run: |
           LINUX=$(jq -c '[.ci.linux[] as $id | {id: $id, tool: .tests[$id].tool, desc: .tests[$id].desc, recipe: .tests[$id].recipe}]' test-matrix.json)
-          # A pull request runs no macOS integration tests: hosted macOS runners
-          # are scarce and PR macOS legs queue. integration-macos skips on the
-          # empty list and runs on push to main and on the nightly schedule.
-          if [ "$PULL_REQUEST" = "true" ]; then
+          # A draft pull request runs no macOS integration tests. integration-macos
+          # skips on the empty list. A ready pull request, a push to main and the
+          # schedule get the full macOS list.
+          if [ "$PULL_REQUEST" = "true" ] && [ "$DRAFT" = "true" ]; then
             MACOS='[]'
           else
             MACOS=$(jq -c '[.ci.macos[] as $id | {id: $id, tool: .tests[$id].tool, desc: .tests[$id].desc, recipe: .tests[$id].recipe}]' test-matrix.json)
@@ -579,13 +585,18 @@ jobs:
 
           echo "All Linux integration tests passed"
 
-  # macOS integration tests (aggregated into single job to reduce runner queue pressure)
+  # macOS integration tests, sliced into 3 shards so each finishes within the
+  # Linux jobs' time. Shard membership is computed at run time from the same list.
   integration-macos:
-    name: "macOS (darwin-arm64)"
+    name: "macOS (darwin-arm64, ${{ matrix.shard }} of 3)"
     needs: matrix
     # Run when code files or recipes changed (skip for docs-only changes), and
-    # skip on an empty list, which is what a pull request gets
+    # skip on an empty list, which is what a draft pull request gets
     if: ${{ (needs.matrix.outputs.code == 'true' || needs.matrix.outputs.recipes == 'true') && needs.matrix.outputs.macos != '[]' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     runs-on: macos-latest
     timeout-minutes: 60
     steps:
@@ -606,9 +617,21 @@ jobs:
           TSUKU_REGISTRY_URL: https://raw.githubusercontent.com/${{ github.repository }}/${{ github.head_ref || github.ref_name }}
         run: |
           FAILED=()
-          TESTS='${{ needs.matrix.outputs.macos }}'
+          ALL_TESTS='${{ needs.matrix.outputs.macos }}'
           CACHE_DIR="${{ runner.temp }}/tsuku-cache/downloads"
           mkdir -p "$CACHE_DIR"
+
+          # Take this shard's share: sort by id (LC_ALL=C), keep item i (0-based)
+          # when i % 3 == shard - 1.
+          SHARD=${{ matrix.shard }}
+          TOTAL=$(echo "$ALL_TESTS" | jq 'length')
+          TESTS=$(echo "$ALL_TESTS" | LC_ALL=C jq -c --argjson s "$SHARD" 'sort_by(.id) | to_entries | map(select(.key % 3 == ($s - 1)) | .value)')
+          MINE=$(echo "$TESTS" | jq 'length')
+          echo "shard $SHARD of 3 runs $MINE of $TOTAL"
+          if [ "$MINE" -eq 0 ] && [ "$TOTAL" -gt 0 ]; then
+            echo "::error::shard $SHARD of 3 got no tests out of $TOTAL"
+            exit 1
+          fi
 
           # Use while loop with process substitution to handle JSON objects with spaces
           while IFS= read -r item; do
