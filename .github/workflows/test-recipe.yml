@@ -7,12 +7,13 @@
 #
 # Triggers:
 #   - workflow_dispatch: manually test a recipe by name
-#   - pull_request: auto-detect changed recipes in the PR (Linux lanes only)
+#   - pull_request: auto-detect changed recipes in the PR (Linux lanes, plus
+#     macOS arm64 once the PR is ready for review)
 #   - push to main: auto-detect recipes changed by the push (all lanes)
 #
-# The macOS lanes skip pull requests: hosted macOS runners are scarce and PR
-# macOS legs queue. They run once per merge to main instead, so a recipe that
-# breaks on macOS shows up on main rather than on the PR.
+# A draft pull request runs the Linux lanes only. A ready pull request also
+# runs macOS arm64, so a recipe that breaks there shows up on the PR. macOS
+# x86_64 runs on push to main and dispatch only.
 #
 # The build job also fails the run if it would have tested nothing: if the
 # diff holds recipe files that detection missed, or if detected recipes
@@ -35,6 +36,8 @@ on:
       - "internal/recipe/recipes/**/*.toml"
       - ".github/workflows/test-recipe.yml"
   pull_request:
+    # ready_for_review starts the macOS arm64 lane when a draft is marked ready.
+    types: [opened, synchronize, reopened, ready_for_review]
     # Adding a recipe location here is not enough, and nothing enforces the
     # rest. The same location has to be added to the detect step's git
     # pathspec and to the cross-check step's grep in the `build` job (search
@@ -67,6 +70,9 @@ jobs:
       darwin_batches: ${{ steps.batch.outputs.darwin_batches }}
       has_darwin_batches: ${{ steps.batch.outputs.has_darwin_batches }}
       darwin_batch_count: ${{ steps.batch.outputs.darwin_batch_count }}
+      darwin_arm64_batches: ${{ steps.batch.outputs.darwin_arm64_batches }}
+      has_darwin_arm64_batches: ${{ steps.batch.outputs.has_darwin_arm64_batches }}
+      darwin_arm64_batch_count: ${{ steps.batch.outputs.darwin_arm64_batch_count }}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
         with:
@@ -276,6 +282,9 @@ jobs:
             echo "darwin_batches=[]" >> "$GITHUB_OUTPUT"
             echo "has_darwin_batches=false" >> "$GITHUB_OUTPUT"
             echo "darwin_batch_count=0" >> "$GITHUB_OUTPUT"
+            echo "darwin_arm64_batches=[]" >> "$GITHUB_OUTPUT"
+            echo "has_darwin_arm64_batches=false" >> "$GITHUB_OUTPUT"
+            echo "darwin_arm64_batch_count=0" >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
@@ -286,13 +295,19 @@ jobs:
           #     a number (fixed size) or {"max": N, "min_batches": M} for
           #     dynamic sizing: batch_size = min(max, ceil(count/min_batches))
           LINUX_BATCH_CONFIG='5'
+          # darwin sizes the macOS x86_64 batches, which run on push only.
+          # darwin_arm64 sizes the macOS arm64 batches, which also run on a
+          # ready pull request, so it is small enough for each batch to finish
+          # within a pull request's Linux jobs.
           DARWIN_BATCH_SIZE=20
+          DARWIN_ARM64_BATCH_SIZE=2
           if [ -f .github/ci-batch-config.json ]; then
             LINUX_BATCH_CONFIG=$(jq -c '.batch_sizes["test-recipe"].linux // 5' .github/ci-batch-config.json)
             DARWIN_BATCH_SIZE=$(jq -r '.batch_sizes["test-recipe"].darwin // 20' .github/ci-batch-config.json)
+            DARWIN_ARM64_BATCH_SIZE=$(jq -r '.batch_sizes["test-recipe"].darwin_arm64 // 2' .github/ci-batch-config.json)
           fi
           echo "Linux batch config: $LINUX_BATCH_CONFIG"
-          echo "Darwin batch size: $DARWIN_BATCH_SIZE"
+          echo "Darwin batch size: $DARWIN_BATCH_SIZE (x86_64), $DARWIN_ARM64_BATCH_SIZE (arm64)"
 
           # Sort by ecosystem so same-ecosystem recipes land in the same batch,
           # enabling foundation image reuse within each batch job.
@@ -340,7 +355,7 @@ jobs:
 
           echo "Generated $LINUX_BATCH_COUNT Linux batch(es)"
 
-          # Split recipes into Darwin batches (larger batch size since macOS runners are more expensive)
+          # Split recipes into Darwin x86_64 batches (larger batch size: these run on push only)
           DARWIN_BATCHES=$(echo "$RECIPES" | jq -c --argjson bs "$DARWIN_BATCH_SIZE" '
             . as $all |
             [range(0; length; $bs)] |
@@ -358,16 +373,35 @@ jobs:
             echo "has_darwin_batches=false" >> "$GITHUB_OUTPUT"
           fi
 
-          echo "Generated $DARWIN_BATCH_COUNT Darwin batch(es) of up to $DARWIN_BATCH_SIZE recipes"
+          echo "Generated $DARWIN_BATCH_COUNT Darwin x86_64 batch(es) of up to $DARWIN_BATCH_SIZE recipes"
+
+          DARWIN_ARM64_BATCHES=$(echo "$RECIPES" | jq -c --argjson bs "$DARWIN_ARM64_BATCH_SIZE" '
+            . as $all |
+            [range(0; length; $bs)] |
+            to_entries |
+            map({batch_id: (.key + 1), recipes: $all[.value:.value + $bs]})
+          ')
+
+          echo "darwin_arm64_batches=$DARWIN_ARM64_BATCHES" >> "$GITHUB_OUTPUT"
+
+          DARWIN_ARM64_BATCH_COUNT=$(echo "$DARWIN_ARM64_BATCHES" | jq 'length')
+          echo "darwin_arm64_batch_count=$DARWIN_ARM64_BATCH_COUNT" >> "$GITHUB_OUTPUT"
+          if [ "$DARWIN_ARM64_BATCH_COUNT" -gt 0 ]; then
+            echo "has_darwin_arm64_batches=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_darwin_arm64_batches=false" >> "$GITHUB_OUTPUT"
+          fi
+
+          echo "Generated $DARWIN_ARM64_BATCH_COUNT Darwin arm64 batch(es) of up to $DARWIN_ARM64_BATCH_SIZE recipes"
 
           # Batching is the second way this workflow can go green having tested
           # nothing. The platform lanes gate on has_*_batches, not on
           # has_recipes, so a recipe list that survives detection and then
           # collapses to zero batches skips every lane just as quietly as an
           # empty detection did. Recipes in, no batches out is always a bug.
-          if [ "$LINUX_BATCH_COUNT" -eq 0 ] || [ "$DARWIN_BATCH_COUNT" -eq 0 ]; then
+          if [ "$LINUX_BATCH_COUNT" -eq 0 ] || [ "$DARWIN_BATCH_COUNT" -eq 0 ] || [ "$DARWIN_ARM64_BATCH_COUNT" -eq 0 ]; then
             RECIPE_COUNT=$(echo "$RECIPES" | jq 'length')
-            echo "::error::$RECIPE_COUNT recipe(s) were detected but batching produced $LINUX_BATCH_COUNT Linux and $DARWIN_BATCH_COUNT Darwin batch(es)."
+            echo "::error::$RECIPE_COUNT recipe(s) were detected but batching produced $LINUX_BATCH_COUNT Linux, $DARWIN_BATCH_COUNT Darwin x86_64 and $DARWIN_ARM64_BATCH_COUNT Darwin arm64 batch(es)."
             echo "The platform lanes gate on the batch counts, not on has_recipes, so"
             echo "this would skip every lane and report green. The cause is almost"
             echo "certainly a zero batch size reaching jq: check .github/ci-batch-config.json"
@@ -725,19 +759,20 @@ jobs:
           if-no-files-found: ignore
 
   # macOS arm64: native runner test.
-  # Recipes are split into batches (one job per batch) to stay within the timeout.
-  # macOS batches are larger than Linux since there are no family variants.
-  # Skips pull requests (see the header): runs on push to main and dispatch.
+  # Recipes are split into batches of darwin_arm64 recipes (one job per batch),
+  # small enough that each batch finishes within a pull request's Linux jobs.
+  # Runs on a ready pull request, on push to main and on dispatch; a draft
+  # pull request skips it (see the header).
   test-darwin-arm64:
-    name: "macOS arm64 (batch ${{ matrix.batch.batch_id }}/${{ needs.build.outputs.darwin_batch_count }})"
+    name: "macOS arm64 (batch ${{ matrix.batch.batch_id }}/${{ needs.build.outputs.darwin_arm64_batch_count }})"
     needs: build
-    if: github.event_name != 'pull_request' && needs.build.outputs.has_darwin_batches == 'true'
+    if: (github.event_name != 'pull_request' || github.event.pull_request.draft == false) && needs.build.outputs.has_darwin_arm64_batches == 'true'
     runs-on: macos-15
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        batch: ${{ fromJson(needs.build.outputs.darwin_batches) }}
+        batch: ${{ fromJson(needs.build.outputs.darwin_arm64_batches) }}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
 
@@ -845,7 +880,8 @@ jobs:
           fi
 
   # macOS x86_64: native runner test.
-  # Same batched approach as macOS arm64, and the same pull request skip.
+  # Same batched approach as macOS arm64. Skips every pull request, ready or
+  # not: runs on push to main and dispatch.
   test-darwin-x86_64:
     name: "macOS x86_64 (batch ${{ matrix.batch.batch_id }}/${{ needs.build.outputs.darwin_batch_count }})"
     needs: build
