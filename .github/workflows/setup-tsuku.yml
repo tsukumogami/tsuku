@@ -9,7 +9,9 @@ on:
     paths:
       - '.github/actions/setup-tsuku/**'
       - '.github/workflows/setup-tsuku.yml'
+  # ready_for_review starts the macOS legs when a draft is marked ready.
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     branches: [main]
     paths:
       - '.github/actions/setup-tsuku/**'
@@ -17,6 +19,12 @@ on:
 
 permissions:
   contents: read
+
+concurrency:
+  # A newer push to a pull request cancels its older run, macOS jobs included.
+  # Push, schedule and dispatch runs each get their own group, so they are never cancelled.
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   # Every verification branch, with curl stubbed out, including a binary that doesn't
@@ -26,10 +34,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Pull requests get the Linux legs only: hosted macOS runners are scarce
-        # and PR macOS legs queue. The macOS legs run on push to main, on the
-        # same paths. The same rule applies to the install job below.
-        os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest"]' || '["ubuntu-latest", "macos-latest"]') }}
+        # A draft pull request gets the Linux legs only. A ready pull request
+        # and a push to main, on the same paths, also get macos-latest. In the
+        # install job below, macos-15-intel runs on push only.
+        os: ${{ fromJSON((github.event_name == 'pull_request' && github.event.pull_request.draft) && '["ubuntu-latest"]' || '["ubuntu-latest", "macos-latest"]') }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
@@ -42,7 +50,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest", "ubuntu-24.04-arm"]' || '["ubuntu-latest", "ubuntu-24.04-arm", "macos-latest", "macos-15-intel"]') }}
+        os: ${{ fromJSON(github.event_name != 'pull_request' && '["ubuntu-latest", "ubuntu-24.04-arm", "macos-latest", "macos-15-intel"]' || github.event.pull_request.draft && '["ubuntu-latest", "ubuntu-24.04-arm"]' || '["ubuntu-latest", "ubuntu-24.04-arm", "macos-latest"]') }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
