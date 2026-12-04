@@ -19,13 +19,21 @@ on:
       - 'internal/builders/**'
       - 'cmd/tsuku/create.go'
       - '.github/workflows/cargo-builder-tests.yml'
+  # ready_for_review starts the macOS jobs when a draft is marked ready.
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     branches: [main]
     paths:
       - 'internal/builders/**'
       - 'cmd/tsuku/create.go'
       - '.github/workflows/cargo-builder-tests.yml'
   workflow_dispatch:  # Allow manual trigger
+
+concurrency:
+  # A newer push to a pull request cancels its older run, macOS jobs included.
+  # Push, schedule and dispatch runs each get their own group, so they are never cancelled.
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   cargo-builder-linux:
@@ -73,11 +81,11 @@ jobs:
       - name: Verify hyperfine works
         run: hyperfine --version
 
-  # macOS skips pull requests: hosted macOS runners are scarce and PR legs
-  # queue. This job runs on push to main, on the schedule and on dispatch.
+  # The macOS job runs on a ready pull request, on push to main (same paths),
+  # on the schedule and on dispatch; a draft pull request skips it.
   cargo-builder-macos:
     name: "Cargo Builder: macOS"
-    if: github.event_name != 'pull_request'
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     runs-on: macos-latest
     timeout-minutes: 30
 
