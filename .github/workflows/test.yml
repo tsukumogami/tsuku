@@ -94,9 +94,11 @@ jobs:
       # Copied into .claude/shirabe-extensions/verification-map.json (the /work-on verification map), with any deliberate differences noted in work-on.md beside it; change all three together.
       - name: Run tests
         # PRs: fast feedback without race detector or coverage
-        # Push to main: full validation with race detector and coverage
+        # Push to main, and a dispatch (the release runs a missing required
+        # check that way, so it must check as much as a push): full
+        # validation with race detector and coverage
         run: |
-          if [ "${{ github.event_name }}" = "push" ]; then
+          if [ "${{ github.event_name }}" = "push" ] || [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
             go test -short -race -coverprofile=coverage.out ./...
           else
             go test -short ./...
@@ -163,7 +165,9 @@ jobs:
   functional-tests:
     name: Functional Tests
     needs: matrix
-    # Runs on every dispatch, as Unit Tests does.
+    # Skip when only documentation files changed, except on a dispatch: the
+    # release dispatches this workflow to run a required check its commit
+    # lacks, which is a commit this filter would skip (see release-prepare.yml).
     if: ${{ github.event_name == 'workflow_dispatch' || needs.matrix.outputs.code == 'true' }}
     runs-on: ubuntu-latest
 
@@ -183,8 +187,11 @@ jobs:
       - name: Run functional tests
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        # The full suite on a push, on a dispatch (as much as a push, since
+        # the release runs a missing required check that way) and when the
+        # functional tests changed; the critical set otherwise.
         run: |
-          if [ "${{ github.event_name }}" = "push" ] || [ "${{ needs.matrix.outputs.functional }}" = "true" ]; then
+          if [ "${{ github.event_name }}" = "push" ] || [ "${{ github.event_name }}" = "workflow_dispatch" ] || [ "${{ needs.matrix.outputs.functional }}" = "true" ]; then
             make test-functional
           else
             make test-functional-critical
