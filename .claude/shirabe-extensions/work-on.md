@@ -117,9 +117,11 @@ six commands.
   reports and runs Nightly Registry Validation's steps as written, under `bash -e`. It doesn't
   run a golden comparison with a real `tsuku`.
 - `release-required-checks`, `release-required-checks-test` (lint-workflows.yml): the check
-  holds each `test.yml: <name>` line of release-prepare.yml's required-checks list to exactly
-  one job of that workflow, which must have a `workflow_dispatch` trigger and no `if:` that
-  skips the job on a dispatch. Its self-test has a fixture for each way a line stops matching.
+  holds each `<file>: <name>` line of release-prepare.yml's required-checks list to exactly
+  one job of that workflow, which must have a `workflow_dispatch` trigger and, when the job
+  has an `if:`, an `==` comparison of `github.event_name` to `workflow_dispatch` in it. A bare
+  name must be a job of a workflow that runs on every push to main. Its self-test has a
+  fixture for each way a line stops matching.
 
 ## Checks this map leaves out, and why
 
