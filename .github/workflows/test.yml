@@ -50,8 +50,10 @@ jobs:
   unit-tests:
     name: Unit Tests
     needs: matrix
-    # Skip when only documentation files changed
-    if: ${{ needs.matrix.outputs.code == 'true' }}
+    # Skip when only documentation files changed, except on a dispatch: the
+    # release dispatches this workflow to run a required check its commit
+    # lacks, which is a commit this filter would skip (see release-prepare.yml).
+    if: ${{ github.event_name == 'workflow_dispatch' || needs.matrix.outputs.code == 'true' }}
     runs-on: ubuntu-latest
 
     steps:
@@ -135,8 +137,10 @@ jobs:
   lint-tests:
     name: Lint Tests
     needs: matrix
-    # Skip when only documentation files changed
-    if: ${{ needs.matrix.outputs.code == 'true' }}
+    # Skip when only documentation files changed, except on a dispatch: the
+    # release dispatches this workflow to run a required check its commit
+    # lacks, which is a commit this filter would skip (see release-prepare.yml).
+    if: ${{ github.event_name == 'workflow_dispatch' || needs.matrix.outputs.code == 'true' }}
     runs-on: ubuntu-latest
 
     steps:
@@ -159,7 +163,8 @@ jobs:
   functional-tests:
     name: Functional Tests
     needs: matrix
-    if: ${{ needs.matrix.outputs.code == 'true' }}
+    # Runs on every dispatch, as Unit Tests does.
+    if: ${{ github.event_name == 'workflow_dispatch' || needs.matrix.outputs.code == 'true' }}
     runs-on: ubuntu-latest
 
     steps:
