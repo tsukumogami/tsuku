@@ -50,6 +50,8 @@
     "escalation-backstop-test": {"run": [".github/scripts/checks/escalation-backstop_test.py"]},
 
     "coverage-receipt-test": {"run": [".github/scripts/checks/coverage-receipt_test.sh"]},
+    "release-required-checks": {"run": [".github/scripts/checks/release-required-checks.sh"]},
+    "release-required-checks-test": {"run": [".github/scripts/checks/release-required-checks_test.sh"]},
 
     "no-local-check": {"run": ["false"], "unattended": false}
   },
@@ -105,6 +107,10 @@
     {
       "paths": [".github/scripts/checks/assert-coverage.py", ".github/scripts/golden-declared-set.sh", "scripts/validate-golden.sh", ".github/workflows/nightly-registry-validation.yml"],
       "commands": ["coverage-receipt-test"]
+    },
+    {
+      "paths": [".github/workflows/**", ".github/scripts/checks/release-required-checks.sh", ".github/scripts/checks/release-required-checks_test.sh"],
+      "commands": ["release-required-checks", "release-required-checks-test"]
     },
     {
       "paths": [".github/**", "website/**", "blog/**", "scripts/**", "sandbox/**", "Dockerfile*", "**/Dockerfile*", "test/scripts/**", "test/functional/**", "internal/hooks/**", "*.fish", "**/*.fish", "tsuku-llm/**", "cmd/tsuku-dltest/**", "testdata/golden/execution-exclusions.json", "data/**", "proto/**", ".goreleaser*", "codecov.yml", "renovate.json", "batch-control.json", ".claude/settings.json"],
