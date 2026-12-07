@@ -47,7 +47,7 @@ jobs:
       checks: read
       contents: read
       statuses: read
-    uses: tsukumogami/shirabe/.github/workflows/release.yml@f5f71e581daaf88d0e45d620324d8247ce8231a2  # v0.21.0
+    uses: tsukumogami/shirabe/.github/workflows/release.yml@6d8f11ebc29a28368c8d96af6fcaa32776bfdf38  # main at shirabe#2619 (the release runs missing checks)
     with:
       version: ${{ inputs.version }}
       tag: ${{ inputs.tag }}
