@@ -50,8 +50,10 @@ jobs:
   unit-tests:
     name: Unit Tests
     needs: matrix
-    # Skip when only documentation files changed
-    if: ${{ needs.matrix.outputs.code == 'true' }}
+    # Skip when only documentation files changed, except on a dispatch: the
+    # release dispatches this workflow to run a required check its commit
+    # lacks, which is a commit this filter would skip (see release-prepare.yml).
+    if: ${{ github.event_name == 'workflow_dispatch' || needs.matrix.outputs.code == 'true' }}
     runs-on: ubuntu-latest
 
     steps:
@@ -92,9 +94,13 @@ jobs:
       # Copied into .claude/shirabe-extensions/verification-map.json (the /work-on verification map), with any deliberate differences noted in work-on.md beside it; change all three together.
       - name: Run tests
         # PRs: fast feedback without race detector or coverage
-        # Push to main: full validation with race detector and coverage
+        # Push to main, and a dispatch (the release runs a missing required
+        # check that way, so it must check as much as a push): full
+        # validation with race detector and coverage. No check guards this
+        # branch; dropping workflow_dispatch here would quietly lighten the
+        # check a release supplies.
         run: |
-          if [ "${{ github.event_name }}" = "push" ]; then
+          if [ "${{ github.event_name }}" = "push" ] || [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
             go test -short -race -coverprofile=coverage.out ./...
           else
             go test -short ./...
@@ -120,8 +126,8 @@ jobs:
 
       - name: Upload coverage to Codecov
         if: github.event_name == 'push'
-        # Only push runs produce coverage, and only push runs carry the -race and
-        # full-functional-suite results. Report an upload problem loudly
+        # Only push runs upload coverage; a dispatch runs the same -race and
+        # full-functional suites but has nothing to report. Report an upload problem loudly
         # (fail_ci_if_error) but never let one discard those results
         # (continue-on-error): the step is marked failed and annotated on the run
         # while the job itself stays green.
@@ -135,8 +141,10 @@ jobs:
   lint-tests:
     name: Lint Tests
     needs: matrix
-    # Skip when only documentation files changed
-    if: ${{ needs.matrix.outputs.code == 'true' }}
+    # Skip when only documentation files changed, except on a dispatch: the
+    # release dispatches this workflow to run a required check its commit
+    # lacks, which is a commit this filter would skip (see release-prepare.yml).
+    if: ${{ github.event_name == 'workflow_dispatch' || needs.matrix.outputs.code == 'true' }}
     runs-on: ubuntu-latest
 
     steps:
@@ -159,7 +167,10 @@ jobs:
   functional-tests:
     name: Functional Tests
     needs: matrix
-    if: ${{ needs.matrix.outputs.code == 'true' }}
+    # Skip when only documentation files changed, except on a dispatch: the
+    # release dispatches this workflow to run a required check its commit
+    # lacks, which is a commit this filter would skip (see release-prepare.yml).
+    if: ${{ github.event_name == 'workflow_dispatch' || needs.matrix.outputs.code == 'true' }}
     runs-on: ubuntu-latest
 
     steps:
@@ -178,8 +189,12 @@ jobs:
       - name: Run functional tests
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        # The full suite on a push, on a dispatch (as much as a push, since
+        # the release runs a missing required check that way) and when the
+        # functional tests changed; the critical set otherwise. No check guards
+        # the dispatch branch, as with Run tests above.
         run: |
-          if [ "${{ github.event_name }}" = "push" ] || [ "${{ needs.matrix.outputs.functional }}" = "true" ]; then
+          if [ "${{ github.event_name }}" = "push" ] || [ "${{ github.event_name }}" = "workflow_dispatch" ] || [ "${{ needs.matrix.outputs.functional }}" = "true" ]; then
             make test-functional
           else
             make test-functional-critical

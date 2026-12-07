@@ -107,6 +107,15 @@ jobs:
       # on purpose, and each row asserts the step stops and gh's error text reaches the log.
       - name: Check a failed gh read stops the step and shows its error
         run: .github/scripts/checks/gh-failures_test.sh
+      # Copied into .claude/shirabe-extensions/verification-map.json (the /work-on verification map), with any deliberate differences noted in work-on.md beside it; change all three together.
+      # release-prepare.yml names the checks a release needs green on its commit. A
+      # renamed job, or one whose `if:` skips it on a dispatch, would refuse every release,
+      # so the list is held to test.yml's jobs on every pull request.
+      - name: Check the release's required checks name real jobs
+        run: .github/scripts/checks/release-required-checks.sh
+      # Its own self-test, with a fixture for each way a line can stop matching a job.
+      - name: Check the release required-checks check can fail
+        run: .github/scripts/checks/release-required-checks_test.sh
 
   # The escalation backstop (#2607): was every recent failure of a registered workflow told
   # to someone? Its own job, so its verdict is its own check and neither hides nor is hidden
