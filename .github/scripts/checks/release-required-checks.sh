@@ -18,8 +18,9 @@
 # commit when the check is missing there, so the workflow may be
 # path-filtered. <file> must exist in the workflows directory and have a
 # workflow_dispatch trigger, <name> must be the check-run name of exactly one
-# of its jobs, and that job's `if:`, when it tests github.event_name, must
-# name workflow_dispatch, or the dispatched run would skip it.
+# of its jobs, and that job's `if:`, when it has one, must hold
+# `github.event_name == 'workflow_dispatch'`, so the dispatched run can't
+# skip it on some other condition (a paths filter that finds no change).
 #
 # Check-run names are worked out as GitHub does: the job's name (its id when it
 # has none), and for a matrix job one name per combination, either with the
@@ -173,15 +174,17 @@ for l in "${lines[@]}"; do
     echo "ambiguous: '$l' is the name of $count jobs of $wf; the gate would read only the newest"
     fail=1
   else
+    # A job with an if: must let a dispatch through on its own, with an
+    # == comparison of github.event_name to workflow_dispatch. A condition on
+    # anything else, another job's paths-filter output say, can be false on
+    # the dispatched run, and a != comparison reads the other way. This reads
+    # the text and doesn't evaluate it: `... == 'workflow_dispatch' && false`
+    # would pass.
     cond=$(printf '%s\n' "$matches" | awk -F '\t' '{ print $3 }')
-    case "$cond" in
-      *github.event_name*)
-        case "$cond" in
-          *workflow_dispatch*) ;;
-          *) echo "skipped-on-dispatch: '$l' is a job whose if: tests github.event_name without workflow_dispatch, so a dispatched $wf would skip it"
-             fail=1 ;;
-        esac ;;
-    esac
+    if [ -n "$cond" ] && ! grep -qE "github\.event_name[[:space:]]*==[[:space:]]*['\"]workflow_dispatch['\"]" <<<"$cond"; then
+      echo "skipped-on-dispatch: '$l' is a job whose if: doesn't compare github.event_name == 'workflow_dispatch', so a dispatched $wf could skip it"
+      fail=1
+    fi
   fi
 done
 exit "$fail"
