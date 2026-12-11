@@ -58,6 +58,12 @@ tsuku install terraform
 tsuku install gh
 ```
 
+`install` takes several tools at once:
+
+```bash
+tsuku install kubectl terraform gh
+```
+
 ### List installed tools
 
 ```bash
@@ -903,6 +909,8 @@ Removes the marker block from the rc file (or deletes `~/.config/fish/conf.d/tsu
 ### Tool Shell Integration
 
 Some tools register shell functions or environment setup during installation. Recipes that include an `install_shell_init` step place init scripts in `$TSUKU_HOME/share/shell.d/`. The managed `$TSUKU_HOME/env` file sources the appropriate per-shell init cache at startup, so tools like direnv or nvm have their shell hooks available in every new terminal — no manual configuration needed.
+
+One exception on zsh: tab completions only work once zsh's completion system is running, and a fresh macOS shell never starts it. Until [#2853](https://github.com/tsukumogami/tsuku/issues/2853) is fixed, add `autoload -Uz compinit && compinit` as the first line of `~/.zshrc` (skip it if oh-my-zsh or another framework already runs compinit).
 
 If you don't want a tool's shell init scripts, pass `--no-shell-init` during installation:
 
