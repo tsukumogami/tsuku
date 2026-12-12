@@ -160,6 +160,10 @@ func (m *Manager) RemoveVersion(ctx context.Context, name, version string) (err 
 		_ = os.Remove(versionState.ApplicationSymlink)
 	}
 
+	// Remove the desktop entry and icon unless another version still records
+	// them; the entry serves whichever version is active.
+	removeDesktopFiles(versionState.DesktopFiles, desktopFilesOfOtherVersions(toolState, version))
+
 	// Check if this was the last version
 	if len(toolState.Versions) == 1 {
 		// Last version - remove entire tool
@@ -293,6 +297,9 @@ func (m *Manager) removeToolEntirely(name string, toolState *ToolState) error {
 		if vs.ApplicationSymlink != "" {
 			_ = os.Remove(vs.ApplicationSymlink) // Remove ~/Applications symlink
 		}
+
+		// Remove the desktop entry and icon (Linux)
+		removeDesktopFiles(vs.DesktopFiles, nil)
 	}
 
 	// Fallback to tool name if no binaries found
@@ -413,6 +420,10 @@ func (m *Manager) ReapVersion(name, version string) error {
 	}
 
 	affectedShells := m.executeCleanupActions(context.Background(), name, version, versionState.CleanupActions, toolState)
+
+	// The desktop files go with the record of them, unless another version
+	// (normally the active one) still records the same paths.
+	removeDesktopFiles(versionState.DesktopFiles, desktopFilesOfOtherVersions(toolState, version))
 
 	if err := m.state.UpdateTool(name, func(ts *ToolState) {
 		delete(ts.Versions, version)

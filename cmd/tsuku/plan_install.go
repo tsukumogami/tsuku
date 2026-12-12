@@ -119,6 +119,7 @@ func runPlanBasedInstall(planPath, toolName string) error {
 			installOpts.AppPath = app.AppPath
 			installOpts.ApplicationSymlink = app.ApplicationSymlink
 		}
+		installOpts.DesktopFiles = exec.GetDesktopFiles()
 
 		// Install to permanent location.
 		// Plan-based installs are always user-initiated via `tsuku install --plan`, so tag

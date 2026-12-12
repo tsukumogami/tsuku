@@ -253,7 +253,7 @@ User pins (`tsuku install foo@x.y`) bypass this filter — explicit
 pins are authoritative. To recover when a recipe's auto-resolution
 hits the no-compatible-release branch, either pin via the CLI, or
 file an issue against the recipe so a follow-up can pin to a known-
-good range. See `docs/designs/DESIGN-pipx-pypi-version-pinning.md`
+good range. See `docs/designs/current/DESIGN-pipx-pypi-version-pinning.md`
 for the full design.
 
 ### go_install
@@ -699,6 +699,31 @@ Installs a macOS .app bundle and optionally symlinks CLI tools.
 | `symlink_applications` | bool | No | Symlink to /Applications |
 
 Platform: macOS only.
+
+### desktop_entry
+
+Writes a Linux desktop launcher entry and icon for a GUI app an earlier step
+installed. Downloads nothing; put it after the install step.
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `name` | string | Yes | Name shown in the launcher |
+| `exec` | string | Yes | App binary, relative to the install dir; must be one of the recipe's binaries |
+| `icon` | string | Yes | `.png` or `.svg`, relative to the install dir |
+| `categories` | []string | Yes | Desktop menu categories, e.g. `["Development"]` |
+| `comment` | string | No | Tooltip text |
+
+Writes `$XDG_DATA_HOME/applications/tsuku-<tool>.desktop` (default
+`~/.local/share`) with `Exec` set to `$TSUKU_HOME/tools/current/<binary>`, so
+it survives `tsuku update`, and copies the icon to
+`$XDG_DATA_HOME/icons/hicolor/<size>/apps/`. The size comes from the PNG
+header: it must be square and one of 16, 22, 24, 32, 36, 48, 64, 72, 96, 128,
+192, 256 or 512 (SVG goes to `scalable`). Runs `update-desktop-database` when
+present. `tsuku remove` deletes both files. Absolute paths, `..`, and newlines
+or control characters in `name`/`comment` are rejected.
+
+Platform: Linux only; skipped elsewhere. Pair it with `when = { os = ["linux"] }`
+and `app_bundle` for macOS.
 
 ### run_command
 

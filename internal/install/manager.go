@@ -75,6 +75,7 @@ type InstallOptions struct {
 	Plan                *Plan             // Installation plan to store (if generated)
 	AppPath             string            // Installed .app bundle, for app_bundle recipes (macOS)
 	ApplicationSymlink  string            // ~/Applications symlink to AppPath, if one was created
+	DesktopFiles        []string          // Desktop entry and icon a desktop_entry step wrote (Linux)
 }
 
 // DefaultInstallOptions returns the default installation options
@@ -259,6 +260,7 @@ func (m *Manager) InstallWithOptions(ctx context.Context, name, version, workDir
 
 			AppPath:            opts.AppPath,
 			ApplicationSymlink: opts.ApplicationSymlink,
+			DesktopFiles:       opts.DesktopFiles,
 		}
 
 		// Set as active version

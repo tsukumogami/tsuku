@@ -29,6 +29,7 @@ type VersionState struct {
 	Plan               *Plan             `json:"plan,omitempty"`                // Installation plan (if generated)
 	AppPath            string            `json:"app_path,omitempty"`            // Path to installed .app bundle (macOS only)
 	ApplicationSymlink string            `json:"application_symlink,omitempty"` // Path to ~/Applications symlink (if created)
+	DesktopFiles       []string          `json:"desktop_files,omitempty"`       // Desktop entry and icon written under $XDG_DATA_HOME (Linux only)
 	CleanupActions     []CleanupAction   `json:"cleanup_actions,omitempty"`     // Files to delete on remove (recorded by post-install actions)
 }
 

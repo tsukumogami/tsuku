@@ -628,6 +628,7 @@ func installWithDependencies(ctx context.Context, args installArgs, visited map[
 			installOpts.AppPath = app.AppPath
 			installOpts.ApplicationSymlink = app.ApplicationSymlink
 		}
+		installOpts.DesktopFiles = exec.GetDesktopFiles()
 
 		// Store the plan using canonical conversion
 		installOpts.Plan = executor.ToStoragePlan(plan)

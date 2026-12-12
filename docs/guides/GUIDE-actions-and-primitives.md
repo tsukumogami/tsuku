@@ -308,6 +308,47 @@ The action:
 
 **Platform restriction**: The `app_bundle` action only runs on macOS. On other platforms, it skips with a message.
 
+##### Linux Desktop Entries (desktop_entry)
+
+The `desktop_entry` action is the Linux counterpart of `app_bundle`: it makes a GUI app installed by an earlier step show up in the desktop launcher. It isn't a composite and downloads nothing; put it after the step that installs the app.
+
+```toml
+[[steps]]
+action = "download_archive"
+url = "https://example.com/myapp-{version}-linux-x64.tar.gz"
+install_mode = "directory"
+binaries = ["myapp/myapp"]
+when = { os = ["linux"] }
+
+[[steps]]
+action = "desktop_entry"
+name = "My App"
+comment = "Does useful things"
+exec = "myapp/myapp"
+icon = "myapp/resources/icon.png"
+categories = ["Development"]
+when = { os = ["linux"] }
+```
+
+Parameters:
+- `name` (required): Name shown in the launcher
+- `exec` (required): The app's binary, relative to the install directory. It must be one of the binaries the recipe installs.
+- `icon` (required): A `.png` or `.svg` file, relative to the install directory
+- `categories` (required): Menu categories from the Desktop Menu Specification (e.g., `["Development", "Utility"]`)
+- `comment` (optional): Tooltip text
+
+The action:
+1. Writes `$XDG_DATA_HOME/applications/tsuku-<tool>.desktop` (`~/.local/share` when `XDG_DATA_HOME` is unset)
+2. Points its `Exec` line at `$TSUKU_HOME/tools/current/<binary>`, the link tsuku keeps on the active version, so the entry keeps working after `tsuku update`
+3. Copies the icon to `$XDG_DATA_HOME/icons/hicolor/<size>/apps/tsuku-<tool>.<ext>`, where the size is read from the PNG header (`scalable` for SVG). A PNG must be square and one of the sizes the hicolor theme declares: 16, 22, 24, 32, 36, 48, 64, 72, 96, 128, 192, 256 or 512.
+4. Runs `update-desktop-database` on the applications folder when it's installed, ignoring a failure
+
+`tsuku remove` deletes the entry and the icon. Removing one version leaves them in place while another installed version still records them.
+
+The `exec` and `icon` paths can't be absolute or contain `..`, and a symlink inside the install directory can't lead them outside it. `name` and `comment` can't contain newlines or other control characters; the values are escaped as the Desktop Entry Specification requires.
+
+**Platform restriction**: The `desktop_entry` action only runs on Linux. On other platforms, it skips with a message.
+
 ##### Cask Version Provider
 
 The `cask` version provider queries Homebrew Cask metadata to resolve application versions, download URLs, and checksums:
