@@ -340,6 +340,14 @@ func renderOutOfChannelNotifications(cacheDir string, now time.Time) {
 	}
 
 	for _, e := range entries {
+		// tsuku itself has no pin, so there is no channel to be outside of;
+		// the self-update path reports its own results through notices.
+		// Its cache entry also records the binary version at check time,
+		// which goes stale as soon as tsuku is updated, so reading it here
+		// announced versions older than the running binary.
+		if IsSelfUpdate(&e) {
+			continue
+		}
 		// Skip entries without overall version data
 		if e.LatestOverall == "" || e.Error != "" {
 			continue

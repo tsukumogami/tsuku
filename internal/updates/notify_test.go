@@ -476,6 +476,35 @@ func TestIsSentinelStale(t *testing.T) {
 	}
 }
 
+// The self-update cache entry must never produce an out-of-channel notice.
+// tsuku has no pin, and the entry's active version is the binary version at
+// check time, so after an update it went stale and announced an older
+// release as available ("tsuku 0.15.1 available (pinned to latest)" while
+// running 0.15.6).
+func TestRenderOutOfChannelNotifications_SkipsSelfEntry(t *testing.T) {
+	cacheDir := t.TempDir()
+	now := time.Now()
+	for _, e := range []*UpdateCheckEntry{
+		{Tool: SelfToolName, ActiveVersion: "0.14.0", LatestOverall: "0.15.1", CheckedAt: now},
+		{Tool: "jq", ActiveVersion: "1.6.0", Requested: "1", LatestWithinPin: "1.7.0", LatestOverall: "2.0.0", CheckedAt: now},
+	} {
+		if err := WriteEntry(cacheDir, e); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	output := captureStderr(t, func() {
+		renderOutOfChannelNotifications(cacheDir, now)
+	})
+
+	if bytes.Contains(output, []byte("tsuku")) {
+		t.Errorf("self entry should not produce an out-of-channel notice, got %q", output)
+	}
+	if !bytes.Contains(output, []byte("jq 2.0.0 available (pinned to 1)")) {
+		t.Errorf("expected jq out-of-channel notice, got %q", output)
+	}
+}
+
 // setupCacheDirs creates the cache/updates directory.
 func setupCacheDirs(t *testing.T, homeDir string) {
 	t.Helper()

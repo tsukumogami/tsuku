@@ -24,6 +24,9 @@ type testRecipeLoader struct {
 	// calls counts LoadRecipe invocations per tool name, for asserting how
 	// many times a tool was actually checked.
 	calls map[string]int
+
+	// order records tool names in the order LoadRecipe was called.
+	order []string
 }
 
 func (l *testRecipeLoader) LoadRecipe(_ context.Context, toolName string, _ *install.State, _ *config.Config) (*recipe.Recipe, error) {
@@ -31,6 +34,7 @@ func (l *testRecipeLoader) LoadRecipe(_ context.Context, toolName string, _ *ins
 		l.calls = make(map[string]int)
 	}
 	l.calls[toolName]++
+	l.order = append(l.order, toolName)
 
 	if l.err != nil {
 		return nil, l.err
@@ -212,6 +216,59 @@ func TestRunUpdateCheckSkipsInactiveVersionDirectories(t *testing.T) {
 
 	if got := loader.calls["multi"]; got != 1 {
 		t.Errorf("LoadRecipe called %d times for tool %q, want 1 (only the active version should be checked)", got, "multi")
+	}
+}
+
+// TestRunUpdateCheckChecksStalestFirst guards against one slow tool starving
+// the rest: the run shares a single deadline, so in a fixed (alphabetical)
+// order a tool that keeps exhausting it means the tools after it are never
+// checked again. Tools must be visited oldest cached result first, with
+// never-checked tools ahead of all of them.
+func TestRunUpdateCheckChecksStalestFirst(t *testing.T) {
+	dir := t.TempDir()
+	toolsDir := filepath.Join(dir, "tools")
+	cfg := &config.Config{HomeDir: dir, ToolsDir: toolsDir}
+	cacheDir := CacheDir(dir)
+	if err := os.MkdirAll(cacheDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+
+	names := []string{"aaa", "mmm", "nnn", "zzz"}
+	for _, n := range names {
+		if err := os.MkdirAll(cfg.ToolDir(n, "1.0.0"), 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stateJSON := `{"installed":{
+		"aaa":{"active_version":"1.0.0","versions":{"1.0.0":{"requested":""}}},
+		"mmm":{"active_version":"1.0.0","versions":{"1.0.0":{"requested":""}}},
+		"nnn":{"active_version":"1.0.0","versions":{"1.0.0":{"requested":""}}},
+		"zzz":{"active_version":"1.0.0","versions":{"1.0.0":{"requested":""}}}
+	}}`
+	if err := os.WriteFile(filepath.Join(dir, "state.json"), []byte(stateJSON), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	// aaa was checked today, zzz months ago, mmm yesterday; nnn never.
+	now := time.Now()
+	for name, at := range map[string]time.Time{
+		"aaa": now,
+		"mmm": now.Add(-24 * time.Hour),
+		"zzz": now.Add(-70 * 24 * time.Hour),
+	} {
+		if err := WriteEntry(cacheDir, &UpdateCheckEntry{Tool: name, ActiveVersion: "1.0.0", CheckedAt: at}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	loader := &testRecipeLoader{recipes: map[string]*recipe.Recipe{}}
+	if err := RunUpdateCheck(context.Background(), cfg, userconfig.DefaultConfig(), loader, nil); err != nil {
+		t.Fatalf("RunUpdateCheck: %v", err)
+	}
+
+	want := []string{"nnn", "zzz", "mmm", "aaa"}
+	if fmt.Sprint(loader.order) != fmt.Sprint(want) {
+		t.Errorf("check order = %v, want %v", loader.order, want)
 	}
 }
 
