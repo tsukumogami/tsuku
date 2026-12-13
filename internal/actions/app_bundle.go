@@ -31,12 +31,31 @@ func (a *AppBundleAction) Preflight(params map[string]interface{}) *PreflightRes
 	result := &PreflightResult{}
 
 	// Required parameters
-	if _, ok := GetString(params, "url"); !ok {
+	url, hasURL := GetString(params, "url")
+	if !hasURL {
 		result.AddError("app_bundle action requires 'url' parameter")
 	}
-	if _, ok := GetString(params, "checksum"); !ok {
-		result.AddError("app_bundle action requires 'checksum' parameter")
+
+	// Exactly one of checksum (a literal SHA-256) or checksum_asset (a
+	// checksum file beside the archive, resolved at plan time).
+	_, hasChecksum := GetString(params, "checksum")
+	checksumAsset, _ := GetString(params, "checksum_asset")
+	hasChecksumAsset := checksumAsset != ""
+	switch {
+	case hasChecksum && hasChecksumAsset:
+		result.AddError("checksum and checksum_asset are mutually exclusive on a single step; use one")
+	case !hasChecksum && !hasChecksumAsset:
+		result.AddError("app_bundle action requires 'checksum' or 'checksum_asset' parameter")
 	}
+	if hasChecksumAsset {
+		if hasURL && !strings.HasPrefix(url, "https://") {
+			result.AddError("checksum_asset requires an https:// url; the checksum file is fetched from the same directory as the archive")
+		}
+		if err := validateChecksumAssetName(checksumAsset); err != nil {
+			result.AddError(err.Error())
+		}
+	}
+
 	if _, ok := GetString(params, "app_name"); !ok {
 		result.AddError("app_bundle action requires 'app_name' parameter")
 	}
@@ -61,7 +80,9 @@ type AppBundleResult struct {
 //
 // Parameters:
 //   - url (required): Download URL for the ZIP or DMG archive
-//   - checksum (required): SHA256 checksum in "sha256:..." format
+//   - checksum (required at execution): SHA256 checksum, hex with an optional
+//     "sha256:" prefix. A recipe may give checksum_asset instead; plan
+//     generation resolves it into this parameter, so Execute never sees it.
 //   - app_name (required): Name of .app bundle to install (e.g., "iTerm.app")
 //   - binaries (optional): Paths to CLI tools within .app to expose via $TSUKU_HOME/tools/current
 //   - symlink_applications (optional): Create ~/Applications symlink (default: true)
@@ -81,6 +102,9 @@ func (a *AppBundleAction) Execute(ctx *ExecutionContext, params map[string]inter
 
 	checksum, ok := GetString(params, "checksum")
 	if !ok {
+		if _, hasAsset := GetString(params, "checksum_asset"); hasAsset {
+			return fmt.Errorf("app_bundle checksum_asset was not resolved; it is resolved when the plan is generated")
+		}
 		return fmt.Errorf("app_bundle action requires 'checksum' parameter")
 	}
 
@@ -93,12 +117,8 @@ func (a *AppBundleAction) Execute(ctx *ExecutionContext, params map[string]inter
 	binaries, _ := GetStringSlice(params, "binaries")
 	symlinkApplications := GetBoolDefault(params, "symlink_applications", true)
 
-	// Ensure AppsDir exists
 	if ctx.AppsDir == "" {
 		return fmt.Errorf("AppsDir not configured in execution context")
-	}
-	if err := os.MkdirAll(ctx.AppsDir, 0755); err != nil {
-		return fmt.Errorf("failed to create apps directory: %w", err)
 	}
 
 	logger := ctx.Log()
@@ -157,6 +177,12 @@ func (a *AppBundleAction) Execute(ctx *ExecutionContext, params map[string]inter
 	}
 	destName := fmt.Sprintf("%s-%s.app", recipeName, ctx.Version)
 	destPath := filepath.Join(ctx.AppsDir, destName)
+
+	// Create AppsDir only once the archive has passed verification and
+	// extraction, so a failed install leaves nothing under it.
+	if err := os.MkdirAll(ctx.AppsDir, 0755); err != nil {
+		return fmt.Errorf("failed to create apps directory: %w", err)
+	}
 
 	// Copy .app bundle to apps directory
 	reporter.Log("   Installing: %s -> %s", appName, destPath)
