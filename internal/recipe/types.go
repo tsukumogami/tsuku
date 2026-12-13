@@ -197,6 +197,86 @@ type MetadataSection struct {
 	SupportedLibc        []string `toml:"supported_libc,omitempty"`        // Allowed libc types: "glibc", "musl" (default: all)
 	UnsupportedPlatforms []string `toml:"unsupported_platforms,omitempty"` // Platform exceptions in "os/arch" format (default: empty)
 	UnsupportedReason    string   `toml:"unsupported_reason,omitempty"`    // Explanation for platform constraints
+
+	// Notice is text tsuku prints after a successful install of this tool,
+	// on platforms its when clause matches. Optional.
+	Notice *RecipeNotice `toml:"notice,omitempty"`
+}
+
+// RecipeNotice is something a person must know about the install that just
+// finished, printed as the last block of a successful `tsuku install <tool>`.
+//
+// It is printed only for the tool named on the command line (never for a
+// dependency), only when the install actually ran (not when the tool was
+// already installed or the install failed), and not under --quiet.
+type RecipeNotice struct {
+	Text string      `toml:"text"`
+	When *WhenClause `toml:"when,omitempty"`
+}
+
+// UnmarshalTOML decodes a [metadata.notice] table. The when clause goes
+// through the same parser as a step's, so it accepts the same shapes.
+func (n *RecipeNotice) UnmarshalTOML(data interface{}) error {
+	m, ok := data.(map[string]interface{})
+	if !ok {
+		return fmt.Errorf("metadata.notice must be a table")
+	}
+	if text, ok := m["text"]; ok {
+		str, ok := text.(string)
+		if !ok {
+			return fmt.Errorf("metadata.notice.text must be a string")
+		}
+		n.Text = str
+	}
+	if whenRaw, ok := m["when"]; ok {
+		whenData, ok := whenRaw.(map[string]interface{})
+		if !ok {
+			return fmt.Errorf("metadata.notice.when must be a table")
+		}
+		when, err := parseWhenClause(whenData)
+		if err != nil {
+			return fmt.Errorf("metadata.notice.when: %w", err)
+		}
+		n.When = when
+	}
+	return nil
+}
+
+// AppliesTo reports whether the notice should be shown on the given target.
+// A nil notice never applies; a notice without a when clause applies
+// everywhere.
+func (n *RecipeNotice) AppliesTo(target Matchable) bool {
+	if n == nil {
+		return false
+	}
+	return n.When.Matches(target)
+}
+
+// DisplayText returns the notice text as it should be written to a terminal:
+// exactly as the recipe wrote it, with no template expansion, except that
+// control characters are removed so a recipe can't move the cursor, clear the
+// screen or otherwise rewrite the terminal. Newline and tab are kept; a
+// carriage return is dropped, so CRLF line endings become LF. Leading and
+// trailing blank lines are trimmed.
+func (n *RecipeNotice) DisplayText() string {
+	if n == nil {
+		return ""
+	}
+	return strings.Trim(stripControlChars(n.Text), "\n")
+}
+
+// stripControlChars removes C0 controls other than newline and tab, DEL, and
+// C1 controls (U+0080-U+009F, which some terminals read as CSI and friends).
+func stripControlChars(s string) string {
+	return strings.Map(func(r rune) rune {
+		switch {
+		case r == '\n' || r == '\t':
+			return r
+		case r < 0x20, r == 0x7f, r >= 0x80 && r <= 0x9f:
+			return -1
+		}
+		return r
+	}, s)
 }
 
 // VersionSection specifies how to resolve versions
@@ -435,6 +515,53 @@ func NewStep(action string, when *WhenClause, note, description string,
 	}, nil
 }
 
+// parseWhenClause builds a WhenClause from a decoded TOML table. The list
+// fields (platform, os, libc, gpu) accept either a single string or an array
+// of strings. A step's `when` and a notice's `when` both go through here, so
+// the two accept the same shapes.
+func parseWhenClause(whenData map[string]interface{}) (*WhenClause, error) {
+	w := &WhenClause{}
+
+	stringList := func(key string) []string {
+		switch v := whenData[key].(type) {
+		case []interface{}:
+			out := make([]string, 0, len(v))
+			for _, item := range v {
+				if str, ok := item.(string); ok {
+					out = append(out, str)
+				}
+			}
+			return out
+		case string:
+			// Single string value, convert to array
+			return []string{v}
+		}
+		return nil
+	}
+
+	w.Platform = stringList("platform")
+	w.OS = stringList("os")
+	w.Libc = stringList("libc")
+	w.GPU = stringList("gpu")
+
+	if pm, ok := whenData["package_manager"].(string); ok {
+		w.PackageManager = pm
+	}
+	if arch, ok := whenData["arch"].(string); ok {
+		w.Arch = arch
+	}
+	if linuxFamily, ok := whenData["linux_family"].(string); ok {
+		w.LinuxFamily = linuxFamily
+	}
+
+	// Validate mutual exclusivity
+	if len(w.Platform) > 0 && len(w.OS) > 0 {
+		return nil, fmt.Errorf("when clause cannot have both 'platform' and 'os' fields")
+	}
+
+	return w, nil
+}
+
 // UnmarshalTOML implements custom TOML unmarshaling for Step
 func (s *Step) UnmarshalTOML(data interface{}) error {
 	// data is a map[string]interface{} containing all the step fields
@@ -450,91 +577,11 @@ func (s *Step) UnmarshalTOML(data interface{}) error {
 
 	// Parse when clause
 	if whenData, ok := stepMap["when"].(map[string]interface{}); ok {
-		s.When = &WhenClause{}
-
-		// Parse platform array
-		if platformData, ok := whenData["platform"]; ok {
-			switch v := platformData.(type) {
-			case []interface{}:
-				s.When.Platform = make([]string, 0, len(v))
-				for _, item := range v {
-					if str, ok := item.(string); ok {
-						s.When.Platform = append(s.When.Platform, str)
-					}
-				}
-			case string:
-				// Single string value, convert to array
-				s.When.Platform = []string{v}
-			}
+		when, err := parseWhenClause(whenData)
+		if err != nil {
+			return err
 		}
-
-		// Parse os array
-		if osData, ok := whenData["os"]; ok {
-			switch v := osData.(type) {
-			case []interface{}:
-				s.When.OS = make([]string, 0, len(v))
-				for _, item := range v {
-					if str, ok := item.(string); ok {
-						s.When.OS = append(s.When.OS, str)
-					}
-				}
-			case string:
-				// Single string value, convert to array
-				s.When.OS = []string{v}
-			}
-		}
-
-		// Parse package_manager
-		if pm, ok := whenData["package_manager"].(string); ok {
-			s.When.PackageManager = pm
-		}
-
-		// Parse arch
-		if arch, ok := whenData["arch"].(string); ok {
-			s.When.Arch = arch
-		}
-
-		// Parse linux_family
-		if linuxFamily, ok := whenData["linux_family"].(string); ok {
-			s.When.LinuxFamily = linuxFamily
-		}
-
-		// Parse libc array
-		if libcData, ok := whenData["libc"]; ok {
-			switch v := libcData.(type) {
-			case []interface{}:
-				s.When.Libc = make([]string, 0, len(v))
-				for _, item := range v {
-					if str, ok := item.(string); ok {
-						s.When.Libc = append(s.When.Libc, str)
-					}
-				}
-			case string:
-				// Single string value, convert to array
-				s.When.Libc = []string{v}
-			}
-		}
-
-		// Parse gpu array
-		if gpuData, ok := whenData["gpu"]; ok {
-			switch v := gpuData.(type) {
-			case []interface{}:
-				s.When.GPU = make([]string, 0, len(v))
-				for _, item := range v {
-					if str, ok := item.(string); ok {
-						s.When.GPU = append(s.When.GPU, str)
-					}
-				}
-			case string:
-				// Single string value, convert to array
-				s.When.GPU = []string{v}
-			}
-		}
-
-		// Validate mutual exclusivity
-		if len(s.When.Platform) > 0 && len(s.When.OS) > 0 {
-			return fmt.Errorf("when clause cannot have both 'platform' and 'os' fields")
-		}
+		s.When = when
 	}
 
 	if phase, ok := stepMap["phase"].(string); ok {

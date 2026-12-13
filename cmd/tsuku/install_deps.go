@@ -196,6 +196,12 @@ type installArgs struct {
 	// a package-level read would silently cascade the reinstall into every
 	// dependency, and reinstall is scoped to the tool the user named.
 	Reinstall bool
+
+	// Notices collects the recipe notice of the tool being installed, once
+	// its install has finished successfully. Like Reinstall it is scoped to
+	// the tool the user named: the dependency walk clears it on every
+	// sub-call. Nil means no notice is collected.
+	Notices *installNotices
 }
 
 // withInstallFlags applies the install command's package-level flags to a set
@@ -388,6 +394,8 @@ func installWithDependencies(ctx context.Context, args installArgs, visited map[
 			// installed normally. Carrying the flag down would rewrite every
 			// tree in the dependency graph for a repair aimed at one tool.
 			sub.Reinstall = false
+			// A dependency's notice is not shown; only the named tool's is.
+			sub.Notices = nil
 			if err := installWithDependencies(ctx, sub, visited); err != nil {
 				return fmt.Errorf("failed to install dependency '%s': %w", dep, err)
 			}
@@ -429,6 +437,7 @@ func installWithDependencies(ctx context.Context, args installArgs, visited map[
 			sub.VersionConstraint = ""
 			// Same scoping as the install-time dependency loop above.
 			sub.Reinstall = false
+			sub.Notices = nil
 			if err := installWithDependencies(ctx, sub, visited); err != nil {
 				return fmt.Errorf("failed to install runtime dependency '%s': %w", dep, err)
 			}
@@ -753,6 +762,11 @@ func installWithDependencies(ctx context.Context, args installArgs, visited map[
 			reporter.DeferWarn("To use the installed tool, add this to your shell profile:\n  export PATH=\"%s:$PATH\"", cfg.CurrentDir)
 		}
 	}
+
+	// The install finished: queue the recipe's notice for the command to
+	// print last. Every earlier return -- a failure, the already-installed
+	// short-circuit, exposing a hidden tool -- skips this.
+	args.Notices.add(toolName, r)
 
 	return nil
 }
