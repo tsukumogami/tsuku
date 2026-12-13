@@ -93,7 +93,9 @@ func init() {
 			"completion":    true,
 			"self-update":   true,
 		}
-		if !skip[cmd.Name()] {
+		// A recipe notice printed by `tsuku install` is meant to be the last
+		// thing the person reads, so the summary is skipped after one.
+		if !skip[cmd.Name()] && !installNoticePrinted {
 			if cfg, err := config.DefaultConfig(); err == nil {
 				if userCfg, err := userconfig.Load(); err == nil {
 					updates.DisplayAvailableSummary(cfg, userCfg, quietFlag)

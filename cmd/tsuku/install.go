@@ -216,6 +216,20 @@ Exit codes for project install:
 		telemetryClient := telemetry.NewClient()
 		telemetry.ShowNoticeIfNeeded()
 
+		// Recipe notices of the tools installed below, printed after
+		// everything else this command prints. Only tools named here, from
+		// the registry or a distributed source, collect one: --from,
+		// --recipe, --plan and discovery install recipes tsuku generated or
+		// that the person supplied, and update or project installs aren't
+		// the person asking for this tool by name.
+		notices := &installNotices{}
+		failInstall := func(err error) {
+			// Tools named earlier on the same command line did install, and
+			// the error exits, so their notices print now or never.
+			printInstallNotices(os.Stderr, notices)
+			handleInstallError(err)
+		}
+
 		for _, arg := range args {
 			toolName := arg
 			versionConstraint := ""
@@ -292,8 +306,9 @@ Exit codes for project install:
 					VersionConstraint: versionConstraint,
 					IsExplicit:        true,
 					TelemetryClient:   telemetryClient,
+					Notices:           notices,
 				}); err != nil {
-					handleInstallError(err)
+					failInstall(err)
 				}
 				clearAndRecordInstallSuccess(dArgs.RecipeName)
 
@@ -372,14 +387,18 @@ Exit codes for project install:
 				VersionConstraint: versionConstraint,
 				IsExplicit:        true,
 				TelemetryClient:   telemetryClient,
+				Notices:           notices,
 			}); err != nil {
-				handleInstallError(err)
+				failInstall(err)
 			}
 			clearAndRecordInstallSuccess(toolName)
 		}
 
 		// Recommend shell integration for timely update checks (R5)
 		suggestShellIntegration()
+
+		// Recipe notices go last, so they are the final block of output.
+		printInstallNotices(os.Stderr, notices)
 	},
 }
 

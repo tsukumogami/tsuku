@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"sort"
 	"time"
 
 	"github.com/tsukumogami/tsuku/internal/config"
@@ -76,20 +77,18 @@ func RunUpdateCheck(ctx context.Context, cfg *config.Config, userCfg *userconfig
 	factory := version.NewProviderFactory()
 	noticesDir := notices.NoticesDir(cfg.HomeDir)
 
-	for _, tool := range tools {
+	// Check for tsuku self-update before the managed tools. The whole run
+	// shares one deadline, and a tool whose check is slow enough to exhaust
+	// it would otherwise leave the self check with a dead context on every
+	// run, so tsuku would never auto-update itself.
+	if err := CheckAndApplySelf(ctx, cfg, userCfg, cacheDir, res, bus, installevents.SourceAuto); err != nil {
+		log.Default().Debug("self-update check", "error", err)
+	}
+
+	for _, tool := range stalestFirst(cacheDir, activeTools(tools)) {
 		// Check context deadline
 		if ctx.Err() != nil {
 			break
-		}
-
-		// mgr.List() returns one row per retained version directory, not one
-		// per tool: a tool with several old versions still on disk (pending
-		// garbage collection) would otherwise be checked -- and would burn a
-		// version-resolution network call -- once per stale directory. Only
-		// the active version's result can ever become an auto-apply
-		// candidate, so skip the rest.
-		if !tool.IsActive {
-			continue
 		}
 
 		var requested string
@@ -111,14 +110,43 @@ func RunUpdateCheck(ctx context.Context, cfg *config.Config, userCfg *userconfig
 		_ = WriteEntry(cacheDir, entry)
 	}
 
-	// Check for tsuku self-update (separate from managed tools)
-	if err := CheckAndApplySelf(ctx, cfg, userCfg, cacheDir, res, bus, installevents.SourceAuto); err != nil {
-		log.Default().Debug("self-update check", "error", err)
-	}
-
 	// Touch sentinel after all tools processed
 	_ = TouchSentinel(cacheDir)
 	return nil
+}
+
+// activeTools keeps only the active version of each tool. mgr.List() returns
+// one row per retained version directory, not one per tool: a tool with
+// several old versions still on disk (pending garbage collection) would
+// otherwise be checked -- and would burn a version-resolution network call --
+// once per stale directory. Only the active version's result can ever become
+// an auto-apply candidate, so the rest are dropped.
+func activeTools(tools []install.InstalledTool) []install.InstalledTool {
+	active := make([]install.InstalledTool, 0, len(tools))
+	for _, t := range tools {
+		if t.IsActive {
+			active = append(active, t)
+		}
+	}
+	return active
+}
+
+// stalestFirst orders tools so the ones whose cached result is oldest are
+// checked first; a tool with no cached result counts as oldest. A run stops
+// at the shared deadline, and in a fixed order a tool that keeps exhausting
+// it would starve every tool after it indefinitely. Checking stalest-first
+// means each run reaches the tools the previous runs did not.
+func stalestFirst(cacheDir string, tools []install.InstalledTool) []install.InstalledTool {
+	checkedAt := make(map[string]time.Time, len(tools))
+	for _, t := range tools {
+		if e, err := ReadEntry(cacheDir, t.Name); err == nil && e != nil {
+			checkedAt[t.Name] = e.CheckedAt
+		}
+	}
+	sort.SliceStable(tools, func(i, j int) bool {
+		return checkedAt[tools[i].Name].Before(checkedAt[tools[j].Name])
+	})
+	return tools
 }
 
 // recordConsecutiveCheckFailures updates entry.ConsecutiveCheckFailures from
