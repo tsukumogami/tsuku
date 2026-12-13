@@ -50,8 +50,10 @@ cleanup() {
         kill "$SERVER_PID" 2>/dev/null || true
     fi
     if [ -n "$TRUSTED" ]; then
-        sudo security remove-trusted-cert -d "$WORK/cert.pem" 2>/dev/null || true
-        sudo security delete-certificate -c "$CERT_CN" /Library/Keychains/System.keychain 2>/dev/null || true
+        # Deleting the certificate is enough to stop it being trusted.
+        # `security remove-trusted-cert -d` is avoided on purpose: it can wait
+        # for an authorization prompt, which hangs a CI runner.
+        sudo -n security delete-certificate -c "$CERT_CN" /Library/Keychains/System.keychain </dev/null >/dev/null 2>&1 || true
     fi
     rm -rf "$WORK"
 }

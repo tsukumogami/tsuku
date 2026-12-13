@@ -53,4 +53,5 @@ jobs:
         run: CGO_ENABLED=0 go build -o tsuku ./cmd/tsuku
 
       - name: Run checksum_asset end-to-end test
+        timeout-minutes: 10
         run: ./test/scripts/test-app-bundle-checksum-asset.sh ./tsuku
