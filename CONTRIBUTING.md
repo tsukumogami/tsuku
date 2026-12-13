@@ -1046,35 +1046,37 @@ Signs of a potential compromise:
 
 ## Releases
 
-Releases are automated via GitHub Actions using GoReleaser.
-
 ### Creating a Release
 
-To create a new release, push a version tag:
+Releases are cut with `/shirabe:release`, which settles the version and the
+notes, writes them to a draft release, and dispatches the Prepare Release
+workflow (`release-prepare.yml`). Don't push a version tag by hand.
 
-```bash
-git tag -a v0.1.0 -m "Release v0.1.0"
-git push origin v0.1.0
-```
+From there the pipeline runs on its own:
 
-The release workflow triggers only on tags matching `v*` (e.g., `v0.1.0`, `v1.0.0-beta.1`). Regular tags that don't start with `v` will not trigger a release.
+1. Prepare Release stamps the version, tags it with the draft's notes, bumps
+   main to the next dev version and pushes the branch and the tag.
+2. The tag starts `release.yml`, which builds the binaries and uploads them to
+   the draft.
+3. `release-finalize.yml` publishes the draft once the build has attached its
+   binaries.
 
 ### What Gets Built
 
-Each release automatically builds binaries for:
+`release.yml` builds the `tsuku` binary with GoReleaser for:
 - linux/amd64
 - linux/arm64
 - darwin/amd64
 - darwin/arm64
 
+It also builds the Rust `tsuku-dltest` and `tsuku-llm` binaries and runs
+integration tests against the draft's binaries on native platforms.
+
 The release includes:
-- Binary files named `tsuku-{os}-{arch}`
+- Binary files named `tsuku-{os}-{arch}`, plus the `tsuku-dltest` and
+  `tsuku-llm` binaries
 - SHA256 checksums in `checksums.txt`
-- Changelog generated from commit messages
-
-### Pre-releases
-
-Tags containing a hyphen after the version (e.g., `v1.0.0-rc.1`, `v0.2.0-beta`) are automatically marked as pre-releases on GitHub.
+- The notes `/shirabe:release` wrote to the draft
 
 ## Code Organization
 
