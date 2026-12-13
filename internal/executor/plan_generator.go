@@ -550,6 +550,22 @@ func (e *Executor) resolveStep(
 	ApplyOSMapping(mappedVars, step.Params)
 	ApplyArchMapping(mappedVars, step.Params)
 	expandedParams := expandParams(step.Params, mappedVars)
+
+	// app_bundle with checksum_asset: fetch the checksum file now and record
+	// the archive's SHA-256 as a literal checksum, so the plan carries the
+	// same shape as a recipe that wrote the checksum by hand and Execute has
+	// no checksum_asset work left. Steps with a literal checksum skip this.
+	if step.Action == "app_bundle" {
+		if asset, _ := actions.GetString(expandedParams, "checksum_asset"); asset != "" {
+			sum, err := actions.ResolveAppBundleChecksumAsset(ctx, downloader, expandedParams)
+			if err != nil {
+				return nil, fmt.Errorf("app_bundle: %w", err)
+			}
+			expandedParams["checksum"] = sum
+			delete(expandedParams, "checksum_asset")
+		}
+	}
+
 	evaluable := IsActionEvaluable(step.Action)
 	deterministic := actions.IsDeterministic(step.Action)
 
