@@ -199,6 +199,7 @@ var ActionEvaluability = map[string]bool{
 	"validate_checksum":     true,
 	"install_shell_init":    true, // Lifecycle: copies init scripts to shell.d
 	"install_program_files": true, // Lifecycle: copies a tool's program files into its data dir
+	"desktop_entry":         true, // Lifecycle: writes a Linux desktop entry and icon
 
 	// Ecosystem primitives - evaluable through ecosystem-specific configuration
 	"npm_exec": true,

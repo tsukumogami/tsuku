@@ -35,6 +35,7 @@ type ExecutionContext struct {
 	Dependencies            ResolvedDeps      // Resolved dependencies with their versions
 	Env                     []string          // Shared environment variables set by setup_build_env, used by build actions
 	AppResult               interface{}       // Result from app_bundle action for state tracking (stores *AppBundleResult)
+	DesktopFiles            []string          // Desktop entry and icon a desktop_entry action wrote under $XDG_DATA_HOME, for state tracking
 	CleanupActions          []CleanupAction   // Accumulated cleanup actions from post-install steps (e.g., shell.d files)
 	NoShellInit             bool              // When true, install_shell_init is skipped (--no-shell-init flag)
 	Reporter                progress.Reporter // Progress reporter for status and log output (optional, defaults to NoopReporter)
@@ -263,6 +264,9 @@ func init() {
 
 	// macOS application bundles
 	Register(&AppBundleAction{})
+
+	// Linux desktop launcher entries
+	Register(&DesktopEntryAction{})
 
 	// System configuration actions
 	Register(&GroupAddAction{})

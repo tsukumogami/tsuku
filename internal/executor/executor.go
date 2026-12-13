@@ -382,6 +382,16 @@ func (e *Executor) GetAppResult() *actions.AppBundleResult {
 	return result
 }
 
+// GetDesktopFiles returns the desktop entry and icon a desktop_entry step
+// wrote under $XDG_DATA_HOME, or nil when the plan has none or it was skipped.
+// The caller records them in state so removal can delete them.
+func (e *Executor) GetDesktopFiles() []string {
+	if e.ctx == nil {
+		return nil
+	}
+	return e.ctx.DesktopFiles
+}
+
 // DependencyInstall describes one dependency this executor installed itself,
 // through installSingleDependency rather than through the normal install path.
 //

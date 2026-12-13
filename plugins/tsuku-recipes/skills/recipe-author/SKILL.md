@@ -105,6 +105,7 @@ and action-specific parameters.
 | Action | Description |
 |--------|-------------|
 | `app_bundle` | Install a macOS .app bundle from ZIP/DMG |
+| `desktop_entry` | Add a Linux GUI app's launcher entry and icon |
 | `run_command` | Execute a shell command |
 | `require_system` | Validate a system dependency exists |
 | `require_command` | Check that a command is in PATH |
