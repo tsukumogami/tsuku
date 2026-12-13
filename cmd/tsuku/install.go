@@ -217,10 +217,15 @@ Exit codes for project install:
 		telemetry.ShowNoticeIfNeeded()
 
 		// Recipe notices of the tools installed below, printed after
-		// everything else this command prints.
+		// everything else this command prints. Only tools named here, from
+		// the registry or a distributed source, collect one: --from,
+		// --recipe, --plan and discovery install recipes tsuku generated or
+		// that the person supplied, and update or project installs aren't
+		// the person asking for this tool by name.
 		notices := &installNotices{}
 		failInstall := func(err error) {
-			// Tools that installed before this one still get their notice.
+			// Tools named earlier on the same command line did install, and
+			// the error exits, so their notices print now or never.
 			printInstallNotices(os.Stderr, notices)
 			handleInstallError(err)
 		}

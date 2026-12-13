@@ -50,6 +50,9 @@ func setupNoticeHome(t *testing.T, target recipe.Matchable) *config.Config {
 	t.Cleanup(func() { quietFlag = origQuiet })
 	quietFlag = false
 
+	origPrinted := installNoticePrinted
+	t.Cleanup(func() { installNoticePrinted = origPrinted })
+
 	return cfg
 }
 
@@ -262,6 +265,9 @@ func TestPrintInstallNotices_PrintsOnce(t *testing.T) {
 	origQuiet := quietFlag
 	t.Cleanup(func() { quietFlag = origQuiet })
 	quietFlag = false
+	origPrinted := installNoticePrinted
+	t.Cleanup(func() { installNoticePrinted = origPrinted })
+	installNoticePrinted = false
 
 	n := &installNotices{entries: []installNotice{{tool: "a", text: "one"}, {tool: "b", text: "two"}}}
 	var out bytes.Buffer
@@ -270,6 +276,11 @@ func TestPrintInstallNotices_PrintsOnce(t *testing.T) {
 	want := "\nNotice from a:\none\n\nNotice from b:\ntwo\n"
 	if out.String() != want {
 		t.Errorf("output = %q, want %q", out.String(), want)
+	}
+	// The root command's post-run update summary reads this to stay quiet,
+	// so the notice remains the last block.
+	if !installNoticePrinted {
+		t.Error("installNoticePrinted = false after printing a notice")
 	}
 	printInstallNotices(&out, nil) // nil collector is a no-op
 }

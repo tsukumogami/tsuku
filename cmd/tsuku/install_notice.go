@@ -68,5 +68,10 @@ func printInstallNotices(w io.Writer, n *installNotices) {
 	}
 	for _, e := range entries {
 		fmt.Fprintf(w, "\nNotice from %s:\n%s\n", e.tool, e.text)
+		installNoticePrinted = true
 	}
 }
+
+// installNoticePrinted records that a notice was printed, so the root
+// command's post-run update summary doesn't print after it.
+var installNoticePrinted bool

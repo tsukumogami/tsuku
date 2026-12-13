@@ -79,9 +79,9 @@ tsuku prints the notice under a `Notice from <tool>:` heading as the last block 
 - only for the tool named on the command line, never for its dependencies
 - with `-y`/`--yes` too
 
-It doesn't print it under `-q`/`--quiet`, when the install fails, or when the tool is already installed and nothing was installed.
+It doesn't print it under `-q`/`--quiet`, when the install fails, or when the tool is already installed and nothing was installed. When several tools are named and a later one fails, the notices of the tools that did install are printed before the error.
 
-The text is printed as written. Placeholders such as `{version}` are not expanded, and control characters other than newline and tab (escape sequences, carriage returns) are removed, so a notice can't rewrite the terminal.
+The text is printed as written. Placeholders such as `{version}` are not expanded, and control characters other than newline and tab (escape sequences, carriage returns, DEL and the C1 range) are removed, so a notice can't rewrite the terminal. Blank lines at the start and end of the text are dropped, so a `"""` block needs no special care.
 
 ## Naming Conventions
 
