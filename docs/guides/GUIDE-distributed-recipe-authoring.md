@@ -58,6 +58,31 @@ version_format = "strip_v"
 
 See the [Actions and Primitives Guide](GUIDE-actions-and-primitives.md) for the full list of available actions and fields.
 
+## Install Notices
+
+A recipe can carry a notice: text tsuku prints after it installs the tool, for something the person has to know about the install they just got. Put it in a `[metadata.notice]` table:
+
+```toml
+[metadata.notice]
+text = """
+On Ubuntu with unprivileged user namespaces restricted, my-tool runs without
+its sandbox. Install the .deb from the releases page for the sandboxed build.
+"""
+when = { os = ["linux"] }
+```
+
+`text` is required and can't be empty or only whitespace; `tsuku validate` rejects it otherwise. `when` is optional and takes the same conditions as a step's `when` clause (`os`, `platform`, `arch`, `linux_family`, `libc`, `gpu`), matched against the machine running the install. Without `when`, the notice is shown on every platform. `package_manager` isn't accepted here.
+
+tsuku prints the notice under a `Notice from <tool>:` heading as the last block of output, after the PATH hint and any other warnings. It prints it:
+
+- only after an install that succeeded, and only on a platform `when` matches
+- only for the tool named on the command line, never for its dependencies
+- with `-y`/`--yes` too
+
+It doesn't print it under `-q`/`--quiet`, when the install fails, or when the tool is already installed and nothing was installed.
+
+The text is printed as written. Placeholders such as `{version}` are not expanded, and control characters other than newline and tab (escape sequences, carriage returns) are removed, so a notice can't rewrite the terminal.
+
 ## Naming Conventions
 
 Recipe filenames should use kebab-case and match the recipe's `metadata.name` field:

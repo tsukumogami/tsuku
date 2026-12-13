@@ -126,6 +126,7 @@ func runRecipeValidations(result *ValidationResult, r *Recipe) {
 	validateVerify(result, r)
 	validatePlatformConstraints(result, r)
 	validateRuntimeDependencyNames(result, r)
+	validateNotice(result, r)
 	// Note: Shadowed dependency validation is done at the CLI layer
 	// to avoid circular dependencies between recipe and actions packages.
 	// Multi-satisfier-alias checks (R10) require a Loader and live in
@@ -177,6 +178,23 @@ func validateRuntimeDependencyNames(result *ValidationResult, r *Recipe) {
 
 	checkList("metadata.runtime_dependencies", r.Metadata.RuntimeDependencies)
 	checkList("metadata.extra_runtime_dependencies", r.Metadata.ExtraRuntimeDependencies)
+}
+
+// validateNotice checks [metadata.notice]. A notice with no text to show is a
+// mistake, not a no-op, so it is rejected. A package_manager condition is
+// rejected too: it is evaluated only for steps at execution time, so on a
+// notice it would be silently ignored and the notice would print everywhere.
+func validateNotice(result *ValidationResult, r *Recipe) {
+	n := r.Metadata.Notice
+	if n == nil {
+		return
+	}
+	if strings.TrimSpace(n.Text) == "" {
+		result.addError("metadata.notice.text", "notice text must not be empty or whitespace-only")
+	}
+	if n.When != nil && n.When.PackageManager != "" {
+		result.addError("metadata.notice.when.package_manager", "package_manager is not supported in a notice's when clause")
+	}
 }
 
 // validateRuntimeDependenciesResolvable verifies that every entry in
