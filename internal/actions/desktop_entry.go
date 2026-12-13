@@ -81,6 +81,14 @@ func (a *DesktopEntryAction) Preflight(params map[string]interface{}) *Preflight
 		}
 	}
 
+	if _, present := params["startup_wm_class"]; present {
+		if class, ok := GetString(params, "startup_wm_class"); !ok {
+			result.AddError("desktop_entry 'startup_wm_class' must be a string")
+		} else if err := checkDesktopText("startup_wm_class", class); err != nil {
+			result.AddError(err.Error())
+		}
+	}
+
 	if execPath, ok := GetString(params, "exec"); !ok {
 		result.AddError("desktop_entry action requires 'exec' parameter")
 	} else if err := checkInstallRelPath("exec", execPath); err != nil {
@@ -118,6 +126,8 @@ func (a *DesktopEntryAction) Preflight(params map[string]interface{}) *Preflight
 //   - icon (required): Path of a .png or .svg icon, relative to the install directory
 //   - categories (required): Desktop menu categories (e.g., ["Development"])
 //   - comment (optional): Tooltip text
+//   - startup_wm_class (optional): The app window's WM_CLASS, written as
+//     StartupWMClass so the dock groups the window with the launcher entry
 func (a *DesktopEntryAction) Execute(ctx *ExecutionContext, params map[string]interface{}) error {
 	reporter := ctx.GetReporter()
 	if ctx.OS != "linux" {
@@ -130,6 +140,7 @@ func (a *DesktopEntryAction) Execute(ctx *ExecutionContext, params map[string]in
 	}
 	name, _ := GetString(params, "name")
 	comment, _ := GetString(params, "comment")
+	startupWMClass, _ := GetString(params, "startup_wm_class")
 	execRel, _ := GetString(params, "exec")
 	iconRel, _ := GetString(params, "icon")
 	categories, _ := GetStringSlice(params, "categories")
@@ -195,11 +206,12 @@ func (a *DesktopEntryAction) Execute(ctx *ExecutionContext, params map[string]in
 	iconPath := filepath.Join(iconDir, baseName+ext)
 
 	content, err := renderDesktopEntry(desktopEntry{
-		Name:       name,
-		Comment:    comment,
-		Exec:       filepath.Join(ctx.CurrentDir, filepath.Base(execRel)),
-		Icon:       baseName,
-		Categories: categories,
+		Name:           name,
+		Comment:        comment,
+		Exec:           filepath.Join(ctx.CurrentDir, filepath.Base(execRel)),
+		Icon:           baseName,
+		Categories:     categories,
+		StartupWMClass: startupWMClass,
 	})
 	if err != nil {
 		return fmt.Errorf("desktop_entry: %w", err)
@@ -228,13 +240,16 @@ type desktopEntry struct {
 	Exec       string // absolute path of the program
 	Icon       string // icon name, looked up in the icon theme
 	Categories []string
+	// StartupWMClass is the window class the app's windows carry; empty
+	// leaves the key out.
+	StartupWMClass string
 }
 
 // renderDesktopEntry formats e as a Desktop Entry Specification file. String
 // values are escaped by the spec's rules; control characters, which the spec
 // can't carry in a value, are refused.
 func renderDesktopEntry(e desktopEntry) ([]byte, error) {
-	for field, v := range map[string]string{"name": e.Name, "comment": e.Comment, "icon": e.Icon} {
+	for field, v := range map[string]string{"name": e.Name, "comment": e.Comment, "icon": e.Icon, "startup_wm_class": e.StartupWMClass} {
 		if containsControl(v) {
 			return nil, fmt.Errorf("%s contains a control character", field)
 		}
@@ -266,6 +281,9 @@ func renderDesktopEntry(e desktopEntry) ([]byte, error) {
 		b.WriteString(c + ";")
 	}
 	b.WriteString("\n")
+	if e.StartupWMClass != "" {
+		b.WriteString("StartupWMClass=" + escapeDesktopString(e.StartupWMClass) + "\n")
+	}
 	return b.Bytes(), nil
 }
 
@@ -291,7 +309,7 @@ func quoteDesktopExec(path string) (string, error) {
 	return escapeDesktopString(quoted), nil
 }
 
-// checkDesktopText validates a free-text value (Name, Comment).
+// checkDesktopText validates a string value (Name, Comment, StartupWMClass).
 func checkDesktopText(field, s string) error {
 	switch {
 	case s == "":

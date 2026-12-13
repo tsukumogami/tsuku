@@ -347,6 +347,7 @@ comment = "Does useful things"
 exec = "myapp/myapp"
 icon = "myapp/resources/icon.png"
 categories = ["Development"]
+startup_wm_class = "myapp"
 when = { os = ["linux"] }
 ```
 
@@ -356,6 +357,7 @@ Parameters:
 - `icon` (required): A `.png` or `.svg` file, relative to the install directory
 - `categories` (required): Menu categories from the Desktop Menu Specification (e.g., `["Development", "Utility"]`)
 - `comment` (optional): Tooltip text
+- `startup_wm_class` (optional): Written as the entry's `StartupWMClass` line. Set it to the window class (`WM_CLASS`) the app's windows carry, so the dock groups a running window with the launcher entry instead of showing a second icon. Without it the entry has no `StartupWMClass` line.
 
 The action:
 1. Writes `$XDG_DATA_HOME/applications/tsuku-<tool>.desktop` (`~/.local/share` when `XDG_DATA_HOME` is unset)
@@ -365,7 +367,7 @@ The action:
 
 `tsuku remove` deletes the entry and the icon. Removing one version leaves them in place while another installed version still records them.
 
-The `exec` and `icon` paths can't be absolute or contain `..`, and a symlink inside the install directory can't lead them outside it. `name` and `comment` can't contain newlines or other control characters; the values are escaped as the Desktop Entry Specification requires.
+The `exec` and `icon` paths can't be absolute or contain `..`, and a symlink inside the install directory can't lead them outside it. `name`, `comment` and `startup_wm_class` can't contain newlines or other control characters; the values are escaped as the Desktop Entry Specification requires.
 
 **Platform restriction**: The `desktop_entry` action only runs on Linux. On other platforms, it skips with a message.
 

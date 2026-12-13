@@ -161,6 +161,11 @@ func TestDesktopEntryAction_Preflight(t *testing.T) {
 		{"category with newline", with("categories", []interface{}{"Dev\n"}), "category"},
 		{"empty categories", with("categories", []interface{}{}), "non-empty list"},
 		{"categories not a list", with("categories", "Development"), "non-empty list"},
+		{"valid startup_wm_class", with("startup_wm_class", "bunki"), ""},
+		{"startup_wm_class not a string", with("startup_wm_class", 3), "'startup_wm_class' must be a string"},
+		{"startup_wm_class empty", with("startup_wm_class", ""), "'startup_wm_class' must not be empty"},
+		{"startup_wm_class with newline", with("startup_wm_class", "bunki\nExec=/bin/evil"), "'startup_wm_class' must not contain newlines"},
+		{"startup_wm_class with escape", with("startup_wm_class", "bun\x1bki"), "'startup_wm_class' must not contain newlines or other control characters"},
 	}
 	action := &DesktopEntryAction{}
 	for _, tt := range tests {
@@ -248,6 +253,94 @@ func TestDesktopEntryAction_ExecuteWritesEntryAndIcon(t *testing.T) {
 	entries, _ := os.ReadDir(filepath.Dir(entryPath))
 	if len(entries) != 1 {
 		t.Errorf("applications dir holds %d entries, want 1", len(entries))
+	}
+}
+
+// TestDesktopEntryAction_RecipeValidationStartupWMClass runs a recipe through
+// the same validation `tsuku validate` does, with the action registry plugged in.
+func TestDesktopEntryAction_RecipeValidationStartupWMClass(t *testing.T) {
+	t.Parallel()
+	recipeWith := func(value string) []byte {
+		return []byte(`[metadata]
+name = "myapp"
+description = "A GUI app"
+
+[version]
+source = "github_releases"
+github_repo = "example/myapp"
+
+[[steps]]
+action = "download_archive"
+url = "https://example.com/myapp-{version}-linux-x64.tar.gz"
+install_mode = "directory"
+binaries = ["myapp/myapp"]
+when = { os = ["linux"] }
+
+[[steps]]
+action = "desktop_entry"
+name = "My App"
+exec = "myapp/myapp"
+icon = "myapp/icon.png"
+categories = ["Development"]
+startup_wm_class = ` + value + `
+when = { os = ["linux"] }
+
+[verify]
+command = "myapp --version"
+`)
+	}
+
+	if result := recipe.ValidateBytes(recipeWith(`"myapp"`)); !result.Valid {
+		t.Errorf("recipe with startup_wm_class should validate, got %v", result.Errors)
+	}
+
+	result := recipe.ValidateBytes(recipeWith(`3`))
+	if result.Valid {
+		t.Fatal("recipe with a non-string startup_wm_class should fail validation")
+	}
+	found := false
+	for _, e := range result.Errors {
+		if strings.Contains(e.String(), "startup_wm_class") {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("errors %v don't name startup_wm_class", result.Errors)
+	}
+}
+
+func TestDesktopEntryAction_ExecuteWritesStartupWMClass(t *testing.T) {
+	f := newDesktopFixture(t)
+	params := desktopParams()
+	params["startup_wm_class"] = "bunki"
+
+	if err := (&DesktopEntryAction{}).Execute(f.ctx, params); err != nil {
+		t.Fatalf("Execute() error = %v", err)
+	}
+
+	got, err := os.ReadFile(filepath.Join(f.dataHome, "applications", "tsuku-myapp.desktop"))
+	if err != nil {
+		t.Fatalf("entry not written: %v", err)
+	}
+	group := ""
+	count := 0
+	for _, line := range strings.Split(string(got), "\n") {
+		if strings.HasPrefix(line, "[") {
+			group = line
+			continue
+		}
+		if strings.HasPrefix(line, "StartupWMClass") {
+			if line != "StartupWMClass=bunki" {
+				t.Errorf("unexpected line %q", line)
+			}
+			if group != "[Desktop Entry]" {
+				t.Errorf("StartupWMClass is in group %q, want [Desktop Entry]", group)
+			}
+			count++
+		}
+	}
+	if count != 1 {
+		t.Errorf("entry has %d StartupWMClass lines, want 1:\n%s", count, got)
 	}
 }
 
@@ -469,8 +562,27 @@ func TestRenderDesktopEntry_Escaping(t *testing.T) {
 	if strings.Contains(string(got), "Comment=") {
 		t.Error("empty comment should be omitted")
 	}
+	if strings.Contains(string(got), "StartupWMClass") {
+		t.Error("empty StartupWMClass should be omitted")
+	}
+
+	got, err = renderDesktopEntry(desktopEntry{
+		Name:           "App",
+		Exec:           "/x",
+		Icon:           "i",
+		Categories:     []string{"A"},
+		StartupWMClass: `a\b`,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(got), "\n"+`StartupWMClass=a\\b`+"\n") {
+		t.Errorf("StartupWMClass not escaped:\n%s", got)
+	}
 
 	for _, bad := range []desktopEntry{
+		{Name: "a", Exec: "/x", Icon: "i", Categories: []string{"A"}, StartupWMClass: "a\nb"},
+		{Name: "a", Exec: "/x", Icon: "i", Categories: []string{"A"}, StartupWMClass: "a\x00b"},
 		{Name: "a\nb", Exec: "/x", Icon: "i", Categories: []string{"A"}},
 		{Name: "a", Exec: "/x\n", Icon: "i", Categories: []string{"A"}},
 		{Name: "a", Exec: "/x", Icon: "i", Categories: []string{"A;B"}},

@@ -712,6 +712,18 @@ installed. Downloads nothing; put it after the install step.
 | `icon` | string | Yes | `.png` or `.svg`, relative to the install dir |
 | `categories` | []string | Yes | Desktop menu categories, e.g. `["Development"]` |
 | `comment` | string | No | Tooltip text |
+| `startup_wm_class` | string | No | Written as the entry's `StartupWMClass`; set it to the app window's class (`WM_CLASS`) so the dock groups the window with the launcher entry |
+
+```toml
+[[steps]]
+action = "desktop_entry"
+name = "My App"
+exec = "myapp/myapp"
+icon = "myapp/icon.png"
+categories = ["Development"]
+startup_wm_class = "myapp"
+when = { os = ["linux"] }
+```
 
 Writes `$XDG_DATA_HOME/applications/tsuku-<tool>.desktop` (default
 `~/.local/share`) with `Exec` set to `$TSUKU_HOME/tools/current/<binary>`, so
@@ -720,7 +732,8 @@ it survives `tsuku update`, and copies the icon to
 header: it must be square and one of 16, 22, 24, 32, 36, 48, 64, 72, 96, 128,
 192, 256 or 512 (SVG goes to `scalable`). Runs `update-desktop-database` when
 present. `tsuku remove` deletes both files. Absolute paths, `..`, and newlines
-or control characters in `name`/`comment` are rejected.
+or control characters in `name`/`comment`/`startup_wm_class` are rejected.
+Without `startup_wm_class` the entry has no `StartupWMClass` line.
 
 Platform: Linux only; skipped elsewhere. Pair it with `when = { os = ["linux"] }`
 and `app_bundle` for macOS.
