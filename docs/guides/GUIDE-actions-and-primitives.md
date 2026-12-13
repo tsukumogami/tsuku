@@ -294,7 +294,8 @@ app_name = "iTerm.app"
 
 Parameters:
 - `url` (required): Download URL for the application archive (DMG or ZIP)
-- `checksum` (required): SHA256 checksum for verification
+- `checksum`: SHA256 checksum for verification
+- `checksum_asset`: Name of a checksum file published next to the archive, read when the plan is generated (see below)
 - `app_name` (required): Name of the .app bundle inside the archive
 - `binaries` (optional): Paths of CLI tools inside the .app (e.g., `Contents/MacOS/ghostty`) to expose on PATH
 - `symlink_applications` (optional, default: true): Create symlink in `~/Applications`
@@ -307,6 +308,25 @@ The action:
 5. Creates a symlink in `~/Applications` for Launchpad/Spotlight integration
 
 **Platform restriction**: The `app_bundle` action only runs on macOS. On other platforms, it skips with a message.
+
+**Checksum from a release asset**: A step sets exactly one of `checksum` and `checksum_asset`; setting both, or neither, fails validation. Use `checksum_asset` when the project publishes a checksum file (such as `checksums.txt` or `SHA256SUMS`) in the same GitHub release as the app, so the recipe doesn't carry a literal SHA-256 that changes with every version:
+
+```toml
+[version]
+source = "github_releases"
+github_repo = "<owner>/<repo>"
+
+[[steps]]
+action = "app_bundle"
+url = "https://github.com/<owner>/<repo>/releases/download/v{version}/<app>-{version}-macos-{arch}.zip"
+checksum_asset = "checksums.txt"
+app_name = "<App>.app"
+arch_mapping = { amd64 = "x64" }
+```
+
+`checksum_asset` is expanded with `{version}`, `{os}` and `{arch}` like `url`, and names a file in the same directory as the archive: the last path segment of `url` is replaced by the asset name. With the example above at version 1.2.3 on Apple silicon, tsuku reads `https://github.com/<owner>/<repo>/releases/download/v1.2.3/checksums.txt` and looks for the line naming `<app>-1.2.3-macos-arm64.zip`. The file uses `sha256sum` format (`<sha256>  <file name>`), and the file name on the line must equal the archive's name exactly.
+
+The checksum file is fetched while the plan is generated (`tsuku eval`, or the planning step of `tsuku install`), and the SHA-256 it lists goes into the plan as the step's `checksum`. The download is then verified against it exactly as a literal checksum would be. Planning fails, and nothing is installed, when the checksum file can't be fetched, has no line for the archive, or lists something other than a 64-character hex SHA-256. `checksum_asset` requires an `https://` `url` and may not contain `/`, so the checksum file always comes from the archive's own release.
 
 ##### Linux Desktop Entries (desktop_entry)
 
