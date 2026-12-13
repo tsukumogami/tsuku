@@ -1,0 +1,56 @@
+name: App Bundle Tests
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'internal/actions/app_bundle*.go'
+      - 'internal/actions/download_file.go'
+      - 'internal/executor/plan_generator.go'
+      - 'test/scripts/test-app-bundle-checksum-asset.sh'
+      - '.github/workflows/app-bundle-tests.yml'
+  # ready_for_review starts the macOS job when a draft is marked ready.
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    branches: [main]
+    paths:
+      - 'internal/actions/app_bundle*.go'
+      - 'internal/actions/download_file.go'
+      - 'internal/executor/plan_generator.go'
+      - 'test/scripts/test-app-bundle-checksum-asset.sh'
+      - '.github/workflows/app-bundle-tests.yml'
+
+# The job is macOS-only. It runs on a ready pull request and on push to main,
+# on the same paths; a draft pull request skips it.
+concurrency:
+  # A newer push to a pull request cancels its older run.
+  # Push runs each get their own group, so they are never cancelled.
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  # app_bundle installs only on darwin, so its end-to-end checks need a macOS
+  # runner: a local HTTPS server, a fixture .app zip and a checksums.txt.
+  checksum-asset-e2e:
+    name: macOS app_bundle checksum_asset
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
+
+      - name: Set up Go
+        uses: actions/setup-go@7a3fe6cf4cb3a834922a1244abfce67bcef6a0c5  # v6.2.0
+        with:
+          go-version-file: 'go.mod'
+          cache-dependency-path: go.sum
+
+      - name: Run app_bundle unit and plan tests
+        run: go test -count=1 -run 'AppBundle|ChecksumAsset' ./internal/actions/ ./internal/executor/
+
+      - name: Build tsuku
+        run: CGO_ENABLED=0 go build -o tsuku ./cmd/tsuku
+
+      - name: Run checksum_asset end-to-end test
+        run: ./test/scripts/test-app-bundle-checksum-asset.sh ./tsuku
