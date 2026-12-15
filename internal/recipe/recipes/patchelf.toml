@@ -4,15 +4,19 @@ description = "Utility to modify the dynamic linker and RPATH of ELF executables
 homepage = "https://github.com/NixOS/patchelf"
 binaries = ["bin/patchelf"]
 
-# glibc Linux: Homebrew bottles
+# glibc Linux: upstream release binaries. patchelf is what relocates every
+# other Homebrew bottle, so it must run on hosts older than the glibc Homebrew
+# builds against (the 0.19.1 bottle needs GLIBC_2.38, see #2451). The upstream
+# tarballs are statically linked and have no glibc floor.
+#
+# There is no [version] block: the version still comes from the Homebrew
+# formula (inferred from the macOS step), which upstream never trails because
+# Homebrew packages upstream releases. {version} is the upstream tag.
 [[steps]]
-action = "homebrew"
-formula = "patchelf"
-when = { os = ["linux"], libc = ["glibc"] }
-
-[[steps]]
-action = "install_binaries"
-outputs = ["bin/patchelf"]
+action = "download_archive"
+url = "https://github.com/NixOS/patchelf/releases/download/{version}/patchelf-{version}-{arch}.tar.gz"
+binaries = ["bin/patchelf"]
+arch_mapping = { amd64 = "x86_64", arm64 = "aarch64" }
 when = { os = ["linux"], libc = ["glibc"] }
 
 # musl Linux: System packages (apk handles transitive deps)
