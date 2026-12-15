@@ -1,5 +1,6 @@
 {
   "format_version": 5,
+  "storage_version": 1,
   "tool": "patchelf",
   "version": "0.18.0",
   "platform": {
@@ -12,48 +13,51 @@
     {
       "action": "download_file",
       "params": {
-        "checksum": "fe8a76cdde4a5666cccbcdfc328bfb77f5d05b63a52ce103b487166be696ac6b",
-        "dest": "patchelf.tar.gz",
-        "url": "https://ghcr.io/v2/homebrew/core/patchelf/blobs/sha256:fe8a76cdde4a5666cccbcdfc328bfb77f5d05b63a52ce103b487166be696ac6b"
+        "checksum": "ce84f2447fb7a8679e58bc54a20dc2b01b37b5802e12c57eece772a6f14bf3f0",
+        "checksum_algo": "sha256",
+        "dest": "patchelf-0.18.0-x86_64.tar.gz",
+        "url": "https://github.com/NixOS/patchelf/releases/download/0.18.0/patchelf-0.18.0-x86_64.tar.gz"
       },
       "evaluable": true,
       "deterministic": true,
-      "url": "https://ghcr.io/v2/homebrew/core/patchelf/blobs/sha256:fe8a76cdde4a5666cccbcdfc328bfb77f5d05b63a52ce103b487166be696ac6b",
-      "checksum": "fe8a76cdde4a5666cccbcdfc328bfb77f5d05b63a52ce103b487166be696ac6b",
-      "size": 130124
+      "url": "https://github.com/NixOS/patchelf/releases/download/0.18.0/patchelf-0.18.0-x86_64.tar.gz",
+      "checksum": "ce84f2447fb7a8679e58bc54a20dc2b01b37b5802e12c57eece772a6f14bf3f0",
+      "size": 457219
     },
     {
       "action": "extract",
       "params": {
-        "archive": "patchelf.tar.gz",
+        "archive": "patchelf-0.18.0-x86_64.tar.gz",
         "format": "tar.gz",
-        "strip_dirs": 2
+        "strip_dirs": 0
       },
       "evaluable": true,
       "deterministic": true
     },
     {
-      "action": "homebrew_relocate",
+      "action": "chmod",
       "params": {
-        "formula": "patchelf"
+        "files": [
+          "bin/patchelf"
+        ]
       },
-      "evaluable": false,
+      "evaluable": true,
       "deterministic": true
     },
     {
       "action": "install_binaries",
       "params": {
-        "outputs": [
+        "binaries": [
           "bin/patchelf"
-        ]
+        ],
+        "install_mode": "binaries"
       },
       "evaluable": true,
       "deterministic": true
     }
   ],
   "verify": {
-    "command": "patchelf --version",
-    "pattern": "patchelf {version}"
+    "command": "patchelf --version"
   },
   "binaries": [
     "bin/patchelf"

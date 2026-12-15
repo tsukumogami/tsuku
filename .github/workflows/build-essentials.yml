@@ -173,22 +173,19 @@ jobs:
   # This validates that configure_make falls back to zig when no gcc exists
   # Libtool compatibility via -print-prog-name workaround (ziglang/zig#17273)
   #
-  # The base image must be new enough for the patchelf Homebrew bottle to run.
-  # gdbm-source pulls in make, which tsuku installs from a bottle and relocates
-  # with patchelf - and patchelf is itself a bottle, built against whatever
-  # glibc Homebrew currently targets. On an older image it installs fine and
-  # then cannot execute, taking every relocation with it (#2447).
-  #
-  # That floor moves whenever Homebrew bumps its Linux build toolchain. As of
-  # #2447 it was glibc 2.38, so ubuntu:22.04 (2.35) failed and ubuntu:24.04
-  # (2.39) works. If this job starts failing the same way again, check the
-  # bottle's requirement before assuming the image is fine. Removing the
-  # dependency on the image's glibc entirely is tracked in #2451.
+  # Runs on ubuntu:22.04 (glibc 2.35) on purpose. gdbm-source pulls in make,
+  # which tsuku installs from a Homebrew bottle and relocates with patchelf.
+  # patchelf comes from the upstream NixOS/patchelf release binaries, which are
+  # statically linked, so it runs on any host. It used to be a Homebrew bottle
+  # built against whatever glibc Homebrew targeted (2.38 for 0.19.1), which
+  # could not run here and broke every relocation (#2451, #2447). Keep this
+  # image old: it is the only end-to-end check on an older glibc, and the floor
+  # step below fails if a patchelf bump brings a glibc requirement back.
   test-no-gcc:
     name: "No-GCC Container: gdbm-source"
     runs-on: ubuntu-latest
     container:
-      image: ubuntu:24.04
+      image: ubuntu:22.04
       options: --user root
 
     steps:
@@ -246,6 +243,12 @@ jobs:
           echo "Building gdbm-source - should use zig cc since no gcc exists"
           echo "System make: $(which make)"
           ./tsuku install --recipe testdata/recipes/gdbm-source.toml --force
+
+      - name: Check installed patchelf needs no glibc newer than 2.34
+        run: |
+          PATCHELF=$(ls -d "${TSUKU_HOME:-$HOME/.tsuku}"/tools/patchelf-*/bin/patchelf | head -n 1)
+          echo "patchelf: $PATCHELF"
+          TSUKU_PATCHELF_BIN="$PATCHELF" go test ./internal/recipe -run TestPatchelfGlibcFloor -count=1 -v
 
       - name: "Verify gdbm-source functionality"
         run: ./test/scripts/verify-tool.sh gdbm-source
