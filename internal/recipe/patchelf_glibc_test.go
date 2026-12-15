@@ -40,7 +40,7 @@ func glibcRequirements(path string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	syms, err := f.ImportedSymbols()
 	if err != nil {
 		// A binary with no dynamic section has nothing to import.
