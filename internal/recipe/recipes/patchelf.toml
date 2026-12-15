@@ -38,4 +38,5 @@ when = { os = ["darwin"] }
 
 [verify]
 command = "patchelf --version"
-pattern = "patchelf {version}"
+mode = "output"
+reason = "Alpine musl installs patchelf via apk at the distribution's version (0.18.0), not the Homebrew-resolved version, so output mode verifies availability across all platforms"

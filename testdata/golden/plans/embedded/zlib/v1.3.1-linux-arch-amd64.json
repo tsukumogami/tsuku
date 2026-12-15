@@ -61,8 +61,7 @@
         }
       ],
       "verify": {
-        "command": "patchelf --version",
-        "pattern": "patchelf {version}"
+        "command": "patchelf --version"
       }
     }
   ],
