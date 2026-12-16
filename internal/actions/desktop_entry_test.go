@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/tsukumogami/tsuku/internal/recipe"
 )
@@ -353,6 +354,44 @@ func TestDesktopEntryAction_ExecuteWithoutUpdateDesktopDatabase(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(f.dataHome, "applications", "tsuku-myapp.desktop")); err != nil {
 		t.Errorf("entry not written: %v", err)
+	}
+}
+
+// TestDesktopEntryAction_UpdateTouchesIconTheme is the update path of
+// tsukumogami/bunki#120: a second install with a new icon of the same size
+// replaces a file inside hicolor/<size>/apps, which changes only that folder's
+// mtime. The desktop rescans the theme when the hicolor folder's own mtime
+// changes, so the step has to move it or the old icon stays on screen.
+func TestDesktopEntryAction_UpdateTouchesIconTheme(t *testing.T) {
+	f := newDesktopFixture(t)
+	if err := (&DesktopEntryAction{}).Execute(f.ctx, desktopParams()); err != nil {
+		t.Fatalf("install: Execute() error = %v", err)
+	}
+	themeDir := filepath.Join(f.dataHome, "icons", "hicolor")
+	old := time.Now().Add(-48 * time.Hour).Truncate(time.Second)
+	if err := os.Chtimes(themeDir, old, old); err != nil {
+		t.Fatal(err)
+	}
+
+	// The new release ships a different icon of the same size.
+	newIcon := append(pngHeader(256, 256), []byte("new release")...)
+	if err := os.WriteFile(filepath.Join(f.installDir, "myapp", "icon.png"), newIcon, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := (&DesktopEntryAction{}).Execute(f.ctx, desktopParams()); err != nil {
+		t.Fatalf("update: Execute() error = %v", err)
+	}
+
+	got, err := os.ReadFile(filepath.Join(themeDir, "256x256", "apps", "tsuku-myapp.png"))
+	if err != nil || !bytes.Equal(got, newIcon) {
+		t.Fatalf("update did not write the new icon (err %v)", err)
+	}
+	info, err := os.Stat(themeDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !info.ModTime().After(old) {
+		t.Errorf("no touch of the hicolor folder's mtime after the update: still %v", info.ModTime())
 	}
 }
 
