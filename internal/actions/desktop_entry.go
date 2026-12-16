@@ -227,6 +227,7 @@ func (a *DesktopEntryAction) Execute(ctx *ExecutionContext, params map[string]in
 	reporter.Log("   Desktop entry: %s", entryPath)
 	reporter.Log("   Icon: %s", iconPath)
 
+	refreshIconTheme(ctx.Context, filepath.Join(dataHome, "icons", "hicolor"))
 	refreshDesktopDatabase(ctx.Context, appsDir)
 
 	ctx.DesktopFiles = []string{entryPath, iconPath}
@@ -457,11 +458,45 @@ func writeFileReplacing(path string, data []byte) error {
 	return nil
 }
 
+// refreshIconTheme tells the desktop that an icon in the theme at themeDir
+// changed. GTK and GNOME Shell keep the icons they have loaded until the theme
+// folder's own mtime changes. Replacing an icon only changes its size
+// folder's apps/ directory, so an update that keeps the icon's name and size
+// would leave the old icon on screen until the next login; setting the theme
+// folder's mtime makes them rescan it.
+//
+// When the folder already holds an icon-theme.cache, gtk-update-icon-cache
+// rewrites it, so the cache is newer than the folder again and stays in use.
+// The touch comes first for that reason. A folder without a cache doesn't get
+// one: nothing else that installs icons there would keep it current.
+//
+// Both steps only speed up what the next login would do anyway, so a missing
+// program or a failure is ignored.
+func refreshIconTheme(parent context.Context, themeDir string) {
+	now := time.Now()
+	if err := os.Chtimes(themeDir, now, now); err != nil {
+		return
+	}
+	if _, err := os.Stat(filepath.Join(themeDir, "icon-theme.cache")); err != nil {
+		return
+	}
+	// --ignore-theme-index: a user theme folder usually has no index.theme,
+	// which the program otherwise requires.
+	runDesktopTool(parent, "gtk-update-icon-cache", "--force", "--ignore-theme-index", "--quiet", themeDir)
+}
+
 // refreshDesktopDatabase runs update-desktop-database on dir when the program
 // exists. It only refreshes a cache; launchers read the entry without it, so
 // a missing program or a failure is ignored.
 func refreshDesktopDatabase(parent context.Context, dir string) {
-	program, err := exec.LookPath("update-desktop-database")
+	runDesktopTool(parent, "update-desktop-database", dir)
+}
+
+// runDesktopTool runs a desktop cache tool from PATH with a short timeout. A
+// missing program or a failure is ignored: callers use it only for caches the
+// desktop rebuilds on its own.
+func runDesktopTool(parent context.Context, name string, args ...string) {
+	program, err := exec.LookPath(name)
 	if err != nil {
 		return
 	}
@@ -470,5 +505,5 @@ func refreshDesktopDatabase(parent context.Context, dir string) {
 	}
 	ctx, cancel := context.WithTimeout(parent, 10*time.Second)
 	defer cancel()
-	_ = exec.CommandContext(ctx, program, dir).Run()
+	_ = exec.CommandContext(ctx, program, args...).Run()
 }
