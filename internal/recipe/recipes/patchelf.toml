@@ -3,6 +3,12 @@ name = "patchelf"
 description = "Utility to modify the dynamic linker and RPATH of ELF executables"
 homepage = "https://github.com/NixOS/patchelf"
 binaries = ["bin/patchelf"]
+# Intel macOS: Homebrew publishes no x86_64 macOS bottle for current patchelf
+# releases, and upstream ships Linux binaries only. Nothing in tsuku needs
+# patchelf on macOS (it edits ELF files; Mach-O relocation uses
+# install_name_tool), so the platform is left out rather than pinned to an
+# old bottle.
+unsupported_platforms = ["darwin/amd64"]
 
 # glibc Linux: upstream release binaries. patchelf is what relocates every
 # other Homebrew bottle, so it must run on hosts older than the glibc Homebrew
