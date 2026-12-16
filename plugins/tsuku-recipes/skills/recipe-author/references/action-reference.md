@@ -730,8 +730,10 @@ Writes `$XDG_DATA_HOME/applications/tsuku-<tool>.desktop` (default
 it survives `tsuku update`, and copies the icon to
 `$XDG_DATA_HOME/icons/hicolor/<size>/apps/`. The size comes from the PNG
 header: it must be square and one of 16, 22, 24, 32, 36, 48, 64, 72, 96, 128,
-192, 256 or 512 (SVG goes to `scalable`). Runs `update-desktop-database` when
-present. `tsuku remove` deletes both files. Absolute paths, `..`, and newlines
+192, 256 or 512 (SVG goes to `scalable`). Touches the hicolor folder so the
+desktop shows a changed icon after `tsuku update`, and runs
+`gtk-update-icon-cache` (when a cache exists) and `update-desktop-database`
+when present. `tsuku remove` deletes both files. Absolute paths, `..`, and newlines
 or control characters in `name`/`comment`/`startup_wm_class` are rejected.
 Without `startup_wm_class` the entry has no `StartupWMClass` line.
 

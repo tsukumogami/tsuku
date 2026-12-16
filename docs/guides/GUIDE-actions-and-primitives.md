@@ -363,7 +363,10 @@ The action:
 1. Writes `$XDG_DATA_HOME/applications/tsuku-<tool>.desktop` (`~/.local/share` when `XDG_DATA_HOME` is unset)
 2. Points its `Exec` line at `$TSUKU_HOME/tools/current/<binary>`, the link tsuku keeps on the active version, so the entry keeps working after `tsuku update`
 3. Copies the icon to `$XDG_DATA_HOME/icons/hicolor/<size>/apps/tsuku-<tool>.<ext>`, where the size is read from the PNG header (`scalable` for SVG). A PNG must be square and one of the sizes the hicolor theme declares: 16, 22, 24, 32, 36, 48, 64, 72, 96, 128, 192, 256 or 512.
-4. Runs `update-desktop-database` on the applications folder when it's installed, ignoring a failure
+4. Sets the mtime of `$XDG_DATA_HOME/icons/hicolor` so GTK and GNOME Shell rescan the theme and show a changed icon without a new login, and rewrites that folder's `icon-theme.cache` with `gtk-update-icon-cache` when both exist
+5. Runs `update-desktop-database` on the applications folder when it's installed
+
+Missing programs and their failures are ignored in the last two steps: they only speed up what the next login would do anyway.
 
 `tsuku remove` deletes the entry and the icon. Removing one version leaves them in place while another installed version still records them.
 

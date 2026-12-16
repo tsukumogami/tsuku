@@ -33,6 +33,9 @@ type desktopFixture struct {
 	installDir string
 	currentDir string
 	marker     string // written by the stand-in update-desktop-database
+	// iconCacheMarker gets one line per run of the stand-in
+	// gtk-update-icon-cache, holding its arguments.
+	iconCacheMarker string
 }
 
 // newDesktopFixture lays out an installed "myapp" in a temp directory and
@@ -63,6 +66,13 @@ func newDesktopFixture(t *testing.T) *desktopFixture {
 	// is ignored.
 	script := "#!/bin/sh\nprintf '%s' \"$1\" > \"$DESKTOP_MARKER\"\nexit 1\n"
 	if err := os.WriteFile(filepath.Join(binDir, "update-desktop-database"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// The same for gtk-update-icon-cache, appending one line per run.
+	f.iconCacheMarker = filepath.Join(tmp, "gtk-update-icon-cache.args")
+	t.Setenv("ICON_CACHE_MARKER", f.iconCacheMarker)
+	script = "#!/bin/sh\necho \"$*\" >> \"$ICON_CACHE_MARKER\"\nexit 1\n"
+	if err := os.WriteFile(filepath.Join(binDir, "gtk-update-icon-cache"), []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
 
@@ -392,6 +402,83 @@ func TestDesktopEntryAction_UpdateTouchesIconTheme(t *testing.T) {
 	}
 	if !info.ModTime().After(old) {
 		t.Errorf("no touch of the hicolor folder's mtime after the update: still %v", info.ModTime())
+	}
+}
+
+// TestDesktopEntryAction_IconCacheRefresh covers gtk-update-icon-cache: with
+// an icon-theme.cache in the user hicolor folder it is rewritten on install
+// and again on update, after the touch; without one, none is created.
+func TestDesktopEntryAction_IconCacheRefresh(t *testing.T) {
+	t.Run("existing cache", func(t *testing.T) {
+		f := newDesktopFixture(t)
+		themeDir := filepath.Join(f.dataHome, "icons", "hicolor")
+		if err := os.MkdirAll(themeDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(themeDir, "icon-theme.cache"), []byte("cache"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		want := "--force --ignore-theme-index --quiet " + themeDir + "\n"
+
+		// Install, then update; the stand-in exits 1 and neither fails.
+		for i, step := range []string{"install", "update"} {
+			if err := (&DesktopEntryAction{}).Execute(f.ctx, desktopParams()); err != nil {
+				t.Fatalf("%s: Execute() error = %v", step, err)
+			}
+			got, err := os.ReadFile(f.iconCacheMarker)
+			if err != nil {
+				t.Fatalf("%s: gtk-update-icon-cache was not run: %v", step, err)
+			}
+			if string(got) != strings.Repeat(want, i+1) {
+				t.Errorf("%s: gtk-update-icon-cache runs =\n%s\nwant %d of\n%s", step, got, i+1, want)
+			}
+		}
+	})
+
+	t.Run("no cache", func(t *testing.T) {
+		f := newDesktopFixture(t)
+		if err := (&DesktopEntryAction{}).Execute(f.ctx, desktopParams()); err != nil {
+			t.Fatalf("Execute() error = %v", err)
+		}
+		if _, err := os.Stat(f.iconCacheMarker); !os.IsNotExist(err) {
+			t.Errorf("gtk-update-icon-cache ran with no cache in the folder (stat err %v)", err)
+		}
+	})
+}
+
+// TestDesktopEntryAction_WithoutDesktopTools: with neither
+// gtk-update-icon-cache nor update-desktop-database on PATH, an update still
+// succeeds, writes the new icon and touches the theme folder.
+func TestDesktopEntryAction_WithoutDesktopTools(t *testing.T) {
+	f := newDesktopFixture(t)
+	t.Setenv("PATH", t.TempDir()) // nothing on it
+	themeDir := filepath.Join(f.dataHome, "icons", "hicolor")
+	if err := os.MkdirAll(themeDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(themeDir, "icon-theme.cache"), []byte("cache"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := (&DesktopEntryAction{}).Execute(f.ctx, desktopParams()); err != nil {
+		t.Fatalf("install: Execute() error = %v", err)
+	}
+	old := time.Now().Add(-48 * time.Hour).Truncate(time.Second)
+	if err := os.Chtimes(themeDir, old, old); err != nil {
+		t.Fatal(err)
+	}
+	if err := (&DesktopEntryAction{}).Execute(f.ctx, desktopParams()); err != nil {
+		t.Fatalf("update: Execute() error = %v", err)
+	}
+	info, err := os.Stat(themeDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !info.ModTime().After(old) {
+		t.Errorf("theme folder mtime not moved without the tools: %v", info.ModTime())
+	}
+	if _, err := os.Stat(f.iconCacheMarker); !os.IsNotExist(err) {
+		t.Errorf("a stand-in ran though PATH is empty (stat err %v)", err)
 	}
 }
 
