@@ -341,3 +341,94 @@ func TestFilterStepsByTarget_GPU(t *testing.T) {
 		})
 	}
 }
+
+// bunkiLikeRecipe mirrors a desktop app recipe: a Linux-only archive step
+// installs a launcher binary, and a macOS-only app_bundle step installs the
+// app with no binary of its own.
+func bunkiLikeRecipe() *recipe.Recipe {
+	return &recipe.Recipe{
+		Metadata: recipe.MetadataSection{Name: "bunki"},
+		Steps: []recipe.Step{
+			{
+				Action: "github_archive",
+				When:   &recipe.WhenClause{OS: []string{"linux"}},
+				Params: map[string]interface{}{
+					"repo":     "tsukumogami/bunki",
+					"binaries": []interface{}{"bunki-launcher"},
+				},
+			},
+			{
+				Action: "app_bundle",
+				When:   &recipe.WhenClause{OS: []string{"darwin"}},
+				Params: map[string]interface{}{"app_name": "bunki.app"},
+			},
+		},
+	}
+}
+
+func TestBinariesForTarget_LinuxOnlyBinary(t *testing.T) {
+	t.Parallel()
+
+	r := bunkiLikeRecipe()
+
+	darwin := BinariesForTarget(r, platform.NewTarget("darwin/arm64", "", "", "apple"))
+	for _, b := range darwin {
+		if b == "bunki-launcher" || b == "bin/bunki-launcher" {
+			t.Errorf("BinariesForTarget(darwin) = %q, want no bunki-launcher: only a linux step installs it", darwin)
+		}
+	}
+
+	linux := BinariesForTarget(r, platform.NewTarget("linux/amd64", "debian", "glibc", "none"))
+	if len(linux) != 1 || linux[0] != "bin/bunki-launcher" {
+		t.Errorf("BinariesForTarget(linux) = %q, want [bin/bunki-launcher]", linux)
+	}
+
+	if len(r.Steps) != 2 {
+		t.Errorf("BinariesForTarget modified the recipe: %d steps, want 2", len(r.Steps))
+	}
+}
+
+func TestBinariesForTarget_NoWhenClauses(t *testing.T) {
+	t.Parallel()
+
+	r := &recipe.Recipe{
+		Metadata: recipe.MetadataSection{Name: "tool"},
+		Steps: []recipe.Step{
+			{Action: "cargo_install", Params: map[string]interface{}{
+				"crate":       "tool",
+				"executables": []interface{}{"tool", "tool-helper"},
+			}},
+		},
+	}
+
+	got := BinariesForTarget(r, platform.NewTarget("darwin/arm64", "", "", "apple"))
+	want := r.ExtractBinaries()
+	if len(got) != len(want) {
+		t.Fatalf("BinariesForTarget = %q, want %q (same as ExtractBinaries)", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("BinariesForTarget[%d] = %q, want %q", i, got[i], want[i])
+		}
+	}
+}
+
+func TestBinariesForTarget_MetadataBinariesWin(t *testing.T) {
+	t.Parallel()
+
+	r := bunkiLikeRecipe()
+	r.Metadata.Binaries = []string{"bin/declared"}
+
+	got := BinariesForTarget(r, platform.NewTarget("darwin/arm64", "", "", "apple"))
+	if len(got) != 1 || got[0] != "bin/declared" {
+		t.Errorf("BinariesForTarget = %q, want [bin/declared] from metadata.binaries", got)
+	}
+}
+
+func TestBinariesForTarget_NilRecipe(t *testing.T) {
+	t.Parallel()
+
+	if got := BinariesForTarget(nil, platform.NewTarget("linux/amd64", "", "", "")); got != nil {
+		t.Errorf("BinariesForTarget(nil) = %q, want nil", got)
+	}
+}

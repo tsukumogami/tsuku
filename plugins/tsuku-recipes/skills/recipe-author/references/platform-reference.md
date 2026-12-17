@@ -35,6 +35,7 @@ when = { os = ["linux"], libc = ["glibc"] }
 - Array values within a field OR together
 - Empty `when` (or omitted) matches everything
 - `platform` and `os` are mutually exclusive at the top level
+- A step that doesn't match adds no binaries: `tsuku install` records and links only the binaries of the steps that match, so a binary listed in a `when = { os = ["linux"] }` step isn't expected on macOS. `metadata.binaries`, when set, applies on every platform.
 
 Examples:
 
