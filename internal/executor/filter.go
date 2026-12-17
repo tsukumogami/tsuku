@@ -49,3 +49,19 @@ func stepMatchesTarget(step recipe.Step, target platform.Target) bool {
 
 	return true
 }
+
+// BinariesForTarget returns the binaries a recipe installs on the given
+// target. Recipe.ExtractBinaries reads every step, so a binary that only a
+// step limited by a when clause installs (a Linux-only launcher, say) is listed
+// on every platform. This collects binaries only from the steps
+// FilterStepsByTarget keeps for the target, the steps the plan for that target
+// runs. A recipe's metadata.binaries still takes precedence, as it does in
+// ExtractBinaries. The recipe passed in is not modified.
+func BinariesForTarget(r *recipe.Recipe, target platform.Target) []string {
+	if r == nil {
+		return nil
+	}
+	filtered := *r
+	filtered.Steps = FilterStepsByTarget(r.Steps, target)
+	return filtered.ExtractBinaries()
+}

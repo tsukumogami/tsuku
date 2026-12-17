@@ -628,8 +628,9 @@ func installWithDependencies(ctx context.Context, args installArgs, visited map[
 			priorCleanup = recordedCleanupFor(mgr, toolName, version)
 		}
 
-		// Extract binaries from recipe to store in state
-		binaries := r.ExtractBinaries()
+		// Binaries to store in state: only those the steps for this
+		// platform install.
+		binaries := installBinaries(r, plan)
 		installOpts := install.DefaultInstallOptions()
 		installOpts.Binaries = binaries
 		installOpts.RequestedVersion = versionConstraint // Record what user asked for ("17", "@lts", "")
