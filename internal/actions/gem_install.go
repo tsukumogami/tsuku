@@ -121,7 +121,7 @@ func (a *GemInstallAction) Execute(ctx *ExecutionContext, params map[string]inte
 		gemPath = ResolveGem()
 		if gemPath == "" {
 			// Fallback to gem in PATH
-			gemPath = "gem"
+			gemPath = LookPathInDirs("gem", nil)
 		}
 	}
 

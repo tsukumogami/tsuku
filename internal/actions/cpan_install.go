@@ -298,7 +298,7 @@ SCRIPT_DIR="$(cd -P "$(dirname "$SCRIPT_PATH")" && pwd)"
 INSTALL_DIR="$(dirname "$SCRIPT_DIR")"
 
 export PERL5LIB="$INSTALL_DIR/lib/perl5"
-export PATH="%s:$PATH"
+export PATH="%s${PATH:+:$PATH}"
 exec perl "$SCRIPT_DIR/%s.cpanm" "$@"
 `, exe, perlDir, exe)
 

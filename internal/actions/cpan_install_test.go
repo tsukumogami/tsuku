@@ -791,6 +791,9 @@ exit 0
 	if !strings.Contains(string(wrapperContent), "PERL5LIB") {
 		t.Errorf("wrapper should contain PERL5LIB, got: %s", string(wrapperContent))
 	}
+	if !strings.Contains(string(wrapperContent), `${PATH:+:$PATH}"`) {
+		t.Errorf("wrapper should add the old PATH only when it is set, got: %s", string(wrapperContent))
+	}
 
 	if !strings.Contains(string(wrapperContent), "ack.cpanm") {
 		t.Errorf("wrapper should reference ack.cpanm, got: %s", string(wrapperContent))

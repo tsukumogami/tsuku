@@ -101,7 +101,7 @@ func (a *CargoInstallAction) Execute(ctx *ExecutionContext, params map[string]in
 		cargoPath = ResolveCargo()
 		if cargoPath == "" {
 			// Fallback to cargo in PATH
-			cargoPath = "cargo"
+			cargoPath = LookPathInDirs("cargo", nil)
 		}
 	}
 

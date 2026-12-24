@@ -256,7 +256,7 @@ func (a *PipExecAction) Execute(ctx *ExecutionContext, params map[string]interfa
 REAL="$(readlink -f "$0" 2>/dev/null || realpath "$0" 2>/dev/null || echo "$0")"
 SCRIPT_DIR="$(cd "$(dirname "$REAL")" && pwd)"
 VENV_DIR="$SCRIPT_DIR/../venvs/%s"
-export PATH="$VENV_DIR/bin:$PATH"
+export PATH="$VENV_DIR/bin${PATH:+:$PATH}"
 exec "$VENV_DIR/bin/python3" "$VENV_DIR/bin/%s" "$@"
 `, exe, packageName, exe)
 		} else {
@@ -267,7 +267,7 @@ exec "$VENV_DIR/bin/python3" "$VENV_DIR/bin/%s" "$@"
 REAL="$(readlink -f "$0" 2>/dev/null || realpath "$0" 2>/dev/null || echo "$0")"
 SCRIPT_DIR="$(cd "$(dirname "$REAL")" && pwd)"
 VENV_DIR="$SCRIPT_DIR/../venvs/%s"
-export PATH="$VENV_DIR/bin:$PATH"
+export PATH="$VENV_DIR/bin${PATH:+:$PATH}"
 exec "$VENV_DIR/bin/%s" "$@"
 `, exe, packageName, exe)
 		}

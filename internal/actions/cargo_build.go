@@ -127,7 +127,7 @@ func (a *CargoBuildAction) Execute(ctx *ExecutionContext, params map[string]inte
 	if cargoPath == "" {
 		cargoPath = ResolveCargo()
 		if cargoPath == "" {
-			cargoPath = "cargo"
+			cargoPath = LookPathInDirs("cargo", nil)
 		}
 	}
 
@@ -352,7 +352,7 @@ func (a *CargoBuildAction) executeLockDataMode(ctx *ExecutionContext, params map
 	// Get cargo path
 	cargoPath := ResolveCargo()
 	if cargoPath == "" {
-		cargoPath = "cargo"
+		cargoPath = LookPathInDirs("cargo", nil)
 	}
 
 	// Validate Rust version if specified

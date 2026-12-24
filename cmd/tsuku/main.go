@@ -58,6 +58,7 @@ func init() {
 	// Initialize logger and trigger background update checks before command execution
 	rootCmd.PersistentPreRun = func(cmd *cobra.Command, args []string) {
 		initLogger(cmd, args)
+		repairWrappers(cmd.Name())
 
 		// Skip update check for commands that have their own trigger or shouldn't check
 		skip := map[string]bool{

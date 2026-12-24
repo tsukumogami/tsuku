@@ -1135,6 +1135,9 @@ DEPENDENCIES
 		if !strings.Contains(wrapperStr, exe+".gem") {
 			t.Errorf("wrapper for %s should reference %s.gem", exe, exe)
 		}
+		if !strings.Contains(wrapperStr, rubyBinDir+`${PATH:+:$PATH}"`) {
+			t.Errorf("wrapper for %s should add the old PATH only when it is set", exe)
+		}
 
 		// Verify .gem file was created
 		gemPath := filepath.Join(workDir, "bin", exe+".gem")

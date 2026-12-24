@@ -233,7 +233,7 @@ The cache is rebuilt whenever the active version changes: install, upgrade, `act
 tsuku doctor
 ```
 
-Doctor checks that `$TSUKU_HOME` exists, both directories are on PATH, the state file is accessible, shell init caches are current, no orphaned staging directories remain, and every tool tsuku manages is the one your shell actually reaches. If something's wrong, it tells you what to fix.
+Doctor checks that `$TSUKU_HOME` exists, both directories are on PATH, the state file is accessible, shell init caches are current, no orphaned staging directories remain, every tool tsuku manages is the one your shell actually reaches, and the tool wrappers in `tools/current` are up to date. If something's wrong, it tells you what to fix.
 
 Three shell.d diagnostics are worth knowing:
 
@@ -248,6 +248,16 @@ tsuku doctor --fix
 ```
 
 `--fix` repairs the two things it can generate from scratch: a stale `$TSUKU_HOME/env`, and stale shell caches. It won't touch a hash mismatch or a symlink, because both mean something outside tsuku wrote into `share/shell.d/` and tsuku can't reproduce the original bytes. Recover with `tsuku remove <tool>@<version> && tsuku install <tool>@<version>`, or delete the offending file if you put it there.
+
+### Outdated Tool Wrappers
+
+Some tools start through a small script in `$TSUKU_HOME/tools/current`. When a new tsuku version changes that script, the first command you run updates the ones already installed and says so once on stderr:
+
+```
+tsuku: updated 15 tool wrappers written by an earlier version
+```
+
+A file that was edited, or that another user owns, is left alone. `tsuku doctor` lists it under `Tool wrappers` as a `WARN`, which doesn't change the exit code. Run `tsuku install <tool> --reinstall` to write a new one, or remove the file if you don't need it. `--fix` doesn't change these files.
 
 ### When Another Copy Wins
 

@@ -322,5 +322,18 @@ func runDoctorChecks(cfg *config.Config, homeDir string) (failed bool, selection
 		fmt.Fprintf(os.Stderr, "    Move the tsuku entries ahead of it, or remove the other copy.\n")
 	}
 
+	// Check 10: Wrappers that the repair at startup left alone.
+	fmt.Fprintf(os.Stdout, "  Tool wrappers")
+	if outdated := install.OutdatedWrappers(cfg); len(outdated) == 0 {
+		fmt.Println(" ... ok")
+	} else {
+		fmt.Printf(" ... WARN (%d outdated)\n", len(outdated))
+		for _, name := range outdated {
+			fmt.Fprintf(os.Stderr, "    %s adds an empty entry to the library path\n", cfg.CurrentSymlink(name))
+		}
+		fmt.Fprintf(os.Stderr, "    tsuku didn't update these files: they were edited, another user owns them,\n    or tsuku can't write to %s\n", cfg.CurrentDir)
+		fmt.Fprintf(os.Stderr, "    Run: tsuku install <tool> --reinstall, or remove the file if you don't need it\n")
+	}
+
 	return failed, selection
 }

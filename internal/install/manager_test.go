@@ -70,7 +70,7 @@ func TestGenerateWrapperScript_SinglePathAddition(t *testing.T) {
 	}
 
 	// Should have PATH= line with the addition
-	expectedPath := `PATH="/home/user/.tsuku/tools/nodejs-20.10.0/bin:$PATH"`
+	expectedPath := `PATH="/home/user/.tsuku/tools/nodejs-20.10.0/bin${PATH:+:$PATH}"`
 	if !strings.Contains(content, expectedPath) {
 		t.Errorf("wrapper should have PATH addition, want %s, got: %s", expectedPath, content)
 	}
@@ -104,8 +104,8 @@ func TestGenerateWrapperScript_MultiplePathAdditions(t *testing.T) {
 	if !strings.Contains(content, "/home/user/.tsuku/tools/python-3.11.0/bin") {
 		t.Errorf("wrapper should contain python path, got: %s", content)
 	}
-	if !strings.Contains(content, ":$PATH\"") {
-		t.Errorf("wrapper should end PATH with :$PATH, got: %s", content)
+	if !strings.Contains(content, "${PATH:+:$PATH}\"") {
+		t.Errorf("wrapper should end PATH with the old value when it is set, got: %s", content)
 	}
 
 	// Should have exec with target

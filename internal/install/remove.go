@@ -56,7 +56,10 @@ func (m *Manager) Remove(ctx context.Context, name string) error {
 	// 3. Remove symlink if it points to this tool
 	symlinkPath := m.config.CurrentSymlink(name)
 	if _, err := os.Lstat(symlinkPath); err == nil {
-		if err := os.Remove(symlinkPath); err != nil {
+		unlock := m.lockCurrentDir()
+		err := os.Remove(symlinkPath)
+		unlock()
+		if err != nil {
 			err = fmt.Errorf("failed to remove symlink: %w", err)
 			m.publishRemoveOutcome(name, version, "", src, err)
 			return err
@@ -308,10 +311,12 @@ func (m *Manager) removeToolEntirely(name string, toolState *ToolState) error {
 	}
 
 	// Remove symlinks
+	unlock := m.lockCurrentDir()
 	for binaryName := range binaries {
 		symlinkPath := m.config.CurrentSymlink(binaryName)
 		_ = os.Remove(symlinkPath) // Ignore errors - symlink may not exist
 	}
+	unlock()
 
 	// Remove from state
 	return m.state.RemoveTool(name)

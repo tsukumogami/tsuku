@@ -72,7 +72,7 @@ func (a *NpmInstallAction) Execute(ctx *ExecutionContext, params map[string]inte
 	// Get npm path (optional, defaults to "npm" from PATH)
 	npmPath, _ := GetString(params, "npm_path")
 	if npmPath == "" {
-		npmPath = "npm"
+		npmPath = LookPathInDirs("npm", nil)
 	}
 
 	reporter.Log("   Package: %s@%s", packageName, ctx.Version)

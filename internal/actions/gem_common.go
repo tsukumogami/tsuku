@@ -23,7 +23,7 @@ INSTALL_DIR="$(dirname "$SCRIPT_DIR")"
 export GEM_HOME="$INSTALL_DIR/%s"
 export GEM_PATH="$GEM_HOME"
 # Add Ruby to PATH and explicitly call ruby (don't rely on shebang)
-export PATH="%s:$PATH"
+export PATH="%s${PATH:+:$PATH}"
 exec ruby "$SCRIPT_DIR/%s.gem" "$@"
 `
 

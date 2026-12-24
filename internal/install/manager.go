@@ -535,6 +535,8 @@ func (m *Manager) createBinarySymlink(ctx context.Context, toolName, version, bi
 		return fmt.Errorf("invalid symlink target: %w", err)
 	}
 
+	defer m.lockCurrentDir()()
+
 	// Create or replace symlink atomically
 	if err := AtomicSymlink(targetPath, symlinkPath); err != nil {
 		return fmt.Errorf("failed to create symlink: %w", err)
@@ -638,6 +640,8 @@ func (m *Manager) createBinaryWrapper(ctx context.Context, toolName, version, bi
 	// This prevents TOCTOU race conditions and ensures atomicity
 	tmpPath := wrapperPath + ".tmp"
 
+	defer m.lockCurrentDir()()
+
 	// Write to temporary file
 	if err := os.WriteFile(tmpPath, []byte(content), 0755); err != nil {
 		return fmt.Errorf("failed to write wrapper script: %w", err)
@@ -727,10 +731,44 @@ func validateShellSafePath(path string) error {
 	return nil
 }
 
+// libraryPathVar returns the name of the dynamic linker's search path variable.
+func libraryPathVar(goos string) string {
+	if goos == "darwin" {
+		return "DYLD_LIBRARY_PATH"
+	}
+	return "LD_LIBRARY_PATH"
+}
+
+// dropEmptyEntries returns shell code that removes empty entries from the
+// variable's list. The old value can hold them, for example when it was set by
+// a wrapper that an earlier version wrote. A "." entry is kept.
+//
+// The code expects the list to start with a real entry. glibc separates
+// entries with ";" as well as ":" (see ld.so(8)).
+func dropEmptyEntries(goos, name string) string {
+	sep := `[:]`
+	if goos != "darwin" {
+		sep = `[:\;]`
+	}
+	return strings.NewReplacer("VAR", name, "SEP", sep).Replace(`while :; do
+  case "$VAR" in
+    *SEPSEP*) VAR="${VAR%%SEPSEP*}:${VAR#*SEPSEP}" ;;
+    *SEP) VAR="${VAR%?}" ;;
+    *) break ;;
+  esac
+done
+`)
+}
+
 // generateWrapperScript creates the content of a wrapper script.
 // The script prepends dependency paths to PATH, sets library paths for dynamic
 // linking, and exec's the target binary.
 func generateWrapperScript(targetPath string, pathAdditions []string, libPathAdditions []string) string {
+	return wrapperScriptFor(runtime.GOOS, targetPath, pathAdditions, libPathAdditions)
+}
+
+// wrapperScriptFor is generateWrapperScript for a named operating system.
+func wrapperScriptFor(goos, targetPath string, pathAdditions, libPathAdditions []string) string {
 	var sb strings.Builder
 	sb.WriteString("#!/bin/sh\n")
 
@@ -743,21 +781,16 @@ func generateWrapperScript(targetPath string, pathAdditions []string, libPathAdd
 			}
 			sb.WriteString(p)
 		}
-		sb.WriteString(":$PATH\"\n")
+		sb.WriteString("${PATH:+:$PATH}\"\n")
 	}
 
-	// Add library path for dynamic linker (macOS uses DYLD_LIBRARY_PATH, Linux uses LD_LIBRARY_PATH)
+	// Add library path for dynamic linker. The old value is added only when it
+	// is set and not empty: glibc reads an empty entry as the current directory.
 	if len(libPathAdditions) > 0 {
-		libPaths := strings.Join(libPathAdditions, ":")
-		if runtime.GOOS == "darwin" {
-			sb.WriteString("DYLD_LIBRARY_PATH=\"")
-			sb.WriteString(libPaths)
-			sb.WriteString(":$DYLD_LIBRARY_PATH\"\nexport DYLD_LIBRARY_PATH\n")
-		} else {
-			sb.WriteString("LD_LIBRARY_PATH=\"")
-			sb.WriteString(libPaths)
-			sb.WriteString(":$LD_LIBRARY_PATH\"\nexport LD_LIBRARY_PATH\n")
-		}
+		name := libraryPathVar(goos)
+		fmt.Fprintf(&sb, "%s=\"%s${%s:+:$%s}\"\n", name, strings.Join(libPathAdditions, ":"), name, name)
+		sb.WriteString(dropEmptyEntries(goos, name))
+		fmt.Fprintf(&sb, "export %s\n", name)
 	}
 
 	sb.WriteString("exec \"")
