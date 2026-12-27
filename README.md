@@ -407,10 +407,12 @@ tsuku install kubectl --debug
 Verbosity can also be controlled via environment variables:
 
 ```bash
-TSUKU_QUIET=1 tsuku install kubectl    # Errors only
+TSUKU_QUIET=1 tsuku install kubectl    # Log errors only; normal output stays
 TSUKU_VERBOSE=1 tsuku install kubectl  # Verbose output
 TSUKU_DEBUG=1 tsuku install kubectl    # Debug output
 ```
+
+`TSUKU_QUIET` only limits log messages. To hide normal output too, use `--quiet`.
 
 Flags take precedence over environment variables. Debug mode displays a warning banner since output may contain file paths and URLs.
 
@@ -490,8 +492,8 @@ tsuku check-deps docker-compose
 
 The `check-deps` command:
 - Shows which dependencies tsuku can provision vs. which require manual installation
-- Provides platform-specific installation instructions for system dependencies
-- Exits with code 1 if any system dependency is missing (useful for CI)
+- Reports whether each one is installed; it doesn't print installation instructions
+- Exits with code 8 if any system dependency is missing (useful for CI)
 
 #### Verify System Dependencies
 
@@ -499,10 +501,10 @@ After installing system dependencies manually, verify they are correctly configu
 
 ```bash
 # Verify all require_command checks for a recipe pass
-tsuku verify-deps docker
+tsuku verify-deps cuda
 
 # JSON output for scripting
-tsuku verify-deps --json docker
+tsuku verify-deps --json cuda
 ```
 
 The `verify-deps` command:
@@ -513,21 +515,19 @@ The `verify-deps` command:
 
 #### System-Required Dependencies
 
-When a tool depends on something tsuku cannot provide, the recipe uses the `require_system` action. This:
-- Validates the command exists on your system
-- Checks version requirements if specified
-- Provides installation guidance if missing
+When a tool needs something tsuku can't provide, its recipe lists the system packages to install for each platform. Some recipes also use `require_command` to name a command that has to be there, with a minimum version if one matters.
 
-Example output when Docker is missing:
+`tsuku install` prints the steps for your system and stops, so you can run them yourself. On Ubuntu, `tsuku install tmux` prints:
+
 ```
-Error: System dependency 'docker' not found
+This recipe requires system dependencies for Ubuntu/Debian:
 
-To install on macOS:
-  brew install --cask docker
+  1. sudo apt-get install -y tmux
 
-To install on Linux:
-  See https://docs.docker.com/engine/install/ for platform-specific installation
+After completing these steps, run the install command again.
 ```
+
+tsuku doesn't check first whether the packages are installed, so a second run prints the same steps. Once they're there, add `--quiet` to go on with the install.
 
 #### Preview Instructions for Other Platforms
 
@@ -535,11 +535,13 @@ Use `--target-family` to see system dependency instructions for a different Linu
 
 ```bash
 # See Fedora/RHEL instructions while on Ubuntu
-tsuku install docker --target-family rhel
+tsuku install tmux --target-family rhel
 
 # See Arch Linux instructions
-tsuku install docker --target-family arch
+tsuku install tmux --target-family arch
 ```
+
+This isn't a dry run. If no system step in the recipe matches, tsuku goes on and installs the tool. The common case is `alpine` on a machine that uses glibc: tsuku keeps your machine's libc, and most recipes, `tmux` among them, have Alpine steps that need musl.
 
 Supported families: `debian`, `rhel`, `arch`, `alpine`, `suse`
 
@@ -715,7 +717,7 @@ tsuku cache cleanup --dry-run
 tsuku cache cleanup --force-limit
 ```
 
-Registry recipe cache configuration is available via environment variables. See [ENVIRONMENT.md](docs/ENVIRONMENT.md) for details on `TSUKU_RECIPE_CACHE_TTL`, `TSUKU_RECIPE_CACHE_SIZE_LIMIT`, and other cache settings.
+`TSUKU_RECIPE_CACHE_TTL` and `TSUKU_RECIPE_CACHE_SIZE_LIMIT` change what these commands report and clean up. They don't change the cache that `tsuku install` uses. See [ENVIRONMENT.md](docs/ENVIRONMENT.md#recipe-cache) for the details.
 
 ```bash
 # Refresh all cached recipes

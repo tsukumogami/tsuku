@@ -126,14 +126,13 @@ tsuku install your-org/internal-tools:config-validator
 
 ## How Caching Works
 
-When a user runs `tsuku install` or `tsuku update-registry`, tsuku fetches your `.tsuku-recipes/` directory contents and caches them locally. Subsequent operations use the cache until the user refreshes it.
+When a user installs one of your recipes, tsuku fetches the list of files in your `.tsuku-recipes/` directory and the recipe itself, and caches both locally. Each copy is used for one hour. That hour is fixed; `TSUKU_RECIPE_CACHE_TTL` doesn't change it.
 
 Cache refresh happens:
-- Manually via `tsuku update-registry`
-- Automatically when the cache TTL expires (configurable via `TSUKU_RECIPE_CACHE_TTL`)
-- On `tsuku install` if the cache is stale
+- When tsuku needs the list or a recipe and its copy is more than an hour old
+- For the list only, when the user runs `tsuku update-registry`. A recipe that's already cached is still used until its hour is up
 
-You don't need to do anything special to support caching. Just keep your `.tsuku-recipes/` directory up to date, and users will pick up changes on their next refresh.
+You don't need to do anything special to support caching. Just keep your `.tsuku-recipes/` directory up to date, and users will pick up your changes within about an hour.
 
 ## Testing Your Recipes
 
