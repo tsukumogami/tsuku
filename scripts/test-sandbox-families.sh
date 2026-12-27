@@ -68,7 +68,7 @@ note() {
 
 # Run podman with a limit: run_phase <phase> <limit> <podman arguments...>
 run_phase() {
-  local phase=$1 limit=$2 out err start size=0 podman tick left step code child
+  local phase=$1 limit=$2 out err start size=0 podman tick left step code child count
   shift 2
   # podman's output goes to files, so nothing it leaves behind can keep tsuku
   # waiting on a pipe. A background command only gets stdin through the
@@ -108,8 +108,18 @@ run_phase() {
       kill -0 "${pids[@]}" 2> /dev/null || break
       sleep 1
     done
-    # Look again: podman may have started another helper since.
-    mapfile -t pids < <(for child in "${pids[@]}"; do tree "$child"; done)
+    # podman may have started more helpers since. Freeze what is there and look
+    # again until nothing new turns up, then kill it all. A helper whose parent has
+    # ended belongs to process 1, but is still in this install's process group.
+    count=0
+    while [ "${#pids[@]}" -gt "$count" ]; do
+      count=${#pids[@]}
+      kill -STOP "${pids[@]}" 2> /dev/null
+      mapfile -t pids < <({
+        for child in "${pids[@]}"; do tree "$child"; done
+        pgrep -g 0 -P 1
+      } | sort -u)
+    done
     kill -KILL "${pids[@]}" 2> /dev/null
     code=124
     break
