@@ -190,17 +190,17 @@ When using `--sandbox` mode, tsuku automatically builds container images with sy
 tsuku install cmake --sandbox
 
 # Test on a specific Linux family
-tsuku install cmake --sandbox --linux-family rhel
+tsuku install cmake --sandbox --target-family rhel
 ```
 
 ### Multi-Family Testing
 
-Use the `--linux-family` flag to test recipes on different distribution families:
+Use the `--target-family` flag to test recipes on different distribution families:
 
 ```bash
 # Test on all supported families
 for family in debian rhel arch alpine suse; do
-  tsuku install cmake --sandbox --linux-family $family
+  tsuku install cmake --sandbox --target-family $family
 done
 ```
 
