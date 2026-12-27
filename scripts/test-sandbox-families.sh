@@ -19,9 +19,10 @@
 # can use the real figures. The environment can override each limit: the
 # Homebrew job in integration-tests.yml sets shorter ones.
 #
-# The jobs' timeout-minutes there and in build-essentials.yml are worked out
-# from these limits. TEST_LIMIT must stay below the 15 minutes tsuku itself gives
-# the container, or tsuku ends the test first and the log names no limit.
+# The timeout-minutes in build-essentials.yml are worked out from these limits;
+# the Homebrew job's limits are chosen to fit its 60 minutes. TEST_LIMIT must stay
+# below the 15 minutes tsuku itself gives the container, or tsuku ends the test
+# first and the log names no limit.
 set -uo pipefail
 
 TOOL="${1:?usage: test-sandbox-families.sh <tool> [family...]}"
@@ -36,6 +37,7 @@ TEST_LIMIT="${TEST_LIMIT:-600}"
 KILL_GRACE="${KILL_GRACE:-30}"
 # Seconds between two notes on a running image build. They are printed with the
 # phases' times once the install has ended, so a cancelled job doesn't show them.
+# No job sets this; it's for trying the script with short limits.
 NOTE_INTERVAL="${NOTE_INTERVAL:-10}"
 # One load, two image builds and one test, one grace (the first phase to run out
 # ends the install), and 30 seconds for tsuku.
@@ -106,6 +108,8 @@ run_phase() {
       kill -0 "${pids[@]}" 2> /dev/null || break
       sleep 1
     done
+    # Look again: podman may have started another helper since.
+    mapfile -t pids < <(for child in "${pids[@]}"; do tree "$child"; done)
     kill -KILL "${pids[@]}" 2> /dev/null
     code=124
     break
