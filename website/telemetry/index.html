@@ -31,13 +31,17 @@
         <section class="policy-content">
             <h2>Purpose</h2>
             <p>
-                tsuku collects anonymous telemetry to help us understand which tools are most used
+                tsuku collects usage telemetry to help us understand which tools are most used
                 and which platforms need support. This data helps us prioritize recipe development
                 and make informed decisions about platform compatibility.
             </p>
 
             <h2>What We Collect</h2>
-            <p>When you install or update a tool, tsuku sends a single telemetry event containing:</p>
+            <p>
+                tsuku sends a small message, called an event, when certain things happen. One command can send
+                several events: installing a tool that needs two others you don't have yet sends at least three.
+                Every event contains these fields:
+            </p>
             <table class="data-table">
                 <thead>
                     <tr>
@@ -48,14 +52,9 @@
                 </thead>
                 <tbody>
                     <tr>
-                        <td><code>recipe</code></td>
-                        <td>nodejs</td>
-                        <td>Know which recipes are used</td>
-                    </tr>
-                    <tr>
-                        <td><code>version</code></td>
-                        <td>22.0.0</td>
-                        <td>Track version adoption</td>
+                        <td><code>action</code></td>
+                        <td>install</td>
+                        <td>Say which event this is; the names are listed below</td>
                     </tr>
                     <tr>
                         <td><code>os</code></td>
@@ -69,18 +68,24 @@
                     </tr>
                     <tr>
                         <td><code>tsuku_version</code></td>
-                        <td>0.3.0</td>
+                        <td>0.5.0</td>
                         <td>Track tsuku adoption</td>
                     </tr>
                     <tr>
-                        <td><code>action</code></td>
-                        <td>install</td>
-                        <td>Distinguish installs from updates</td>
+                        <td><code>schema_version</code></td>
+                        <td>1</td>
+                        <td>Know which version of the event format this is</td>
                     </tr>
                 </tbody>
             </table>
 
-            <p>When an auto-update succeeds, fails, or triggers a rollback, tsuku sends an outcome event containing:</p>
+            <p><strong>Installing, updating and removing</strong></p>
+            <ul>
+                <li><code>install</code>: a tool or library was installed, or an update installed a new version of it. Each dependency that gets installed sends its own.</li>
+                <li><code>update</code>: <code>tsuku update</code> finished for a tool you named, even if it was already up to date</li>
+                <li><code>remove</code>: <code>tsuku remove</code> removed a tool</li>
+            </ul>
+            <p>These events also contain:</p>
             <table class="data-table">
                 <thead>
                     <tr>
@@ -91,70 +96,210 @@
                 </thead>
                 <tbody>
                     <tr>
-                        <td><code>action</code></td>
-                        <td>update_outcome_success</td>
-                        <td>Track update reliability</td>
+                        <td><code>recipe</code></td>
+                        <td>nodejs</td>
+                        <td>Know which recipes are used. This includes the names of recipes of your own.</td>
                     </tr>
+                    <tr>
+                        <td><code>version_constraint</code></td>
+                        <td>22</td>
+                        <td>The version you asked for, as you typed it; filled in only for installs</td>
+                    </tr>
+                    <tr>
+                        <td><code>version_resolved</code></td>
+                        <td>22.0.0</td>
+                        <td>The version that was installed; empty for removals</td>
+                    </tr>
+                    <tr>
+                        <td><code>version_previous</code></td>
+                        <td>20.0.0</td>
+                        <td>The version before an update, or the one removed; empty for installs</td>
+                    </tr>
+                    <tr>
+                        <td><code>is_dependency</code></td>
+                        <td>false</td>
+                        <td>Whether it was installed because something else needs it. Always true for libraries; false for tools that another tool needs only when it runs.</td>
+                    </tr>
+                </tbody>
+            </table>
+
+            <p><strong>Changing the version of a tool</strong></p>
+            <ul>
+                <li><code>update_outcome_success</code>: another version replaced the one in use, through an update or an install you started</li>
+                <li><code>update_outcome_failure</code>: the new version couldn't be put in place</li>
+                <li><code>update_outcome_rollback</code>: the tool went back to an earlier version, after such a failure or through <code>tsuku rollback</code></li>
+            </ul>
+            <p>These events also contain:</p>
+            <table class="data-table">
+                <thead>
+                    <tr>
+                        <th>Field</th>
+                        <th>Example</th>
+                        <th>Purpose</th>
+                    </tr>
+                </thead>
+                <tbody>
                     <tr>
                         <td><code>recipe</code></td>
                         <td>nodejs</td>
                         <td>Identify which tools fail</td>
                     </tr>
                     <tr>
+                        <td><code>version_previous</code></td>
+                        <td>20.0.0</td>
+                        <td>The version before the change, or the one a rollback returned to; empty for failures</td>
+                    </tr>
+                    <tr>
+                        <td><code>version_target</code></td>
+                        <td>22.0.0</td>
+                        <td>The new version, or the one a rollback left</td>
+                    </tr>
+                    <tr>
                         <td><code>trigger</code></td>
-                        <td>auto</td>
-                        <td>Distinguish auto from manual updates</td>
+                        <td>manual</td>
+                        <td>How the change was started; always <code>manual</code> today</td>
                     </tr>
                     <tr>
                         <td><code>error_type</code></td>
-                        <td>download_failed</td>
-                        <td>Categorize failures (fixed taxonomy, never raw error text)</td>
+                        <td>permission_failed</td>
+                        <td>Categorize failures; empty otherwise</td>
+                    </tr>
+                </tbody>
+            </table>
+
+            <p><strong>Installing a library</strong></p>
+            <p>Some tools need a shared library. Installing one sends one of these, and an <code>install</code> event if it worked:</p>
+            <ul>
+                <li><code>library_install_outcome_success</code>: the library was put in place</li>
+                <li><code>library_install_outcome_failure</code>: it couldn't be put in place</li>
+            </ul>
+            <p>These events also contain:</p>
+            <table class="data-table">
+                <thead>
+                    <tr>
+                        <th>Field</th>
+                        <th>Example</th>
+                        <th>Purpose</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <tr>
+                        <td><code>library</code></td>
+                        <td>zlib</td>
+                        <td>Know which libraries are used and which fail</td>
                     </tr>
                     <tr>
-                        <td><code>os</code>, <code>arch</code>, <code>tsuku_version</code></td>
-                        <td>linux, amd64, 0.5.0</td>
-                        <td>Same as above</td>
+                        <td><code>version</code></td>
+                        <td>1.3.1</td>
+                        <td>The version of the library</td>
+                    </tr>
+                    <tr>
+                        <td><code>trigger</code></td>
+                        <td>manual</td>
+                        <td>How the install was started; always <code>manual</code> today</td>
+                    </tr>
+                    <tr>
+                        <td><code>error_type</code></td>
+                        <td>permission_failed</td>
+                        <td>Categorize failures; empty otherwise</td>
                     </tr>
                 </tbody>
             </table>
             <p>
-                Error classification uses a fixed set of categories (like <code>download_failed</code> or
-                <code>checksum_failed</code>). Raw error messages, which may contain file paths, are never transmitted.
+                <code>error_type</code> is always one of a fixed set of categories. Raw error messages, which may
+                contain file paths, are never transmitted.
             </p>
 
-            <h2>What We Do NOT Collect</h2>
-            <p>We are committed to your privacy. tsuku does not collect:</p>
+            <p><strong>Creating a recipe</strong></p>
+            <p>
+                <code>tsuku create</code>, and <code>tsuku install</code> when it has to create a recipe first,
+                can send these events:
+            </p>
             <ul>
-                <li>IP addresses</li>
-                <li>User identifiers or account information</li>
+                <li><code>llm_generation_started</code>: tsuku starts using a language model to write the recipe</li>
+                <li><code>verify_self_repair</code>: the command that checks the new recipe's tool failed in a test, and tsuku corrected it</li>
+                <li><code>binary_name_repair</code>: tsuku corrected the program names in the new recipe</li>
+            </ul>
+            <p>Each of them contains <code>tool_name</code> and the fields marked with its name:</p>
+            <table class="data-table">
+                <thead>
+                    <tr>
+                        <th>Field</th>
+                        <th>Example</th>
+                        <th>Purpose</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <tr>
+                        <td><code>tool_name</code></td>
+                        <td>ripgrep</td>
+                        <td>Know which tools people create recipes for</td>
+                    </tr>
+                    <tr>
+                        <td><code>provider</code></td>
+                        <td>claude</td>
+                        <td>Language model start: which provider is used</td>
+                    </tr>
+                    <tr>
+                        <td><code>repo</code></td>
+                        <td>BurntSushi/ripgrep</td>
+                        <td>Language model start: the GitHub repository or Homebrew formula the recipe is made from. A repository's name includes the GitHub account it belongs to.</td>
+                    </tr>
+                    <tr>
+                        <td><code>method</code></td>
+                        <td>fallback_help</td>
+                        <td>Check command correction: how it was corrected</td>
+                    </tr>
+                    <tr>
+                        <td><code>builder</code></td>
+                        <td>npm</td>
+                        <td>Program name correction: the package registry the right names came from</td>
+                    </tr>
+                    <tr>
+                        <td><code>success</code></td>
+                        <td>true</td>
+                        <td>Both corrections: that it worked</td>
+                    </tr>
+                </tbody>
+            </table>
+
+            <h2>What We Do NOT Collect</h2>
+            <p>We are committed to your privacy. The events do not contain:</p>
+            <ul>
+                <li>User identifiers, such as an ID for you or your machine</li>
                 <li>Hostnames or machine names</li>
                 <li>File paths or directory structures</li>
                 <li>Environment variables</li>
-                <li>Any personally identifiable information (PII)</li>
             </ul>
+            <p>
+                The events don't contain your IP address either, and our backend doesn't store it. The request
+                passes through Cloudflare, which runs our servers and sees the address.
+            </p>
 
             <h2>How to Opt Out</h2>
             <p>You can disable telemetry at any time by setting an environment variable:</p>
             <div class="policy-code">
                 <code>export TSUKU_NO_TELEMETRY=1</code>
             </div>
+            <p>Or in tsuku's own settings:</p>
+            <div class="policy-code">
+                <code>tsuku config set telemetry false</code>
+            </div>
             <p>Or, disable telemetry during initial installation:</p>
             <div class="policy-code">
                 <code>curl -fsSL https://get.tsuku.dev/now | bash -s -- --no-telemetry</code>
             </div>
             <p>
-                When telemetry is disabled, tsuku will not send any data. The tool works identically
-                whether telemetry is enabled or disabled.
+                When telemetry is disabled, tsuku sends no telemetry events. It still connects to the sites it
+                downloads from and checks for updates. The tool works identically whether telemetry is
+                enabled or disabled.
             </p>
 
             <h2>Data Retention</h2>
-            <ul>
-                <li><strong>Raw events:</strong> 90 days</li>
-                <li><strong>Aggregated statistics:</strong> Indefinitely</li>
-            </ul>
             <p>
-                Aggregated statistics contain no individual event data and cannot be traced back
-                to any specific installation or user.
+                The events we store are kept in Cloudflare Analytics Engine for
+                <a href="https://developers.cloudflare.com/analytics/analytics-engine/limits/">three months</a>. The
+                <a href="/stats/">public statistics</a> are counted from these events.
             </p>
 
             <h2>Source Code</h2>
