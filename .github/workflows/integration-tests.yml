@@ -90,8 +90,9 @@ jobs:
           #
           # At worst a family takes 820: 720 for these limits with both image
           # builds, 5 of grace after a limit, 30 for tsuku itself, 5 to end a hung
-          # tsuku and 60 to clean up. Four families are 55 minutes; the steps
-          # before them have taken at most 3 and a half.
+          # tsuku and 60 to clean up. Four families are 55 of the job's 60 minutes,
+          # and the steps before them have taken up to 3 and a half, so a longer
+          # limit here needs a shorter one elsewhere.
           PLAN_LIMIT: 30
           IMAGE_LOAD_LIMIT: 30
           IMAGE_BUILD_LIMIT: 300

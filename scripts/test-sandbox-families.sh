@@ -45,7 +45,7 @@ REAL_PODMAN=$(command -v podman) || { echo "::error::podman not found"; exit 1; 
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
 export WORK REAL_PODMAN IMAGE_LOAD_LIMIT IMAGE_BUILD_LIMIT TEST_LIMIT KILL_GRACE NOTE_INTERVAL
-export PHASE_LOG="$WORK/phases" REASON="$WORK/reason"
+export PHASE_LOG="$WORK/phases" REASON_FILE="$WORK/reason"
 
 mkdir "$WORK/bin"
 cat > "$WORK/bin/podman" <<'WRAPPER'
@@ -53,11 +53,13 @@ cat > "$WORK/bin/podman" <<'WRAPPER'
 # One line on a running phase: the time since its start, how much its output
 # grew, and the end of its last line. zypper shows a download as dots on one
 # unfinished line, so whole lines alone wouldn't tell a slow one from a stuck one.
+# Uses run_phase's out, err, start and size. The runner can take `##[` anywhere in a
+# line as a command, so it is broken up.
 note() {
   local now last
   now=$(cat "$out" "$err" | wc -c)
   last=$(tail -c 400 "$out" | tr '\r' '\n' | awk 'NF { l = $0 } END { print l }' \
-    | LC_ALL=C tr -cd '[:print:]' | tail -c 80)
+    | LC_ALL=C tr -cd '[:print:]' | sed 's/##\[/# #[/g' | tail -c 80)
   printf '  %s at %ds: output +%d bytes | %s\n' "$1" $((SECONDS - start)) $((now - size)) "$last"
   size=$now
 }
@@ -85,7 +87,7 @@ run_phase() {
       kill "$tick" 2> /dev/null
       wait "$podman"
       code=$?
-      [ "$code" -eq 0 ] || echo "failed in the $phase with exit $code" > "$REASON"
+      [ "$code" -eq 0 ] || echo "failed in the $phase with exit $code" > "$REASON_FILE"
       break
     fi
     left=$((left - step))
@@ -93,7 +95,7 @@ run_phase() {
     [ "$left" -le 0 ] || continue
     # Out of time. Some of podman's helpers leave its process group, so end
     # everything below it: ask first, then stop what is still there.
-    echo "ran out of the $phase limit of ${limit}s" > "$REASON"
+    echo "ran out of the $phase limit of ${limit}s" > "$REASON_FILE"
     tree() {
       for child in $(pgrep -P "$1"); do tree "$child"; done
       echo "$1"
@@ -147,7 +149,7 @@ FAILED=()
 for family in "${FAMILIES[@]}"; do
   echo "::group::Sandbox $TOOL on $family"
   : > "$PHASE_LOG"
-  rm -f "$REASON"
+  rm -f "$REASON_FILE"
   code=0
   reason=""
   start=$SECONDS
@@ -167,8 +169,8 @@ for family in "${FAMILIES[@]}"; do
       ./tsuku install --plan plan.json --sandbox --force || code=$?
     took=$((SECONDS - start))
     cat "$PHASE_LOG"
-    if [ "$code" -ne 0 ] && [ "$took" -ge "$INSTALL_LIMIT" ] && [ ! -s "$REASON" ]; then
-      echo "ran out of the overall install limit of ${INSTALL_LIMIT}s" > "$REASON"
+    if [ "$code" -ne 0 ] && [ "$took" -ge "$INSTALL_LIMIT" ] && [ ! -s "$REASON_FILE" ]; then
+      echo "ran out of the overall install limit of ${INSTALL_LIMIT}s" > "$REASON_FILE"
     fi
     # tsuku exits 0 when it finds no container runtime, and uses docker, past
     # the wrapper, when podman doesn't work. Neither may pass as a tested family.
@@ -186,8 +188,8 @@ for family in "${FAMILIES[@]}"; do
   fi
   echo "::endgroup::"
   if [ "$code" -ne 0 ]; then
-    if [ -z "$reason" ] && [ -s "$REASON" ]; then
-      reason=$(cat "$REASON")
+    if [ -z "$reason" ] && [ -s "$REASON_FILE" ]; then
+      reason=$(cat "$REASON_FILE")
     fi
     reason="${reason:-failed with exit $code}"
     echo "::error::Sandbox $TOOL on $family $reason"
