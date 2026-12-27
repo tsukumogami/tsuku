@@ -25,15 +25,19 @@ When you install a recipe that has system dependencies, tsuku:
 2. Filters the relevant instructions for your system
 3. Displays step-by-step instructions you can copy and run
 4. Exits so you can complete the system setup
-5. After you run the commands, you can retry the install
+
+Tsuku doesn't check first whether the packages are already there. See [Dependencies Already Installed](#dependencies-already-installed) for what to do after you've run the commands.
+
+Library recipes, such as `vulkan-loader`, work differently: tsuku doesn't print instructions. On Linux it checks the packages, and the install fails with an error if one is missing.
 
 ### Example Output
+
+On Ubuntu, `tsuku install tmux` prints:
 
 ```
 This recipe requires system dependencies for Ubuntu/Debian:
 
-  1. sudo apt-get update && sudo apt-get install -y docker-ce docker-ce-cli containerd.io
-  2. sudo usermod -aG docker $USER
+  1. sudo apt-get install -y tmux
 
 After completing these steps, run the install command again.
 ```
@@ -49,19 +53,27 @@ By default, tsuku detects your Linux distribution family automatically. You can 
 - `alpine` - Alpine Linux
 - `suse` - openSUSE, SLES
 
+This isn't a dry run. If no system step in the recipe matches the family you name, tsuku starts a real install for your own machine. That's common with Alpine: only name `alpine` when you're on Alpine, and don't name another family there. Library recipes, such as `vulkan-loader`, never show instructions, so the flag doesn't stop their install either.
+
+To see the package names for any family without installing anything, use `tsuku info`:
+
+```bash
+tsuku info --deps-only --system --family alpine tmux
+```
+
 **Example: See instructions for Fedora while on Ubuntu:**
 
 ```bash
-tsuku install docker --target-family rhel
+tsuku install tmux --target-family rhel
 ```
 
-**Example: See instructions for Alpine:**
+**Example: See instructions for Arch Linux:**
 
 ```bash
-tsuku install docker --target-family alpine
+tsuku install tmux --target-family arch
 ```
 
-This is useful when:
+The flag is useful when:
 - Testing recipes across distributions
 - Writing documentation for multiple platforms
 - Setting up tools in containers
@@ -107,70 +119,66 @@ Recipes use different action types for different package managers and configurat
 
 ## Recipe Examples
 
-### Docker Recipe (Simplified)
+### NVIDIA Driver Recipe (Simplified)
 
 ```toml
 [metadata]
-name = "docker"
-
-# For Ubuntu/Debian - apt_repo needs explicit when clause
-[[steps]]
-action = "apt_repo"
-params = { name = "docker", url = "https://download.docker.com/linux/ubuntu", key_url = "https://download.docker.com/linux/ubuntu/gpg" }
-when = { linux_family = "debian" }
+name = "nvidia-driver"
+description = "NVIDIA GPU kernel driver"
+supported_os = ["linux"]
 
 # Package manager actions have IMPLICIT platform constraints
 # apt_install automatically applies to debian family - no when clause needed
 [[steps]]
 action = "apt_install"
-params = { packages = ["docker-ce", "docker-ce-cli", "containerd.io"] }
+packages = ["nvidia-driver"]
 
 # dnf_install automatically applies to rhel family - no when clause needed
 [[steps]]
 action = "dnf_install"
-params = { packages = ["docker-ce", "docker-ce-cli", "containerd.io"] }
+packages = ["akmod-nvidia"]
 
-# brew_cask automatically applies to darwin - no when clause needed
+# pacman_install automatically applies to arch family - no when clause needed
 [[steps]]
-action = "brew_cask"
-params = { cask = "docker" }
+action = "pacman_install"
+packages = ["nvidia"]
 
-# Common configuration
-[[steps]]
-action = "group_add"
-params = { group = "docker" }
-when = { os = "linux" }
-
-# Verification
+# Check that the driver's command is there
 [[steps]]
 action = "require_command"
-params = { command = "docker", message = "Docker should now be available" }
+command = "nvidia-smi"
+
+[verify]
+command = "nvidia-smi --query-gpu=driver_version --format=csv,noheader"
+mode = "output"
+pattern = "."
+reason = "The system package manager decides the driver version"
 ```
 
-When you run `tsuku install docker` on Ubuntu, you'll see:
+When you run `tsuku install nvidia-driver` on Ubuntu, you'll see:
 
 ```
 This recipe requires system dependencies for Ubuntu/Debian:
 
-  1. Add Docker repository
-  2. sudo apt-get update && sudo apt-get install -y docker-ce docker-ce-cli containerd.io
-  3. sudo usermod -aG docker $USER
+  1. sudo apt-get install -y nvidia-driver
 
 After installation, verify with:
-  docker --version
+  Requires: nvidia-smi
 
 After completing these steps, run the install command again.
 ```
 
 ## Quiet Mode
 
-The `--quiet` flag suppresses system dependency instructions:
+The `--quiet` flag suppresses system dependency instructions, and tsuku goes on with the install instead of stopping. Progress, warnings and the result still appear.
+
+Don't use it for a recipe that only installs system packages on your machine, such as `tmux` on Linux. There's nothing left for tsuku to install, and the attempt can leave a broken `tmux` command that hides the working one.
+
+For other recipes, it's useful in scripts where you've already installed the system packages:
 
 ```bash
-tsuku install docker --quiet
+tsuku install <tool> --quiet
 ```
-
-In quiet mode, tsuku only shows errors. This is useful for scripted installations where you've already handled system dependencies.
 
 ## Sandbox Testing with System Dependencies
 
@@ -247,7 +255,10 @@ If the displayed instructions don't match your distribution:
 
 ### Dependencies Already Installed
 
-If you've already installed the system dependencies, simply run the install command again. Tsuku will continue with the non-system parts of the installation.
+For a tool, `tsuku install` prints the instructions every time, even when the packages are installed. What to do next depends on whether the tool works now:
+
+- If it does, you're done. That's the case for recipes that only install or check system packages, such as `tmux` on Linux and `nvidia-driver`. Don't run the install again with `--quiet`.
+- If the tool still isn't there, run `tsuku install <tool> --quiet` to go on with the install. On Linux, tsuku then checks the packages itself, and the install fails with an error if one is missing.
 
 ### Service Won't Start
 
@@ -272,4 +283,4 @@ System dependencies are packages that require your system's package manager. Tsu
 - Supports `--target-family` for overriding detection
 - Respects `--quiet` to suppress output
 
-After running the displayed commands, retry your installation.
+After running the displayed commands, see [Dependencies Already Installed](#dependencies-already-installed).

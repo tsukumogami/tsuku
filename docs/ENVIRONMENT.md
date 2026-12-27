@@ -1,6 +1,6 @@
 # Environment Variables
 
-This document describes all environment variables recognized by tsuku.
+This document describes the main environment variables you can set to configure tsuku.
 
 ## Core Configuration
 
@@ -34,7 +34,20 @@ Timeout for HTTP API requests to version providers (GitHub, PyPI, crates.io, etc
 - **Format:** Go duration string (e.g., `30s`, `1m`, `2m30s`)
 - **Example:** `export TSUKU_API_TIMEOUT=60s`
 
-If the value is invalid, too low, or too high, a warning is printed and the appropriate bound is used.
+If tsuku can't read the value, it prints a warning and uses the default. A value below `1s` or above `10m` also gives a warning, and tsuku uses that bound instead.
+
+### TSUKU_VERSION_CACHE_TTL
+
+How long `tsuku versions` reuses a version list it has already fetched.
+
+- **Default:** `1h`
+- **Valid range:** `5m` to `168h` (7 days)
+- **Format:** Go duration string (e.g., `30m`, `2h`, `24h`)
+- **Example:** `export TSUKU_VERSION_CACHE_TTL=6h`
+
+A list's expiry time is fixed when it's fetched, so a new value applies to lists fetched from then on. To skip the cache once, run `tsuku versions <tool> --refresh`.
+
+If tsuku can't read the value, it prints a warning and uses the default. A value outside the range gives a warning, and tsuku uses the nearest bound.
 
 ### TSUKU_REGISTRY_URL
 
@@ -47,6 +60,19 @@ Useful for:
 - Testing custom recipe repositories
 - Using a mirror or fork of the official registry
 - Air-gapped environments with a local registry
+
+With a mirror or fork, set [`TSUKU_MANIFEST_URL`](#tsuku_manifest_url) as well.
+
+### TSUKU_MANIFEST_URL
+
+Override where `tsuku update-registry` gets the registry manifest (`recipes.json`): the list of all recipes, with the aliases and package names that lead to them.
+
+- **Default:** `https://tsuku.dev/recipes.json`
+- **Example:** `export TSUKU_MANIFEST_URL=https://example.com/registry/recipes.json`
+
+`TSUKU_REGISTRY_URL` doesn't change this address when it points to a remote registry, so a mirror needs both variables.
+
+When `TSUKU_REGISTRY_URL` is a local directory, tsuku reads `_site/recipes.json` inside it. If you set `TSUKU_MANIFEST_URL` too, it wins there as well, and it has to be a file path.
 
 ## Telemetry
 
@@ -83,50 +109,52 @@ When set, telemetry events are printed to stderr instead of being sent to the te
 
 ## Recipe Cache
 
-These variables control the behavior of the recipe cache, which stores downloaded recipes locally to reduce network requests and provide offline capabilities.
+tsuku keeps the recipes it downloads in `$TSUKU_HOME/registry`. When you install a tool, the cache works with fixed values that no variable changes:
+
+- A cached recipe is used for 24 hours. After that, tsuku asks the registry for a newer copy the next time it needs the recipe.
+- If that request fails, tsuku uses the expired copy for up to 7 more days. It doesn't print a warning.
+- When the cache grows past 80% of 50 MB, tsuku removes the least recently used recipes until it's down to 60%.
+
+To get current recipes at any time, run `tsuku update-registry`.
+
+The first two variables below change what the cache commands report or clean up. The last two have no effect.
 
 ### TSUKU_RECIPE_CACHE_TTL
 
-Time duration until a cached recipe is considered stale and needs refresh.
+The age at which tsuku's cache reports call a recipe stale.
 
 - **Default:** `24h`
 - **Valid range:** `5m` to `168h` (7 days)
 - **Format:** Go duration string (e.g., `1h`, `24h`, `168h`)
 - **Example:** `export TSUKU_RECIPE_CACHE_TTL=12h`
 
-After this duration, tsuku will attempt to refresh the recipe from the registry on next access. If the refresh fails, stale-if-error fallback may serve the cached version.
+It's used in two places:
+
+- `tsuku update-registry --dry-run` lists a recipe as "would refresh" once its copy is older than this.
+- `tsuku cache info` counts a recipe as stale when it was last used longer ago than this.
+
+It doesn't change when `tsuku install` refreshes a recipe. `tsuku update-registry` without `--dry-run` refreshes every cached recipe, whatever its age.
 
 ### TSUKU_RECIPE_CACHE_SIZE_LIMIT
 
-Maximum total size of the recipe cache before LRU eviction is triggered.
+The recipe cache size limit used by `tsuku cache info` and `tsuku cache cleanup`.
 
 - **Default:** `50MB` (52428800 bytes)
-- **Valid range:** `1MB` to `1GB`
-- **Format:** Integer (bytes) or size string (e.g., `50MB`, `100MB`)
+- **Valid range:** `1MB` to `10GB`
+- **Format:** Integer (bytes) or size string (e.g., `50MB`, `1GB`)
 - **Example:** `export TSUKU_RECIPE_CACHE_SIZE_LIMIT=100MB`
 
-When the cache exceeds 80% of this limit, least-recently-used entries are evicted until the cache is below 60%.
+`tsuku cache info` shows how much of the limit is in use. `tsuku cache cleanup --force-limit` applies it: when the cache is above 80% of the limit, it removes the least recently used recipes until the cache is down to 60%.
+
+It doesn't change the 50 MB limit that applies when you install tools.
 
 ### TSUKU_RECIPE_CACHE_MAX_STALE
 
-Maximum age for a cached recipe to be used as a stale-if-error fallback when the registry is unavailable.
-
-- **Default:** `168h` (7 days)
-- **Valid range:** `1h` to `720h` (30 days)
-- **Format:** Go duration string (e.g., `24h`, `168h`)
-- **Example:** `export TSUKU_RECIPE_CACHE_MAX_STALE=72h`
-
-If a registry request fails and the cached recipe is within this age limit, tsuku will use the cached version with a warning. This provides resilience against temporary network issues.
+Setting this has no effect. When the registry can't be reached, tsuku uses an expired recipe for up to 7 days after it expired.
 
 ### TSUKU_RECIPE_CACHE_STALE_FALLBACK
 
-Enable or disable stale-if-error fallback behavior.
-
-- **Default:** `true`
-- **Valid values:** `true`, `false`, `1`, `0`
-- **Example:** `export TSUKU_RECIPE_CACHE_STALE_FALLBACK=false`
-
-When enabled, tsuku will fall back to cached recipes when the registry is unavailable (subject to `TSUKU_RECIPE_CACHE_MAX_STALE`). Disable this for strict freshness requirements.
+Setting this has no effect. The fallback to an expired recipe is always on, so `false` doesn't turn it off. If you need current recipes, run `tsuku update-registry` first and check that it reports no errors.
 
 ## Local LLM Runtime
 
@@ -205,6 +233,53 @@ Force update behavior in environments where it's normally suppressed.
 - **Example:** `export TSUKU_AUTO_UPDATE=1`
 
 When set to `1`, tsuku runs update checks and shows notifications even in CI, non-TTY, or quiet mode. This is an explicit opt-in that overrides all suppression signals. Use this when you want update behavior in CI pipelines or automated scripts.
+
+### TSUKU_UPDATE_CHECK_INTERVAL
+
+How long tsuku waits between background update checks.
+
+- **Default:** `24h`
+- **Valid range:** `1h` to `720h` (30 days)
+- **Format:** Go duration string (e.g., `12h`, `48h`)
+- **Example:** `export TSUKU_UPDATE_CHECK_INTERVAL=48h`
+- **Config alternative:** `tsuku config set updates.check_interval 48h`
+
+The variable wins over the config setting. If tsuku can't read the value, it prints a warning and uses `24h`, even when the config sets another interval. A value outside the range gives a warning, and tsuku uses the nearest bound.
+
+### TSUKU_NO_SELF_UPDATE
+
+Stop tsuku from updating itself in the background.
+
+- **Default:** (unset)
+- **Example:** `export TSUKU_NO_SELF_UPDATE=1`
+- **Config alternative:** `tsuku config set updates.self_update false`
+
+Only the value `1` has an effect, and it wins over the config setting. Your tools still get their update checks, and you can still run `tsuku self-update` yourself. Background self-updates are also off when `CI` is `true`.
+
+## Running Tools
+
+### TSUKU_AUTO_INSTALL_MODE
+
+What `tsuku run` does when the tool you ask for isn't installed. The command-not-found hook uses it too.
+
+- **Default:** (unset - `auto_install_mode` from `config.toml`; without that, `auto` for a tool your `.tsuku.toml` declares and `confirm` for any other)
+- **Valid values:** `suggest`, `confirm`, `auto` (lowercase)
+- **Example:** `export TSUKU_AUTO_INSTALL_MODE=suggest`
+- **Related flag:** `tsuku run --mode`
+
+`suggest` prints the install command, `confirm` asks first, and `auto` installs without asking. The `--mode` flag wins over the variable, and the variable wins over the config setting.
+
+`TSUKU_AUTO_INSTALL_MODE=auto` only counts when `config.toml` also says `auto_install_mode = "auto"`; otherwise tsuku uses `confirm`. Any value not listed above stops `tsuku run` with an error. [Shell Integration](guides/shell-integration.md#consent-mode-configuration) covers the modes in full.
+
+### TSUKU_CEILING_PATHS
+
+Extra directories where tsuku stops looking for a `.tsuku.toml`.
+
+- **Default:** (unset - the search stops at `$HOME`, or at `/` when you start outside it)
+- **Format:** Directories separated by colons
+- **Example:** `export TSUKU_CEILING_PATHS="$HOME/vendor:/tmp"`
+
+tsuku looks for `.tsuku.toml` in the working directory, then in each parent. It stops when it reaches a listed directory and doesn't read that directory's own `.tsuku.toml`. Directories below it are still read. `$HOME` is always a stopping point, whatever you list here. [Shell Integration](guides/shell-integration.md#config-discovery) has the details.
 
 ## Development and Debugging
 
@@ -310,11 +385,13 @@ The environment variable is checked first. If unset, tsuku falls back to `brave_
 |----------|---------|-------------|
 | `TSUKU_HOME` | `~/.tsuku` | Base directory for tsuku data |
 | `TSUKU_API_TIMEOUT` | `30s` | HTTP API request timeout |
+| `TSUKU_VERSION_CACHE_TTL` | `1h` | How long `tsuku versions` reuses a fetched list |
 | `TSUKU_REGISTRY_URL` | GitHub | Remote registry URL |
-| `TSUKU_RECIPE_CACHE_TTL` | `24h` | Recipe cache freshness duration |
-| `TSUKU_RECIPE_CACHE_SIZE_LIMIT` | `50MB` | Recipe cache size limit |
-| `TSUKU_RECIPE_CACHE_MAX_STALE` | `168h` | Maximum stale cache age for fallback |
-| `TSUKU_RECIPE_CACHE_STALE_FALLBACK` | `true` | Enable stale-if-error fallback |
+| `TSUKU_MANIFEST_URL` | tsuku.dev | Registry manifest used by `tsuku update-registry` |
+| `TSUKU_RECIPE_CACHE_TTL` | `24h` | Age at which cache reports call a recipe stale; no effect on installs |
+| `TSUKU_RECIPE_CACHE_SIZE_LIMIT` | `50MB` | Size limit for `tsuku cache info` and `tsuku cache cleanup`; no effect on installs |
+| `TSUKU_RECIPE_CACHE_MAX_STALE` | (none) | No effect |
+| `TSUKU_RECIPE_CACHE_STALE_FALLBACK` | (none) | No effect |
 | `TSUKU_NO_TELEMETRY` | (unset) | Disable telemetry when set |
 | `TSUKU_TELEMETRY` | (unset) | Disable telemetry when `0` or `false` |
 | `TSUKU_TELEMETRY_DEBUG` | (unset) | Print telemetry to stderr |
@@ -323,6 +400,10 @@ The environment variable is checked first. If unset, tsuku falls back to `brave_
 | `TSUKU_LLM_BACKEND` | (unset) | Override addon backend detection |
 | `TSUKU_NO_UPDATE_CHECK` | (unset) | Disable update checks and notifications when `1` |
 | `TSUKU_AUTO_UPDATE` | (unset) | Force updates in suppressed environments when `1` |
+| `TSUKU_UPDATE_CHECK_INTERVAL` | `24h` | Time between background update checks |
+| `TSUKU_NO_SELF_UPDATE` | (unset) | Stop tsuku updating itself in the background when `1` |
+| `TSUKU_AUTO_INSTALL_MODE` | (unset) | What `tsuku run` does when a tool isn't installed |
+| `TSUKU_CEILING_PATHS` | (unset) | Extra directories where the search for `.tsuku.toml` stops |
 | `TSUKU_SANDBOX` | (unset) | Set inside sandbox containers to indicate sandbox mode |
 | `TSUKU_DEBUG` | (unset) | Enable verbose debug output |
 | `TSUKU_VERBOSE` | (unset) | Show informational log messages |

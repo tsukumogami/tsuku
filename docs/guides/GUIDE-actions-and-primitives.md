@@ -37,7 +37,7 @@ File operation primitives are the atomic building blocks of installation. They p
 
 The `require_system` action validates that a system dependency exists and optionally checks its version. This is used for dependencies tsuku cannot provision (Docker, CUDA, kernel modules).
 
-**Note**: For new recipes, prefer the M30 system dependency vocabulary (`require_command`, `apt_install`, etc.) which provides better platform targeting and documentation generation. The `require_system` action remains for backward compatibility.
+**Note**: For new recipes, prefer the system dependency actions described below (`require_command`, `apt_install`, etc.), which provide better platform targeting and documentation generation. The `require_system` action remains for backward compatibility, and no recipe in the registry uses it.
 
 ```toml
 [[steps]]
@@ -46,25 +46,20 @@ command = "docker"
 version_flag = "--version"
 version_regex = "Docker version ([0-9.]+)"
 min_version = "20.0"  # Optional minimum version
-
-[steps.install_guide]
-darwin = "brew install --cask docker"
-linux = "See https://docs.docker.com/engine/install/"
-fallback = "Visit https://docs.docker.com/get-docker/"
 ```
 
 Parameters:
 - `command` (required): The command to check for
 - `version_flag`: Flag to get version output (e.g., `--version`)
 - `version_regex`: Regex to extract version from output
-- `min_version`: Minimum required version
-- `install_guide`: Platform-specific installation instructions
+- `min_version`: Minimum required version; needs `version_flag` and `version_regex`
+
+The older `install_guide` parameter is no longer supported, and a recipe that has it fails validation. To give installation instructions, use the package actions or `manual` described below.
 
 The action:
 1. Checks if the command exists in PATH
-2. If `version_flag` is specified, extracts and validates version
-3. If missing or version too old, displays platform-specific installation guidance
-4. Fails the installation with actionable error message
+2. If `version_flag` and `version_regex` are specified, extracts the version and compares it with `min_version`
+3. If the command is missing, its version can't be read or its version is too old, fails the installation with an error that names the command. It doesn't print installation instructions
 
 ### System Dependency Primitives
 
@@ -102,19 +97,7 @@ System dependency primitives generate instructions for platform package managers
 
 #### Optional Fields for Package Actions
 
-Package manager actions support these optional fields:
-
-| Field | Description | Example |
-|-------|-------------|---------|
-| `unless_command` | Skip action if command already exists | `unless_command = "docker"` |
-| `fallback` | Message shown if installation fails | `fallback = "Visit https://docs.docker.com/get-docker/"` |
-
-Example with optional fields:
-```toml
-[[steps]]
-action = "apt_install"
-params = { packages = ["docker-ce"], unless_command = "docker", fallback = "For manual installation, visit https://docs.docker.com/engine/install/" }
-```
+Package manager actions accept `unless_command` and `fallback`, but neither has an effect today: tsuku doesn't skip the step when the command exists, and it doesn't show the fallback text. To give extra instructions, add a `manual` step.
 
 **Key properties**:
 - Actions with implicit constraints are automatically filtered by platform
