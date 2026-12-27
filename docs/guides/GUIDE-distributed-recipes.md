@@ -143,14 +143,10 @@ tsuku list
 
 ### update-registry
 
-`tsuku update-registry` refreshes caches for all configured sources, including distributed registries. This pulls down the latest recipe definitions without installing anything.
+`tsuku update-registry` refreshes the cached recipes from the central registry, and the list of recipes in each distributed registry. It doesn't install anything. A distributed recipe that's already cached is still used until its copy is an hour old.
 
 ```bash
-# Refresh all sources
 tsuku update-registry
-
-# Refresh only distributed sources
-tsuku update-registry --distributed
 ```
 
 ## What's Next

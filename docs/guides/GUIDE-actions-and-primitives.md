@@ -97,21 +97,7 @@ System dependency primitives generate instructions for platform package managers
 
 #### Optional Fields for Package Actions
 
-Package manager actions support these optional fields:
-
-| Field | Description | Example |
-|-------|-------------|---------|
-| `unless_command` | Skip action if command already exists | `unless_command = "docker"` |
-| `fallback` | Message shown if installation fails | `fallback = "Visit https://docs.docker.com/get-docker/"` |
-
-Example with optional fields:
-```toml
-[[steps]]
-action = "apt_install"
-packages = ["docker-ce"]
-unless_command = "docker"
-fallback = "For manual installation, visit https://docs.docker.com/engine/install/"
-```
+Package manager actions accept `unless_command` and `fallback`, but neither has an effect today: tsuku doesn't skip the step when the command exists, and it doesn't show the fallback text. To give extra instructions, add a `manual` step.
 
 **Key properties**:
 - Actions with implicit constraints are automatically filtered by platform

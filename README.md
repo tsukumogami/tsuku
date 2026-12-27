@@ -484,16 +484,13 @@ Before installing a tool, check what dependencies it requires:
 ```bash
 # Check dependencies for a tool
 tsuku check-deps docker-compose
-
-# Output shows:
-# - Provisionable: Dependencies tsuku will install automatically
-# - System-required: Dependencies you must install manually
 ```
 
 The `check-deps` command:
-- Shows which dependencies tsuku can provision vs. which require manual installation
-- Reports whether each one is installed; it doesn't print installation instructions
-- Exits with code 8 if a dependency whose recipe uses only `require_system` is missing or too old. No recipe in the registry does, so don't rely on this in CI to find missing system packages. `tsuku verify-deps` checks a recipe's own `require_command` steps
+- Lists the recipe's dependencies, including indirect ones, and whether each one is installed
+- Calls a dependency "provisionable" unless its recipe uses only `require_system`. That includes dependencies you have to install with your system's package manager, such as `nvidia-driver`
+- Doesn't print installation instructions; `tsuku install` does that
+- Exits with code 8 if a dependency whose recipe uses only `require_system` is missing or too old. No recipe in the registry is like that, so don't rely on this in CI to find missing system packages. `tsuku verify-deps` checks a recipe's own `require_command` steps
 
 #### Verify System Dependencies
 
