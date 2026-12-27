@@ -335,8 +335,9 @@ const nodeDistIndex = `[
 {"version":"v22.21.1","date":"2025-10-28","files":["linux-x64","osx-arm64-tar"],"npm":"10.9.4","lts":"Jod","security":false}
 ]`
 
-// newNodeDistResolver returns a resolver whose requests all go to a local server
-// standing in for nodejs.org. The server answers with nodeDistIndex.
+// newNodeDistResolver returns a resolver whose HTTP client sends every request to
+// a local server standing in for nodejs.org, which answers with nodeDistIndex.
+// The resolver's separate GitHub client isn't redirected.
 func newNodeDistResolver(t *testing.T) *Resolver {
 	t.Helper()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

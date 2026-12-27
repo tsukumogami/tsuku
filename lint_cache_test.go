@@ -12,6 +12,7 @@ import (
 // linted here. The name keeps it inside the pattern CI's lint job runs.
 func TestGolangCILintCache(t *testing.T) {
 	if testing.Short() {
+		// TestGolangCILint skips itself here too, so there'd be nothing to check.
 		t.Skip("short mode: skipping golangci-lint")
 	}
 
@@ -53,6 +54,25 @@ func TestGolangCILintCache(t *testing.T) {
 		}
 		if again := lintCache(t, ""); again != got {
 			t.Errorf("a second run uses %q, want the first run's %q", again, got)
+		}
+	})
+
+	t.Run("is not shared with a checkout moved or copied here", func(t *testing.T) {
+		names := map[string]bool{}
+		for range 2 {
+			t.Chdir(t.TempDir())
+			root, err := os.Getwd()
+			if err != nil {
+				t.Fatal(err)
+			}
+			name, err := filepath.Rel(root, lintCache(t, ""))
+			if err != nil {
+				t.Fatal(err)
+			}
+			names[name] = true
+		}
+		if len(names) != 2 {
+			t.Errorf("two checkouts name their cache alike (%v), so a moved one replays findings from its old path", names)
 		}
 	})
 
