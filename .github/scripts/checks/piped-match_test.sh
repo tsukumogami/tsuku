@@ -23,31 +23,39 @@ report() {  # report <outcome> <name> [detail]
 }
 
 # A word of a command: plain characters and quoted strings, so that a -q inside a quoted
-# pattern isn't taken for the option.
+# pattern isn't taken for the option. What stands between grep and its -q is either such
+# words or options alone, which may hold any character.
 WORD="([^[:space:]|;&()'\"]|'[^']*'|\"[^\"]*\")+"
 # What may stand between the pipe and grep: a brace or a parenthesis, assignments, `command`
 # and a path.
 BEFORE_GREP="([{(][[:space:]]*)?([A-Za-z_][A-Za-z0-9_]*=($WORD)?[[:space:]]+)*(command[[:space:]]+)?(/[^[:space:]]*/)?"
+ARGS="((-[^[:space:]]+[[:space:]]+)*|(${WORD}[[:space:]]+)*)"
 QUIET="(-[A-Za-z0-9]*q|--quiet|--silent)"
 
-# piped_matches <script> : prints <line>:<text> for every pipe into a quiet grep.
-# Comment lines are dropped, and a line ending in a backslash or a pipe, with or without a
-# comment behind the pipe, is joined with the next, so a pipe split over two lines is seen.
-# `||` is not a pipe.
-piped_matches() {
-  awk '
+# commands_of <script> <drop> : prints <line>:<text> for every command line. Comment lines are
+# dropped, and a line ending in a backslash or a pipe is joined with the next. With <drop> 1,
+# a # behind a pipe starts a comment and is dropped first; with 0 it's part of a string.
+commands_of() {
+  awk -v drop="$2" '
     /^[[:space:]]*#/ { next }
     {
       if (text == "") start = NR
       text = text $0
-      sub(/\|&?[[:space:]]+#.*$/, "|", text)
+      if (drop) sub(/\|&?[[:space:]]+#.*$/, "|", text)
       if (sub(/\\$/, " ", text) || text ~ /\|&?[[:space:]]*$/) next
       print start ":" text
       text = ""
     }
     END { if (text != "") print start ":" text }
-  ' "$1" |
-    grep -E "(^|[^|])\\|&?[[:space:]]*${BEFORE_GREP}[ef]?grep([[:space:]]+$WORD)*[[:space:]]+$QUIET"
+  ' "$1"
+}
+
+# piped_matches <script> : prints <line>:<text> for every pipe into a quiet grep. `||` is not
+# a pipe. A # behind a pipe can be a comment or part of a string, so both are searched.
+piped_matches() {
+  { commands_of "$1" 0; commands_of "$1" 1; } |
+    grep -E "(^|[^|])\\|&?[[:space:]]*${BEFORE_GREP}[ef]?grep[[:space:]]+$ARGS$QUIET" |
+    sort -un
 }
 
 sets_pipefail() { grep -qE '^[[:space:]]*set[[:space:]].*pipefail' "$1"; }
@@ -73,6 +81,8 @@ finds "a pipe after a continued line" "echo \"\$x\" \\"$'\n'"  $P grep -q a"
 finds "a pipe with a comment behind it" "echo \"\$x\" $P # look for a"$'\n  grep -q a'
 finds "-q after the pattern" "echo \"\$x\" $P grep 'a|b c' -q"
 finds "-q after -e and its pattern" "echo \"\$x\" $P grep -e a -q"
+finds "-q after an option with parentheses" "echo \"\$x\" $P grep -m\$((n+1)) -q a"
+finds "a string that holds a pipe and a #" "echo \"$P # of tools $P\" $P grep -q tools"
 finds "a variable set for grep" "echo \"\$x\" $P LC_ALL=C grep -q a"
 finds "grep by its path" "echo \"\$x\" $P /usr/bin/grep -q a"
 finds "grep in braces" "echo \"\$x\" $P { grep -q a; }"
