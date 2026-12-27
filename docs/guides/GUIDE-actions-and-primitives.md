@@ -37,7 +37,7 @@ File operation primitives are the atomic building blocks of installation. They p
 
 The `require_system` action validates that a system dependency exists and optionally checks its version. This is used for dependencies tsuku cannot provision (Docker, CUDA, kernel modules).
 
-**Note**: For new recipes, prefer the system dependency actions described below (`require_command`, `apt_install`, etc.) which provides better platform targeting and documentation generation. The `require_system` action remains for backward compatibility, and no recipe in the registry uses it.
+**Note**: For new recipes, prefer the system dependency actions described below (`require_command`, `apt_install`, etc.), which provide better platform targeting and documentation generation. The `require_system` action remains for backward compatibility, and no recipe in the registry uses it.
 
 ```toml
 [[steps]]

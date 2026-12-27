@@ -524,7 +524,7 @@ This recipe requires system dependencies for Ubuntu/Debian:
 After completing these steps, run the install command again.
 ```
 
-tsuku doesn't check first whether the packages are installed, so a second run prints the same steps. If the recipe only installs system packages on your machine, as `tmux` does on Linux, you're done once you've run them: use the tool as usual, and don't add `--quiet`. If the tool still isn't there, the recipe has more steps. Add `--quiet` to go on with the install.
+tsuku doesn't check first whether the packages are installed, so a second run prints the same steps. If the recipe only installs system packages on your machine, as `tmux` does on Linux, you're done once you've run them: use the tool as usual, and don't add `--quiet`. If the tool still isn't there, add `--quiet` to go on with the install.
 
 #### Preview Instructions for Other Platforms
 
@@ -532,7 +532,7 @@ Use `--target-family` to see system dependency instructions for a different Linu
 
 This isn't a dry run. If no system step in the recipe matches the family you name, tsuku starts a real install for your own machine. That's common with Alpine: only name `alpine` when you're on Alpine, and don't name another family there. Library recipes, such as `vulkan-loader`, never show instructions, so the flag doesn't stop their install either.
 
-To see the package names for any family without installing anything, use `tsuku info`. The list includes packages that the tool's dependencies need:
+To see the package names for any family without installing anything, use `tsuku info`:
 
 ```bash
 tsuku info --deps-only --system --family alpine tmux

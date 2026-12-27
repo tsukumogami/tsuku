@@ -55,7 +55,7 @@ By default, tsuku detects your Linux distribution family automatically. You can 
 
 This isn't a dry run. If no system step in the recipe matches the family you name, tsuku starts a real install for your own machine. That's common with Alpine: only name `alpine` when you're on Alpine, and don't name another family there. Library recipes, such as `vulkan-loader`, never show instructions, so the flag doesn't stop their install either.
 
-To see the package names for any family without installing anything, use `tsuku info`. The list includes packages that the tool's dependencies need:
+To see the package names for any family without installing anything, use `tsuku info`:
 
 ```bash
 tsuku info --deps-only --system --family alpine tmux
@@ -258,7 +258,7 @@ If the displayed instructions don't match your distribution:
 For a tool, `tsuku install` prints the instructions every time, even when the packages are installed. What to do next depends on whether the tool works now:
 
 - If it does, you're done. That's the case for recipes that only install or check system packages, such as `tmux` on Linux and `nvidia-driver`. Don't run the install again with `--quiet`.
-- If the tool still isn't there, the recipe has more steps. Run `tsuku install <tool> --quiet` to go on with the install. On Linux, tsuku then checks the packages itself, and the install fails with an error if one is missing.
+- If the tool still isn't there, run `tsuku install <tool> --quiet` to go on with the install. On Linux, tsuku then checks the packages itself, and the install fails with an error if one is missing.
 
 ### Service Won't Start
 
