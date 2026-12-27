@@ -34,7 +34,8 @@ IMAGE_BUILD_LIMIT="${IMAGE_BUILD_LIMIT:-600}"
 TEST_LIMIT="${TEST_LIMIT:-600}"
 # Between asking podman to stop and killing it.
 KILL_GRACE="${KILL_GRACE:-30}"
-# Seconds between two notes on a running image build.
+# Seconds between two notes on a running image build. They are printed with the
+# phases' times once the install has ended, so a cancelled job doesn't show them.
 NOTE_INTERVAL="${NOTE_INTERVAL:-10}"
 # One load, two image builds and one test, one grace (the first phase to run out
 # ends the install), and 30 seconds for tsuku.
@@ -63,7 +64,7 @@ note() {
 
 # Run podman with a limit: run_phase <phase> <limit> <podman arguments...>
 run_phase() {
-  local phase=$1 limit=$2 out err start size=0 podman tick left step ended code child
+  local phase=$1 limit=$2 out err start size=0 podman tick left step code child
   shift 2
   # podman's output goes to files, so nothing it leaves behind can keep tsuku
   # waiting on a pipe. A background command only gets stdin through the
@@ -77,10 +78,13 @@ run_phase() {
     step=$((left < NOTE_INTERVAL ? left : NOTE_INTERVAL))
     sleep "$step" > /dev/null 2>&1 &
     tick=$!
-    wait -n -p ended "$podman" "$tick"
-    code=$?
-    if [ "$ended" = "$podman" ]; then
+    wait -n "$podman" "$tick"
+    # `wait -n` can miss a podman that ended while a note was written; a plain
+    # `wait` still has its exit code.
+    if ! kill -0 "$podman" 2> /dev/null; then
       kill "$tick" 2> /dev/null
+      wait "$podman"
+      code=$?
       [ "$code" -eq 0 ] || echo "failed in the $phase with exit $code" > "$REASON"
       break
     fi
@@ -174,9 +178,10 @@ for family in "${FAMILIES[@]}"; do
     fi
     if [ "$code" -ne 0 ]; then
       # A container can outlive a `podman run` that was killed, and would slow
-      # the next family down.
-      timeout 30 "$REAL_PODMAN" ps --quiet --filter label=io.tsuku.sandbox=true \
-        | xargs -r timeout 30 "$REAL_PODMAN" rm --force > /dev/null || true
+      # the next family down. Two calls of 30 seconds at most, which the jobs'
+      # timeout-minutes count on.
+      timeout --kill-after=5 25 "$REAL_PODMAN" ps --quiet --filter label=io.tsuku.sandbox=true \
+        | xargs -r timeout --kill-after=5 25 "$REAL_PODMAN" rm --force > /dev/null || true
     fi
   fi
   echo "::endgroup::"
