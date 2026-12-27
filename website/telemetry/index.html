@@ -39,7 +39,7 @@
             <h2>What We Collect</h2>
             <p>
                 tsuku sends a small message, called an event, when certain things happen. One command can send
-                several events: updating a tool to a new version, for example, usually sends three.
+                several events: <code>tsuku update nodejs</code>, for example, usually sends three when there is a new version.
                 Every event contains these fields:
             </p>
             <table class="data-table">
@@ -81,7 +81,7 @@
 
             <p><strong>Installing, updating and removing</strong></p>
             <ul>
-                <li><code>install</code>: a tool or library was installed, or an update installed a new version of it. Tools and libraries installed because another tool needs them can send their own. It is also sent when a recipe only checks for software that is already on your system.</li>
+                <li><code>install</code>: a tool or library was installed, or an update installed a new version of it. Tools and libraries installed because another tool needs them can send their own. It can also be sent when a recipe only checks for software that is already on your system.</li>
                 <li><code>update</code>: <code>tsuku update</code> finished for a tool you named, even if it was already up to date</li>
                 <li><code>remove</code>: <code>tsuku remove</code> removed a tool</li>
             </ul>
