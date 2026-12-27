@@ -258,6 +258,9 @@ jobs:
   test-sandbox-cmake:
     name: "Sandbox multifamily: cmake"
     runs-on: ubuntu-latest
+    # The outer end. One family can take 43 minutes before its last limit ends it,
+    # and the other four about 12, so a slow family is still named in the log.
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
 
@@ -274,27 +277,15 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TSUKU_REGISTRY_URL: https://raw.githubusercontent.com/${{ github.repository }}/${{ github.head_ref || github.ref_name }}
-        run: |
-          FAMILIES=(debian rhel arch alpine suse)
-          FAILED=()
-          for family in "${FAMILIES[@]}"; do
-            echo "::group::Sandbox cmake on $family"
-            timeout 300 bash -c '
-              ./tsuku eval cmake --os linux --linux-family '"$family"' --install-deps > plan.json
-              ./tsuku install --plan plan.json --sandbox --force
-            '
-            EXIT_CODE=$?
-            if [ "$EXIT_CODE" != "0" ]; then FAILED+=("$family"); fi
-            echo "::endgroup::"
-          done
-          if [ ${#FAILED[@]} -gt 0 ]; then
-            echo "::error::Failed families: ${FAILED[*]}"
-            exit 1
-          fi
+        # The script gives each family's image builds and its test a limit of their own.
+        run: ./scripts/test-sandbox-families.sh cmake
 
   test-sandbox-ninja:
     name: "Sandbox multifamily: ninja"
     runs-on: ubuntu-latest
+    # The outer end. One family can take 43 minutes before its last limit ends it,
+    # and the other four about 12, so a slow family is still named in the log.
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
 
@@ -311,23 +302,8 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TSUKU_REGISTRY_URL: https://raw.githubusercontent.com/${{ github.repository }}/${{ github.head_ref || github.ref_name }}
-        run: |
-          FAMILIES=(debian rhel arch alpine suse)
-          FAILED=()
-          for family in "${FAMILIES[@]}"; do
-            echo "::group::Sandbox ninja on $family"
-            timeout 300 bash -c '
-              ./tsuku eval ninja --os linux --linux-family '"$family"' --install-deps > plan.json
-              ./tsuku install --plan plan.json --sandbox --force
-            '
-            EXIT_CODE=$?
-            if [ "$EXIT_CODE" != "0" ]; then FAILED+=("$family"); fi
-            echo "::endgroup::"
-          done
-          if [ ${#FAILED[@]} -gt 0 ]; then
-            echo "::error::Failed families: ${FAILED[*]}"
-            exit 1
-          fi
+        # The script gives each family's image builds and its test a limit of their own.
+        run: ./scripts/test-sandbox-families.sh ninja
 
   # Aggregated macOS Apple Silicon tests.
   # Runs on a ready pull request, on push to main (same paths as PRs) and on
