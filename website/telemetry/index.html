@@ -126,8 +126,8 @@
             <p><strong>Changing the version of a tool</strong></p>
             <ul>
                 <li><code>update_outcome_success</code>: a tool you already had was installed again, through an update or an install you started. This is usually another version, but reinstalling the same one counts too.</li>
-                <li><code>update_outcome_failure</code>: the same was tried, but the files couldn't be put in place</li>
-                <li><code>update_outcome_rollback</code>: the tool went back to an earlier version, after such a failure or through <code>tsuku rollback</code></li>
+                <li><code>update_outcome_failure</code>: the same was tried, but putting the tool in place failed or was cancelled</li>
+                <li><code>update_outcome_rollback</code>: the tool went back to an earlier version through <code>tsuku rollback</code>, or stayed on the version it had after such a failure</li>
             </ul>
             <p>These events also contain:</p>
             <table class="data-table">
@@ -147,12 +147,12 @@
                     <tr>
                         <td><code>version_previous</code></td>
                         <td>20.0.0</td>
-                        <td>The version before the change, or the one a rollback returned to; empty for failures</td>
+                        <td>The version before the change, or the one the tool went back to or stayed on; empty for failures</td>
                     </tr>
                     <tr>
                         <td><code>version_target</code></td>
                         <td>22.0.0</td>
-                        <td>The version being installed, or for a rollback the version the tool went back from</td>
+                        <td>The version being installed, or the one <code>tsuku rollback</code> went back from</td>
                     </tr>
                     <tr>
                         <td><code>trigger</code></td>
@@ -171,7 +171,7 @@
             <p>Some tools need a shared library. Installing one can send one of these, and an <code>install</code> event if it worked:</p>
             <ul>
                 <li><code>library_install_outcome_success</code>: the library was put in place</li>
-                <li><code>library_install_outcome_failure</code>: it couldn't be put in place</li>
+                <li><code>library_install_outcome_failure</code>: putting it in place failed or was cancelled</li>
             </ul>
             <p>These events also contain:</p>
             <table class="data-table">
@@ -206,7 +206,7 @@
                 </tbody>
             </table>
             <p>
-                <code>error_type</code> is always one of a fixed set of categories. Raw error messages, which may
+                For tools and libraries alike, <code>error_type</code> is either empty or one of a fixed set of categories. Raw error messages, which may
                 contain file paths, are never transmitted.
             </p>
 
