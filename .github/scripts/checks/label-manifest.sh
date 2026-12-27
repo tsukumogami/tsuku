@@ -43,7 +43,7 @@ DECLARED=$(awk '
   }
 ' "$MANIFEST" || true)
 
-if printf '%s\n' "$DECLARED" | grep -q PARSE_ERROR; then
+if grep -q PARSE_ERROR <<< "$DECLARED"; then
   echo "::error file=${MANIFEST}::malformed entry; every label needs name, color and description" >&2
   exit 2
 fi
@@ -90,9 +90,10 @@ while IFS=$'\t' read -r name color desc; do
 done <<< "$DECLARED"
 
 # Reported, never removed.
+DECLARED_NAMES=$(cut -f1 <<< "$DECLARED")
 while IFS= read -r name; do
   [ -n "$name" ] || continue
-  if ! printf '%s\n' "$DECLARED" | cut -f1 | grep -qx "$name"; then
+  if ! grep -qx "$name" <<< "$DECLARED_NAMES"; then
     UNDECLARED=$((UNDECLARED + 1))
     echo "::notice::label '${name}' exists on the repository but is not declared in ${MANIFEST}. It is left alone; add it there if it is wanted." >&2
   fi
