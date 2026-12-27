@@ -921,11 +921,11 @@ Test recipes with system dependencies using the `--sandbox` flag with family spe
 go build -o tsuku ./cmd/tsuku
 
 # Test on different Linux families
-./tsuku install <recipe> --sandbox --linux-family debian
-./tsuku install <recipe> --sandbox --linux-family rhel
-./tsuku install <recipe> --sandbox --linux-family arch
-./tsuku install <recipe> --sandbox --linux-family alpine
-./tsuku install <recipe> --sandbox --linux-family suse
+./tsuku install <recipe> --sandbox --target-family debian
+./tsuku install <recipe> --sandbox --target-family rhel
+./tsuku install <recipe> --sandbox --target-family arch
+./tsuku install <recipe> --sandbox --target-family alpine
+./tsuku install <recipe> --sandbox --target-family suse
 
 # Test macOS actions (on macOS only)
 ./tsuku install <recipe> --sandbox

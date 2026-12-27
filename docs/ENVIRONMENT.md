@@ -50,7 +50,7 @@ Useful for:
 
 ## Telemetry
 
-Tsuku collects anonymous usage telemetry to help improve the tool. See `tsuku telemetry` for more information.
+Tsuku collects anonymous usage telemetry to help improve the tool. The [privacy policy](https://tsuku.dev/telemetry) lists what's collected. Run `tsuku config get telemetry` to see the current setting in `config.toml`.
 
 ### TSUKU_NO_TELEMETRY
 
@@ -88,8 +88,8 @@ These variables control the behavior of the recipe cache, which stores downloade
 Time duration until a cached recipe is considered stale and needs refresh.
 
 - **Default:** `24h`
-- **Valid range:** `1m` to `720h` (30 days)
-- **Format:** Go duration string (e.g., `1h`, `24h`, `7d`)
+- **Valid range:** `5m` to `168h` (7 days)
+- **Format:** Go duration string (e.g., `1h`, `24h`, `168h`)
 - **Example:** `export TSUKU_RECIPE_CACHE_TTL=12h`
 
 After this duration, tsuku will attempt to refresh the recipe from the registry on next access. If the refresh fails, stale-if-error fallback may serve the cached version.
@@ -218,6 +218,28 @@ When set, tsuku prints additional debug information during operations, such as:
 - Wrapper script generation details
 - Other internal debugging information
 
+### TSUKU_VERBOSE
+
+Show informational log messages, such as the steps tsuku takes to look for a tool.
+
+- **Default:** (unset)
+- **Valid values:** `1`, `true`, `yes`, `on` (case-insensitive); any other value has no effect
+- **Example:** `export TSUKU_VERBOSE=1`
+- **Flag equivalent:** `--verbose`, `-v`
+
+### TSUKU_QUIET
+
+Limit log messages to errors.
+
+- **Default:** (unset - warnings and errors)
+- **Valid values:** `1`, `true`, `yes`, `on` (case-insensitive); any other value has no effect
+- **Example:** `export TSUKU_QUIET=1`
+- **Related flag:** `--quiet`, `-q`
+
+The flag does more than the variable: `-q` also hides normal status output, which `TSUKU_QUIET` leaves on.
+
+If you pass `--debug`, `--verbose` or `--quiet`, the flag decides the log level and these variables don't. If several of the variables are set, `TSUKU_DEBUG` wins over `TSUKU_VERBOSE`, and `TSUKU_VERBOSE` wins over `TSUKU_QUIET`.
+
 ### GITHUB_TOKEN
 
 GitHub personal access token for API requests.
@@ -301,6 +323,8 @@ The environment variable is checked first. If unset, tsuku falls back to `brave_
 | `TSUKU_AUTO_UPDATE` | (unset) | Force updates in suppressed environments when `1` |
 | `TSUKU_SANDBOX` | (unset) | Set inside sandbox containers to indicate sandbox mode |
 | `TSUKU_DEBUG` | (unset) | Enable verbose debug output |
+| `TSUKU_VERBOSE` | (unset) | Show informational log messages |
+| `TSUKU_QUIET` | (unset) | Limit log messages to errors |
 | `GITHUB_TOKEN` | (unset) | GitHub API token |
 | `ANTHROPIC_API_KEY` | (unset) | Anthropic API key for Claude |
 | `GOOGLE_API_KEY` / `GEMINI_API_KEY` | (unset) | Google API key for Gemini |

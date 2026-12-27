@@ -325,7 +325,7 @@ Generated recipes are stored in `$TSUKU_HOME/recipes/` and take precedence over 
 
 ```bash
 # View generated recipe
-cat ~/.tsuku/recipes/ripgrep.toml
+cat "${TSUKU_HOME:-$HOME/.tsuku}/recipes/ripgrep.toml"
 
 # Install the tool
 tsuku install ripgrep
@@ -757,14 +757,14 @@ Sandbox testing:
 
 **System dependency handling:** When a recipe declares system dependencies (e.g., `apt_install`, `dnf_install`), sandbox mode builds a custom container image with those packages pre-installed. This allows testing recipes that require system packages without modifying your host system. Container images are cached based on their dependency fingerprint for efficient re-use.
 
-**Multi-family support:** Use `--linux-family` to test recipes on different distribution families:
+**Multi-family support:** Use `--target-family` to test recipes on different distribution families:
 
 ```bash
 # Test on Debian-based container
-tsuku install cmake --sandbox --linux-family debian
+tsuku install cmake --sandbox --target-family debian
 
 # Test on Fedora-based container
-tsuku install cmake --sandbox --linux-family rhel
+tsuku install cmake --sandbox --target-family rhel
 ```
 
 **Environment variable passthrough:** Use `--env` to pass environment variables into the sandbox container. This is useful for tokens and configuration that tools need at install time:
