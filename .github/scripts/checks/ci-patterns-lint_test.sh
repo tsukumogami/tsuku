@@ -97,8 +97,10 @@ assert_block "large, tmp fail file on top" clean -- \
 assert_block "large, braced file on top" clean -- \
   '          echo "$t" >> "${OUT}"' "$FILLER" "$GROUP" "$LOOP"
 
-# echo takes a bare -n, -e or -E as an option and prints nothing for it; a here-string
-# passes it on. No pattern matches such a line, so the findings must not depend on it.
+# echo takes a bare -n, -e or -E as an option instead of printing it; a here-string passes
+# it on. No pattern matches such a line, so the findings must not depend on it. The check's
+# blank-line test still uses echo, which is why one of these at column 0 doesn't end the
+# block, as an unindented line otherwise would.
 echo "Lines echo reads as options"
 assert_block "bare options in a faulty block" "$NO_GROUP" "$NO_COLLECTION" -- \
   -n -e -E '          -n' "$LOOP"
@@ -108,11 +110,11 @@ assert_block "bare options in a good block" clean -- \
 # The test for a `run:` line can't be made to fail from outside: grep needs the newline
 # echo writes last. So the form itself is kept out.
 echo "The form itself"
-piped=$(grep -nE '^[^#]*\|[[:space:]]*grep[[:space:]]+-[[:alpha:]]*q' "$CHECK")
+piped=$(grep -nE '^[^#]*\|[[:space:]]*grep' "$CHECK")
 if [ -z "$piped" ]; then
-  report PASS "no test pipes into grep -q"
+  report PASS "no test pipes into grep"
 else
-  report FAIL "no test pipes into grep -q" "$piped"
+  report FAIL "no test pipes into grep" "$piped"
 fi
 
 echo "ci-patterns-lint self-test: $pass passed, $fail failed, $void void."
