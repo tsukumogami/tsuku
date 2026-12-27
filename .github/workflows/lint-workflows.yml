@@ -34,6 +34,10 @@ jobs:
       # Copied into .claude/shirabe-extensions/verification-map.json (the /work-on verification map), with any deliberate differences noted in work-on.md beside it; change all three together.
       - name: Check CI consolidation patterns
         run: .github/scripts/checks/ci-patterns-lint.sh
+      # The check's own self-test. Large run blocks, where a match read through a pipe used to
+      # count as a miss.
+      - name: Check CI consolidation check reads large blocks
+        run: .github/scripts/checks/ci-patterns-lint_test.sh
       # Copied into .claude/shirabe-extensions/verification-map.json (the /work-on verification map), with any deliberate differences noted in work-on.md beside it; change all three together.
       - name: Check matrix recipe passthrough
         run: .github/scripts/checks/matrix-recipe-passthrough.sh
