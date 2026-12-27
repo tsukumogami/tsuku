@@ -51,6 +51,8 @@ By default, tsuku detects your Linux distribution family automatically. You can 
 - `alpine` - Alpine Linux
 - `suse` - openSUSE, SLES
 
+This isn't a dry run. If no system step in the recipe matches, tsuku starts a real install for your own machine. That's common when you mix Alpine with another family: the flag keeps your machine's libc, and most recipes choose their Alpine steps by musl. For `tmux`, don't name `alpine` on a machine that uses glibc, or any other family on Alpine.
+
 **Example: See instructions for Fedora while on Ubuntu:**
 
 ```bash
@@ -63,11 +65,7 @@ tsuku install tmux --target-family rhel
 tsuku install tmux --target-family arch
 ```
 
-The flag isn't a dry run. If no system step in the recipe matches, tsuku goes on and installs the tool.
-
-Take care with `alpine` on a machine that uses glibc. The flag changes the family but keeps your machine's libc, and most recipes choose their Alpine steps by musl. `tmux` is one of them, so there the command installs the tool instead of showing instructions.
-
-This is useful when:
+The flag is useful when:
 - Testing recipes across distributions
 - Writing documentation for multiple platforms
 - Setting up tools in containers
@@ -137,10 +135,16 @@ packages = ["akmod-nvidia"]
 action = "pacman_install"
 packages = ["nvidia"]
 
-# Verification
+# Check that the driver's command is there
 [[steps]]
 action = "require_command"
 command = "nvidia-smi"
+
+[verify]
+command = "nvidia-smi --query-gpu=driver_version --format=csv,noheader"
+mode = "output"
+pattern = "."
+reason = "The system package manager decides the driver version"
 ```
 
 When you run `tsuku install nvidia-driver` on Ubuntu, you'll see:
@@ -161,10 +165,10 @@ After completing these steps, run the install command again.
 The `--quiet` flag suppresses system dependency instructions:
 
 ```bash
-tsuku install tmux --quiet
+tsuku install <tool> --quiet
 ```
 
-In quiet mode, tsuku only shows errors, and it goes on with the install instead of stopping. This is useful for scripted installations where you've already handled system dependencies.
+Instead of stopping, tsuku goes on with the install. Progress, warnings and the result still appear. This is useful for scripted installations where you've already handled system dependencies.
 
 ## Sandbox Testing with System Dependencies
 
@@ -241,13 +245,10 @@ If the displayed instructions don't match your distribution:
 
 ### Dependencies Already Installed
 
-`tsuku install` prints the instructions every time, even when the packages are installed. To go on with the install, add `--quiet`:
+`tsuku install` prints the instructions every time, even when the packages are installed. What to do next depends on the recipe:
 
-```bash
-tsuku install tmux --quiet
-```
-
-On Linux, tsuku then checks the packages itself. If one is missing, the install fails with an error.
+- If it only installs system packages on your machine, as `tmux` does on Linux, there's nothing left for tsuku to do. Use the tool as usual, and don't run the install again with `--quiet`.
+- If it has more steps, run `tsuku install <tool> --quiet` to go on with the install. On Linux, tsuku then checks the packages itself, and the install fails with an error if one is missing.
 
 ### Service Won't Start
 
@@ -272,4 +273,4 @@ System dependencies are packages that require your system's package manager. Tsu
 - Supports `--target-family` for overriding detection
 - Respects `--quiet` to suppress output
 
-After running the displayed commands, run the install again with `--quiet`.
+After running the displayed commands, see [Dependencies Already Installed](#dependencies-already-installed).

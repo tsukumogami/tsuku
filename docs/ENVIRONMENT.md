@@ -269,13 +269,13 @@ What `tsuku run` does when the tool you ask for isn't installed. The command-not
 
 `suggest` prints the install command, `confirm` asks first, and `auto` installs without asking. The `--mode` flag wins over the variable, and the variable wins over the config setting.
 
-`auto` only counts when `config.toml` also says `auto_install_mode = "auto"`; otherwise tsuku uses `confirm`. Any value not listed above stops `tsuku run` with an error. [Shell Integration](guides/shell-integration.md#consent-mode-configuration) covers the modes in full.
+`TSUKU_AUTO_INSTALL_MODE=auto` only counts when `config.toml` also says `auto_install_mode = "auto"`; otherwise tsuku uses `confirm`. Any value not listed above stops `tsuku run` with an error. [Shell Integration](guides/shell-integration.md#consent-mode-configuration) covers the modes in full.
 
 ### TSUKU_CEILING_PATHS
 
 Extra directories where tsuku stops looking for a `.tsuku.toml`.
 
-- **Default:** (unset - the search stops at `$HOME`)
+- **Default:** (unset - the search stops at `$HOME`, or at `/` when you start outside it)
 - **Format:** Directories separated by colons
 - **Example:** `export TSUKU_CEILING_PATHS="$HOME/vendor:/tmp"`
 

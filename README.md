@@ -412,7 +412,7 @@ TSUKU_VERBOSE=1 tsuku install kubectl  # Verbose output
 TSUKU_DEBUG=1 tsuku install kubectl    # Debug output
 ```
 
-`TSUKU_QUIET` only limits log messages. To hide normal output too, use `--quiet`.
+`TSUKU_QUIET` only limits log messages. `--quiet` also hides some normal output, but install progress and results still appear.
 
 Flags take precedence over environment variables. Debug mode displays a warning banner since output may contain file paths and URLs.
 
@@ -493,7 +493,7 @@ tsuku check-deps docker-compose
 The `check-deps` command:
 - Shows which dependencies tsuku can provision vs. which require manual installation
 - Reports whether each one is installed; it doesn't print installation instructions
-- Exits with code 8 if any system dependency is missing (useful for CI)
+- Exits with code 8 if a dependency whose recipe uses only `require_system` is missing or too old. No recipe in the registry does, so don't rely on this in CI to find missing system packages. `tsuku verify-deps` checks a recipe's own `require_command` steps
 
 #### Verify System Dependencies
 
@@ -527,11 +527,13 @@ This recipe requires system dependencies for Ubuntu/Debian:
 After completing these steps, run the install command again.
 ```
 
-tsuku doesn't check first whether the packages are installed, so a second run prints the same steps. Once they're there, add `--quiet` to go on with the install.
+tsuku doesn't check first whether the packages are installed, so a second run prints the same steps. If the recipe only installs system packages on your machine, as `tmux` does on Linux, you're done once you've run them: use the tool as usual. If the recipe has more steps, add `--quiet` to go on with the install.
 
 #### Preview Instructions for Other Platforms
 
 Use `--target-family` to see system dependency instructions for a different Linux distribution family:
+
+This isn't a dry run. If no system step in the recipe matches, tsuku starts a real install for your own machine. That's common when you mix Alpine with another family: the flag keeps your machine's libc, and most recipes choose their Alpine steps by musl. For `tmux`, don't name `alpine` on a machine that uses glibc, or any other family on Alpine.
 
 ```bash
 # See Fedora/RHEL instructions while on Ubuntu
@@ -540,8 +542,6 @@ tsuku install tmux --target-family rhel
 # See Arch Linux instructions
 tsuku install tmux --target-family arch
 ```
-
-This isn't a dry run. If no system step in the recipe matches, tsuku goes on and installs the tool. The common case is `alpine` on a machine that uses glibc: tsuku keeps your machine's libc, and most recipes, `tmux` among them, have Alpine steps that need musl.
 
 Supported families: `debian`, `rhel`, `arch`, `alpine`, `suse`
 

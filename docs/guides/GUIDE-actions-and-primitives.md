@@ -59,7 +59,7 @@ The older `install_guide` parameter is no longer supported, and a recipe that ha
 The action:
 1. Checks if the command exists in PATH
 2. If `version_flag` and `version_regex` are specified, extracts the version and compares it with `min_version`
-3. If the command is missing or its version is too old, fails the installation with an error that names the command. It doesn't print installation instructions
+3. If the command is missing, its version can't be read or its version is too old, fails the installation with an error that names the command. It doesn't print installation instructions
 
 ### System Dependency Primitives
 
