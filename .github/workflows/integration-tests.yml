@@ -75,26 +75,24 @@ jobs:
           go-version-file: 'go.mod'
           cache-dependency-path: go.sum
 
+      - name: Build tsuku
+        timeout-minutes: 3
+        run: go build -o tsuku ./cmd/tsuku
+
       - name: Run homebrew recipe tests across families
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TSUKU_REGISTRY_URL: https://raw.githubusercontent.com/${{ github.repository }}/${{ github.head_ref || github.ref_name }}
-        run: |
-          # alpine excluded: pkg-config uses apk_install (not homebrew) on musl
-          FAMILIES=(debian rhel arch suse)
-          FAILED=()
-          for family in "${FAMILIES[@]}"; do
-            echo "::group::Homebrew pkg-config on $family"
-            if ! timeout 300 ./test/scripts/test-homebrew-recipe.sh pkg-config "$family"; then
-              FAILED+=("$family")
-            fi
-            echo "::endgroup::"
-          done
-          if [ ${#FAILED[@]} -gt 0 ]; then
-            echo "::error::Failed families: ${FAILED[*]}"
-            exit 1
-          fi
-          echo "All homebrew tests passed"
+          # Seconds. A family can take 800 at worst: these limits with both image
+          # builds, and 110 for ending a hung install and cleaning up. Four families
+          # are 54 minutes, which leaves 6 of the job's 60 for its other steps.
+          PLAN_LIMIT: 30
+          IMAGE_LOAD_LIMIT: 60
+          IMAGE_BUILD_LIMIT: 240
+          TEST_LIMIT: 120
+          KILL_GRACE: 10
+        # alpine excluded: pkg-config uses apk_install (not homebrew) on musl
+        run: ./scripts/test-sandbox-families.sh pkg-config debian rhel arch suse
 
   library-integrity:
     name: "Library Integrity Tests"
