@@ -40,25 +40,18 @@ func TestNewRegistry(t *testing.T) {
 	}
 }
 
-// TestRegistry_Resolve_KnownSource tests resolving with known sources
+// TestRegistry_Resolve_KnownSource tests that the default nodejs_dist source is
+// registered and resolves to the latest LTS release.
 func TestRegistry_Resolve_KnownSource(t *testing.T) {
 	reg := NewRegistry()
-	resolver := New() // Use New() to get a properly initialized resolver
+	resolver := newNodeDistResolver(t)
 
-	ctx := context.Background()
-
-	// Test that nodejs_dist is registered (it will fail since we don't have network,
-	// but it should at least find the resolver)
-	_, err := reg.Resolve(ctx, resolver, "nodejs_dist")
-
-	// We expect an error (likely network-related), but NOT an "unknown source" error
+	info, err := reg.Resolve(context.Background(), resolver, "nodejs_dist")
 	if err != nil {
-		if resolverErr, ok := err.(*ResolverError); ok {
-			if resolverErr.Type == ErrTypeUnknownSource {
-				t.Errorf("Resolve() returned unknown source error for known source nodejs_dist")
-			}
-		}
-		// Network errors are expected in unit tests, so we don't fail here
+		t.Fatalf("Resolve() error = %v", err)
+	}
+	if info.Version != "24.11.1" || info.Tag != "v24.11.1" {
+		t.Errorf("Resolve() = %+v, want the latest LTS release 24.11.1", info)
 	}
 }
 
@@ -342,10 +335,10 @@ const nodeDistIndex = `[
 {"version":"v22.21.1","date":"2025-10-28","files":["linux-x64","osx-arm64-tar"],"npm":"10.9.4","lts":"Jod","security":false}
 ]`
 
-// TestRegistry_ConcurrentMixedOperations tests thread safety of mixed operations.
-// It resolves the default nodejs_dist source, with a local server standing in for
-// nodejs.org.
-func TestRegistry_ConcurrentMixedOperations(t *testing.T) {
+// newNodeDistResolver returns a resolver whose requests all go to a local server
+// standing in for nodejs.org. The server answers with nodeDistIndex.
+func newNodeDistResolver(t *testing.T) *Resolver {
+	t.Helper()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/dist/index.json" {
 			t.Errorf("unexpected request for %s", r.URL.Path)
@@ -355,11 +348,19 @@ func TestRegistry_ConcurrentMixedOperations(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(nodeDistIndex))
 	}))
-	defer server.Close()
+	t.Cleanup(server.Close)
 
-	reg := NewRegistry()
 	resolver := New() // Use New() to get a properly initialized resolver
 	resolver.httpClient = &http.Client{Transport: &testTransport{server: server}}
+	return resolver
+}
+
+// TestRegistry_ConcurrentMixedOperations tests thread safety of mixed operations.
+// It resolves the default nodejs_dist source, with a local server standing in for
+// nodejs.org.
+func TestRegistry_ConcurrentMixedOperations(t *testing.T) {
+	reg := NewRegistry()
+	resolver := newNodeDistResolver(t)
 
 	ctx := context.Background()
 	var wg sync.WaitGroup
