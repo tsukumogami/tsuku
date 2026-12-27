@@ -76,21 +76,23 @@ jobs:
           cache-dependency-path: go.sum
 
       - name: Build tsuku
-        timeout-minutes: 3
+        timeout-minutes: 2
         run: go build -o tsuku ./cmd/tsuku
 
       - name: Run homebrew recipe tests across families
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TSUKU_REGISTRY_URL: https://raw.githubusercontent.com/${{ github.repository }}/${{ github.head_ref || github.ref_name }}
-          # Seconds. A family can take 800 at worst: these limits with both image
-          # builds, and 110 for ending a hung install and cleaning up. Four families
-          # are 54 minutes, which leaves 6 of the job's 60 for its other steps.
+          # Seconds. The slowest passing family took 226 for load, builds and test
+          # together (suse, run 39725444958), so one build can have taken nearly
+          # that. At worst a family takes 820: 720 for these limits with both image
+          # builds, 40 for ending a hung install, 60 for cleaning up. Four families
+          # are 55 minutes; the steps before them have taken at most 3 and a half.
           PLAN_LIMIT: 30
-          IMAGE_LOAD_LIMIT: 60
-          IMAGE_BUILD_LIMIT: 240
-          TEST_LIMIT: 120
-          KILL_GRACE: 10
+          IMAGE_LOAD_LIMIT: 30
+          IMAGE_BUILD_LIMIT: 300
+          TEST_LIMIT: 60
+          KILL_GRACE: 5
         # alpine excluded: pkg-config uses apk_install (not homebrew) on musl
         run: ./scripts/test-sandbox-families.sh pkg-config debian rhel arch suse
 
