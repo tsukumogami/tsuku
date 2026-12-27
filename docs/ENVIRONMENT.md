@@ -1,6 +1,6 @@
 # Environment Variables
 
-This document describes the environment variables you can set to configure tsuku.
+This document describes the main environment variables you can set to configure tsuku.
 
 ## Core Configuration
 

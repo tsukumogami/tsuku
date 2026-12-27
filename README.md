@@ -412,7 +412,7 @@ TSUKU_VERBOSE=1 tsuku install kubectl  # Verbose output
 TSUKU_DEBUG=1 tsuku install kubectl    # Debug output
 ```
 
-`TSUKU_QUIET` only limits log messages. `--quiet` also hides some normal output, but install progress and results still appear.
+`TSUKU_QUIET` only limits log messages. The `--quiet` flag also hides some of tsuku's normal output.
 
 Flags take precedence over environment variables. Debug mode displays a warning banner since output may contain file paths and URLs.
 
@@ -487,9 +487,9 @@ tsuku check-deps docker-compose
 ```
 
 The `check-deps` command:
-- Lists the recipe's dependencies, including indirect ones, and whether each one is installed
+- Lists the recipe's dependencies, including indirect ones, with a status for each. "Missing" isn't always right: libraries show as missing even when tsuku has installed them, and so do tools it installed only as a hidden dependency
 - Calls a dependency "provisionable" unless its recipe uses only `require_system`. That includes dependencies you have to install with your system's package manager, such as `nvidia-driver`
-- Doesn't print installation instructions; `tsuku install` does that
+- Doesn't print installation instructions. `tsuku install` prints them for the tool you name
 - Exits with code 8 if a dependency whose recipe uses only `require_system` is missing or too old. No recipe in the registry is like that, so don't rely on this in CI to find missing system packages. `tsuku verify-deps` checks a recipe's own `require_command` steps
 
 #### Verify System Dependencies
@@ -524,13 +524,21 @@ This recipe requires system dependencies for Ubuntu/Debian:
 After completing these steps, run the install command again.
 ```
 
-tsuku doesn't check first whether the packages are installed, so a second run prints the same steps. If the recipe only installs system packages on your machine, as `tmux` does on Linux, you're done once you've run them: use the tool as usual. If the recipe has more steps, add `--quiet` to go on with the install.
+tsuku doesn't check first whether the packages are installed, so a second run prints the same steps. If the recipe only installs system packages on your machine, as `tmux` does on Linux, you're done once you've run them: use the tool as usual, and don't add `--quiet`. If the tool still isn't there, the recipe has more steps. Add `--quiet` to go on with the install.
 
 #### Preview Instructions for Other Platforms
 
-Use `--target-family` to see system dependency instructions for a different Linux distribution family:
+Use `--target-family` to see system dependency instructions for a different Linux distribution family.
 
-This isn't a dry run. If no system step in the recipe matches, tsuku starts a real install for your own machine. That's common when you mix Alpine with another family: the flag keeps your machine's libc, and most recipes choose their Alpine steps by musl. For `tmux`, don't name `alpine` on a machine that uses glibc, or any other family on Alpine.
+This isn't a dry run. If no system step in the recipe matches the family you name, tsuku starts a real install for your own machine. That's common with Alpine: only name `alpine` when you're on Alpine, and don't name another family there. Library recipes, such as `vulkan-loader`, never show instructions, so the flag doesn't stop their install either.
+
+To see the package names for any family without installing anything, use `tsuku info`. The list includes packages that the tool's dependencies need:
+
+```bash
+tsuku info --deps-only --system --family alpine tmux
+```
+
+On a machine that isn't Alpine, these print the instructions for `tmux`:
 
 ```bash
 # See Fedora/RHEL instructions while on Ubuntu
@@ -714,7 +722,7 @@ tsuku cache cleanup --dry-run
 tsuku cache cleanup --force-limit
 ```
 
-`TSUKU_RECIPE_CACHE_TTL` and `TSUKU_RECIPE_CACHE_SIZE_LIMIT` change what these commands report and clean up. They don't change the cache that `tsuku install` uses. See [ENVIRONMENT.md](docs/ENVIRONMENT.md#recipe-cache) for the details.
+`TSUKU_RECIPE_CACHE_TTL` changes which recipes `tsuku cache info` and `tsuku update-registry --dry-run` call stale. `TSUKU_RECIPE_CACHE_SIZE_LIMIT` changes the limit that `tsuku cache info` and `tsuku cache cleanup` use. Neither changes the cache that `tsuku install` uses. See [ENVIRONMENT.md](docs/ENVIRONMENT.md#recipe-cache) for the details.
 
 ```bash
 # Refresh all cached recipes
