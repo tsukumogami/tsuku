@@ -39,7 +39,7 @@
             <h2>What We Collect</h2>
             <p>
                 tsuku sends a small message, called an event, when certain things happen. One command can send
-                several events: installing a tool that needs two others you don't have yet sends at least three.
+                several events: updating a tool to a new version, for example, usually sends three.
                 Every event contains these fields:
             </p>
             <table class="data-table">
@@ -81,7 +81,7 @@
 
             <p><strong>Installing, updating and removing</strong></p>
             <ul>
-                <li><code>install</code>: a tool or library was installed, or an update installed a new version of it. Each dependency that gets installed sends its own.</li>
+                <li><code>install</code>: a tool or library was installed, or an update installed a new version of it. Tools and libraries installed because another tool needs them can send their own. It is also sent when a recipe only checks for software that is already on your system.</li>
                 <li><code>update</code>: <code>tsuku update</code> finished for a tool you named, even if it was already up to date</li>
                 <li><code>remove</code>: <code>tsuku remove</code> removed a tool</li>
             </ul>
@@ -103,12 +103,12 @@
                     <tr>
                         <td><code>version_constraint</code></td>
                         <td>22</td>
-                        <td>The version you asked for, as you typed it; filled in only for installs</td>
+                        <td>The version you asked for, as you typed it or as the project's <code>.tsuku.toml</code> says; often empty</td>
                     </tr>
                     <tr>
                         <td><code>version_resolved</code></td>
                         <td>22.0.0</td>
-                        <td>The version that was installed; empty for removals</td>
+                        <td>The version that was installed, or the one in use after an update; empty for removals</td>
                     </tr>
                     <tr>
                         <td><code>version_previous</code></td>
@@ -125,8 +125,8 @@
 
             <p><strong>Changing the version of a tool</strong></p>
             <ul>
-                <li><code>update_outcome_success</code>: another version replaced the one in use, through an update or an install you started</li>
-                <li><code>update_outcome_failure</code>: the new version couldn't be put in place</li>
+                <li><code>update_outcome_success</code>: a tool you already had was installed again, through an update or an install you started. This is usually another version, but reinstalling the same one counts too.</li>
+                <li><code>update_outcome_failure</code>: the same was tried, but the files couldn't be put in place</li>
                 <li><code>update_outcome_rollback</code>: the tool went back to an earlier version, after such a failure or through <code>tsuku rollback</code></li>
             </ul>
             <p>These events also contain:</p>
@@ -152,7 +152,7 @@
                     <tr>
                         <td><code>version_target</code></td>
                         <td>22.0.0</td>
-                        <td>The new version, or the one a rollback left</td>
+                        <td>The version being installed, or for a rollback the version the tool went back from</td>
                     </tr>
                     <tr>
                         <td><code>trigger</code></td>
@@ -168,7 +168,7 @@
             </table>
 
             <p><strong>Installing a library</strong></p>
-            <p>Some tools need a shared library. Installing one sends one of these, and an <code>install</code> event if it worked:</p>
+            <p>Some tools need a shared library. Installing one can send one of these, and an <code>install</code> event if it worked:</p>
             <ul>
                 <li><code>library_install_outcome_success</code>: the library was put in place</li>
                 <li><code>library_install_outcome_failure</code>: it couldn't be put in place</li>
@@ -216,11 +216,11 @@
                 can send these events:
             </p>
             <ul>
-                <li><code>llm_generation_started</code>: tsuku starts using a language model to write the recipe</li>
-                <li><code>verify_self_repair</code>: the command that checks the new recipe's tool failed in a test, and tsuku corrected it</li>
-                <li><code>binary_name_repair</code>: tsuku corrected the program names in the new recipe</li>
+                <li><code>llm_generation_started</code>: tsuku starts using a language model to write the recipe. Contains <code>tool_name</code>, <code>provider</code> and <code>repo</code>.</li>
+                <li><code>verify_self_repair</code>: the command that checks the new recipe's tool failed in a test, and tsuku corrected it. Contains <code>tool_name</code>, <code>method</code> and <code>success</code>.</li>
+                <li><code>binary_name_repair</code>: tsuku corrected the program names in the new recipe. Contains <code>tool_name</code>, <code>builder</code> and <code>success</code>.</li>
             </ul>
-            <p>Each of them contains <code>tool_name</code> and the fields marked with its name:</p>
+            <p>What these fields mean:</p>
             <table class="data-table">
                 <thead>
                     <tr>
@@ -238,27 +238,27 @@
                     <tr>
                         <td><code>provider</code></td>
                         <td>claude</td>
-                        <td>Language model start: which provider is used</td>
+                        <td>Which language model provider is used</td>
                     </tr>
                     <tr>
                         <td><code>repo</code></td>
-                        <td>BurntSushi/ripgrep</td>
-                        <td>Language model start: the GitHub repository or Homebrew formula the recipe is made from. A repository's name includes the GitHub account it belongs to.</td>
+                        <td>BurntSushi/ripgrep or homebrew:jq</td>
+                        <td>The GitHub repository or Homebrew formula the recipe is made from. A repository's name includes the GitHub account it belongs to.</td>
                     </tr>
                     <tr>
                         <td><code>method</code></td>
                         <td>fallback_help</td>
-                        <td>Check command correction: how it was corrected</td>
+                        <td>How the check command was corrected</td>
                     </tr>
                     <tr>
                         <td><code>builder</code></td>
                         <td>npm</td>
-                        <td>Program name correction: the package registry the right names came from</td>
+                        <td>The package registry the right program names came from</td>
                     </tr>
                     <tr>
                         <td><code>success</code></td>
                         <td>true</td>
-                        <td>Both corrections: that it worked</td>
+                        <td>That the correction worked; always <code>true</code></td>
                     </tr>
                 </tbody>
             </table>
