@@ -50,7 +50,9 @@ Useful for:
 
 ## Telemetry
 
-Tsuku collects anonymous usage telemetry to help improve the tool. The [privacy policy](https://tsuku.dev/telemetry) lists what's collected. Run `tsuku config get telemetry` to see the current setting in `config.toml`.
+Tsuku collects anonymous usage telemetry to help improve the tool. The [privacy policy](https://tsuku.dev/telemetry) describes what's sent when you install or update a tool, and how to opt out. To see the events themselves, set [`TSUKU_TELEMETRY_DEBUG`](#tsuku_telemetry_debug).
+
+`tsuku config get telemetry` prints the setting saved in `config.toml`. The variables below can turn telemetry off whatever that setting says.
 
 ### TSUKU_NO_TELEMETRY
 
@@ -227,6 +229,8 @@ Show informational log messages, such as the steps tsuku takes to look for a too
 - **Example:** `export TSUKU_VERBOSE=1`
 - **Flag equivalent:** `--verbose`, `-v`
 
+If you pass `--debug`, `--verbose` or `--quiet`, the flag sets the log level and `TSUKU_DEBUG`, `TSUKU_VERBOSE` and `TSUKU_QUIET` don't change it. If several of the variables are set, `TSUKU_DEBUG` wins over `TSUKU_VERBOSE`, and `TSUKU_VERBOSE` wins over `TSUKU_QUIET`.
+
 ### TSUKU_QUIET
 
 Limit log messages to errors.
@@ -236,9 +240,7 @@ Limit log messages to errors.
 - **Example:** `export TSUKU_QUIET=1`
 - **Related flag:** `--quiet`, `-q`
 
-The flag does more than the variable: `-q` also hides normal status output, which `TSUKU_QUIET` leaves on.
-
-If you pass `--debug`, `--verbose` or `--quiet`, the flag decides the log level and these variables don't. If several of the variables are set, `TSUKU_DEBUG` wins over `TSUKU_VERBOSE`, and `TSUKU_VERBOSE` wins over `TSUKU_QUIET`.
+The flag does more than the variable: `-q` also hides normal status output, which `TSUKU_QUIET` leaves on. [`TSUKU_VERBOSE`](#tsuku_verbose) says which setting wins when several are set.
 
 ### GITHUB_TOKEN
 
