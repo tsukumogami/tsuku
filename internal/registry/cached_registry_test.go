@@ -430,8 +430,10 @@ func TestCachedRegistry_TTLRespected(t *testing.T) {
 	reg := New(cacheDir)
 	reg.BaseURL = server.URL
 
-	// Use very short TTL for testing
-	cached := NewCachedRegistry(reg, 100*time.Millisecond)
+	// A TTL far longer than the test can take, so only the stored times below,
+	// never the clock, decide whether the entry is fresh
+	const ttl = time.Hour
+	cached := NewCachedRegistry(reg, ttl)
 
 	// First call - should fetch
 	_, _, err := cached.GetRecipe(context.Background(), "test")
@@ -451,8 +453,20 @@ func TestCachedRegistry_TTLRespected(t *testing.T) {
 		t.Errorf("expected 1 fetch (cached), got %d", fetchCount)
 	}
 
-	// Wait for TTL to expire
-	time.Sleep(150 * time.Millisecond)
+	// Expire the entry by moving its stored times back past the TTL
+	meta, err := reg.ReadMeta("test")
+	if err != nil {
+		t.Fatalf("ReadMeta failed: %v", err)
+	}
+	if meta == nil {
+		t.Fatal("expected metadata for the cached recipe, got nil")
+		return
+	}
+	meta.CachedAt = meta.CachedAt.Add(-2 * ttl)
+	meta.ExpiresAt = meta.ExpiresAt.Add(-2 * ttl)
+	if err := reg.WriteMeta("test", meta); err != nil {
+		t.Fatalf("WriteMeta failed: %v", err)
+	}
 
 	// Third call - should refresh
 	_, _, err = cached.GetRecipe(context.Background(), "test")

@@ -2,13 +2,78 @@ package actions
 
 import (
 	"context"
+	"os"
 	"testing"
 
 	"path/filepath"
 	"strings"
 
 	"github.com/tsukumogami/tsuku/internal/recipe"
+	"github.com/tsukumogami/tsuku/internal/testutil"
 )
+
+// newOfflineArchiveContext returns a context for installing test-tool 1.0.0, in
+// which the archive at url, holding the one file test-tool, is already in the
+// download cache. The context is canceled, so a download that misses the cache
+// fails at once instead of reaching the network.
+func newOfflineArchiveContext(t *testing.T, url string, hasVerify bool) *ExecutionContext {
+	t.Helper()
+
+	archive := filepath.Join(t.TempDir(), "archive.tar.gz")
+	content := buildTarGzEntries(t, []archiveEntry{reg("test-tool", "#!/bin/sh\n")})
+	if err := os.WriteFile(archive, content, 0644); err != nil {
+		t.Fatalf("write archive: %v", err)
+	}
+	cacheDir := createSecureCacheDir(t)
+	if err := NewDownloadCache(cacheDir).Save(url, archive, ""); err != nil {
+		t.Fatalf("Save() error = %v", err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	verify := &recipe.VerifySection{}
+	if hasVerify {
+		verify.Command = "test-tool --version"
+	}
+	return &ExecutionContext{
+		Context:          ctx,
+		WorkDir:          testutil.ResolvedTempDir(t),
+		InstallDir:       testutil.ResolvedTempDir(t),
+		DownloadCacheDir: cacheDir,
+		Version:          "1.0.0",
+		VersionTag:       "v1.0.0",
+		Recipe: &recipe.Recipe{
+			Metadata: recipe.MetadataSection{Name: "test-tool"},
+			Verify:   verify,
+		},
+	}
+}
+
+// checkRefusedBeforeDownload checks that err is the refusal and that the action
+// stopped before it fetched anything. install_binaries repeats the verification
+// rule after the download, so the error alone doesn't show which one refused.
+func checkRefusedBeforeDownload(t *testing.T, ctx *ExecutionContext, err error, errContains string) {
+	t.Helper()
+	if err == nil || !contains(err.Error(), errContains) {
+		t.Errorf("expected error containing %q, got: %v", errContains, err)
+	}
+	entries, readErr := os.ReadDir(ctx.WorkDir)
+	if readErr != nil {
+		t.Fatalf("read work dir: %v", readErr)
+	}
+	if len(entries) != 0 {
+		t.Errorf("expected the recipe to be refused before the download, but the work dir holds %v", entries)
+	}
+}
+
+// checkToolInstalled checks that the tool from the archive is in the install dir.
+func checkToolInstalled(t *testing.T, ctx *ExecutionContext, relPath string) {
+	t.Helper()
+	if _, err := os.Stat(filepath.Join(ctx.InstallDir, relPath)); err != nil {
+		t.Errorf("expected the tool to be installed: %v", err)
+	}
+}
 
 // TestGitHubArchiveAction_VerificationEnforcement tests that directory mode requires verification
 func TestGitHubArchiveAction_VerificationEnforcement(t *testing.T) {
@@ -21,18 +86,22 @@ func TestGitHubArchiveAction_VerificationEnforcement(t *testing.T) {
 		hasVerify   bool
 		shouldErr   bool
 		errContains string
+		installed   string // where an accepted recipe's tool ends up
+		laterErr    string // set when a step after the rule stops an accepted recipe
 	}{
 		{
 			name:        "binaries mode without verify (allowed)",
 			installMode: "binaries",
 			hasVerify:   false,
 			shouldErr:   false,
+			installed:   "bin/test-tool",
 		},
 		{
 			name:        "binaries mode with verify (allowed)",
 			installMode: "binaries",
 			hasVerify:   true,
 			shouldErr:   false,
+			installed:   "bin/test-tool",
 		},
 		{
 			name:        "directory mode without verify (blocked)",
@@ -46,6 +115,7 @@ func TestGitHubArchiveAction_VerificationEnforcement(t *testing.T) {
 			installMode: "directory",
 			hasVerify:   true,
 			shouldErr:   false,
+			installed:   "test-tool",
 		},
 		{
 			name:        "directory_wrapped mode without verify (blocked)",
@@ -59,28 +129,14 @@ func TestGitHubArchiveAction_VerificationEnforcement(t *testing.T) {
 			installMode: "directory_wrapped",
 			hasVerify:   true,
 			shouldErr:   false,
+			laterErr:    "directory_wrapped mode not yet implemented",
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			// Create context with recipe
-			ctx := &ExecutionContext{
-				Context: context.Background(),
-				Recipe: &recipe.Recipe{
-					Metadata: recipe.MetadataSection{
-						Name: "test-tool",
-					},
-					Verify: &recipe.VerifySection{
-						Command: "",
-					},
-				},
-			}
-
-			// Set verification command if test requires it
-			if tt.hasVerify {
-				ctx.Recipe.Verify.Command = "test-tool --version"
-			}
+			// The URL the action builds from repo, tag and asset_pattern
+			ctx := newOfflineArchiveContext(t, "https://github.com/test/repo/releases/download/v1.0.0/test-1.0.0.tar.gz", tt.hasVerify)
 
 			// Create params with install_mode
 			params := map[string]interface{}{
@@ -91,26 +147,20 @@ func TestGitHubArchiveAction_VerificationEnforcement(t *testing.T) {
 				"install_mode":   tt.installMode,
 			}
 
-			// Execute action (will fail early due to verification enforcement)
 			err := action.Execute(ctx, params)
 
-			// Check if error matches expectation
-			if tt.shouldErr && err == nil {
-				t.Errorf("expected error, got nil")
-			}
-
-			if !tt.shouldErr && err != nil {
-				// For allowed cases, error might occur later (e.g., download failure)
-				// Only fail if it's the verification error
-				if tt.errContains != "" && contains(err.Error(), tt.errContains) {
-					t.Errorf("unexpected verification error: %v", err)
+			switch {
+			case tt.shouldErr:
+				checkRefusedBeforeDownload(t, ctx, err, tt.errContains)
+			case tt.laterErr != "":
+				// Accepted by the rule, stopped by a later step
+				if err == nil || !contains(err.Error(), tt.laterErr) {
+					t.Errorf("expected error containing %q, got: %v", tt.laterErr, err)
 				}
-			}
-
-			if tt.shouldErr && tt.errContains != "" {
-				if err == nil || !contains(err.Error(), tt.errContains) {
-					t.Errorf("expected error containing %q, got: %v", tt.errContains, err)
-				}
+			case err != nil:
+				t.Errorf("unexpected error: %v", err)
+			default:
+				checkToolInstalled(t, ctx, tt.installed)
 			}
 		})
 	}
@@ -699,23 +749,7 @@ func TestDownloadArchiveAction_VerificationEnforcement(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			// Create context with recipe
-			ctx := &ExecutionContext{
-				Context: context.Background(),
-				Recipe: &recipe.Recipe{
-					Metadata: recipe.MetadataSection{
-						Name: "test-tool",
-					},
-					Verify: &recipe.VerifySection{
-						Command: "",
-					},
-				},
-			}
-
-			// Set verification command if test requires it
-			if tt.hasVerify {
-				ctx.Recipe.Verify.Command = "test-tool --version"
-			}
+			ctx := newOfflineArchiveContext(t, "https://example.com/test.tar.gz", tt.hasVerify)
 
 			// Create params
 			params := map[string]interface{}{
@@ -729,26 +763,15 @@ func TestDownloadArchiveAction_VerificationEnforcement(t *testing.T) {
 				params["install_mode"] = tt.installMode
 			}
 
-			// Execute action (will fail early due to verification enforcement)
 			err := action.Execute(ctx, params)
 
-			// Check if error matches expectation
-			if tt.shouldErr && err == nil {
-				t.Errorf("expected error, got nil")
-			}
-
-			if !tt.shouldErr && err != nil {
-				// For allowed cases, error might occur later (e.g., download failure)
-				// Only fail if it's the verification error
-				if tt.errContains != "" && contains(err.Error(), tt.errContains) {
-					t.Errorf("unexpected verification error: %v", err)
-				}
-			}
-
-			if tt.shouldErr && tt.errContains != "" {
-				if err == nil || !contains(err.Error(), tt.errContains) {
-					t.Errorf("expected error containing %q, got: %v", tt.errContains, err)
-				}
+			switch {
+			case tt.shouldErr:
+				checkRefusedBeforeDownload(t, ctx, err, tt.errContains)
+			case err != nil:
+				t.Errorf("unexpected error: %v", err)
+			default:
+				checkToolInstalled(t, ctx, "test-tool")
 			}
 		})
 	}

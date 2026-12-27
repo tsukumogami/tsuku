@@ -2,6 +2,8 @@ package version
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
@@ -331,10 +333,33 @@ func TestRegistry_ConcurrentList(t *testing.T) {
 	wg.Wait()
 }
 
-// TestRegistry_ConcurrentMixedOperations tests thread safety of mixed operations
+// nodeDistIndex has the shape of https://nodejs.org/dist/index.json: newest
+// release first, "lts" false for a release line without long-term support and
+// its codename for one that has it.
+const nodeDistIndex = `[
+{"version":"v25.2.1","date":"2025-11-17","files":["linux-x64","osx-arm64-tar"],"npm":"11.6.2","lts":false,"security":false},
+{"version":"v24.11.1","date":"2025-11-11","files":["linux-x64","osx-arm64-tar"],"npm":"11.6.2","lts":"Krypton","security":false},
+{"version":"v22.21.1","date":"2025-10-28","files":["linux-x64","osx-arm64-tar"],"npm":"10.9.4","lts":"Jod","security":false}
+]`
+
+// TestRegistry_ConcurrentMixedOperations tests thread safety of mixed operations.
+// It resolves the default nodejs_dist source, with a local server standing in for
+// nodejs.org.
 func TestRegistry_ConcurrentMixedOperations(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/dist/index.json" {
+			t.Errorf("unexpected request for %s", r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(nodeDistIndex))
+	}))
+	defer server.Close()
+
 	reg := NewRegistry()
 	resolver := New() // Use New() to get a properly initialized resolver
+	resolver.httpClient = &http.Client{Transport: &testTransport{server: server}}
 
 	ctx := context.Background()
 	var wg sync.WaitGroup
@@ -345,44 +370,60 @@ func TestRegistry_ConcurrentMixedOperations(t *testing.T) {
 
 	// Register some initial sources
 	for i := 0; i < 5; i++ {
-		_ = reg.Register(strings.Join([]string{"source", strings.Repeat("x", i)}, "_"), mockResolver)
+		if err := reg.Register(strings.Join([]string{"source", strings.Repeat("x", i)}, "_"), mockResolver); err != nil {
+			t.Fatalf("Register() error = %v", err)
+		}
 	}
 
-	// Launch goroutines doing different operations
+	// Launch goroutines doing different operations, held back until all exist
+	start := make(chan struct{})
 	for i := 0; i < 10; i++ {
 		wg.Add(3)
 
 		// Reader: Resolve
 		go func() {
 			defer wg.Done()
+			<-start
 			for j := 0; j < 50; j++ {
-				_, _ = reg.Resolve(ctx, resolver, "nodejs_dist")
+				info, err := reg.Resolve(ctx, resolver, "nodejs_dist")
+				if err != nil {
+					t.Errorf("Resolve() error = %v", err)
+					return
+				}
+				if info.Version != "24.11.1" || info.Tag != "v24.11.1" {
+					t.Errorf("Resolve() = %+v, want the latest LTS release 24.11.1", info)
+					return
+				}
 			}
 		}()
 
 		// Reader: List
 		go func() {
 			defer wg.Done()
+			<-start
 			for j := 0; j < 50; j++ {
 				reg.List()
 			}
 		}()
 
-		// Writer: Register (will mostly fail due to duplicates, but that's OK)
+		// Writer: Register, each time under a new name
 		go func(idx int) {
 			defer wg.Done()
+			<-start
 			for j := 0; j < 10; j++ {
 				sourceName := strings.Join([]string{"concurrent", strings.Repeat("y", idx), strings.Repeat("z", j)}, "_")
-				_ = reg.Register(sourceName, mockResolver)
+				if err := reg.Register(sourceName, mockResolver); err != nil {
+					t.Errorf("Register() error = %v", err)
+				}
 			}
 		}(i)
 	}
 
+	close(start)
 	wg.Wait()
 
-	// Verify registry is still functional
-	sources := reg.List()
-	if len(sources) < 1 {
-		t.Errorf("Registry corrupted: List() returned %d sources, expected at least 1", len(sources))
+	// Verify no registration was lost: nodejs_dist, 5 initial and 100 concurrent sources
+	if got, want := len(reg.List()), 1+5+10*10; got != want {
+		t.Errorf("Registry corrupted: List() returned %d sources, expected %d", got, want)
 	}
 }
