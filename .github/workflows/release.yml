@@ -203,6 +203,10 @@ jobs:
   # llm-build.yml builds the same platforms, runners and features when a
   # change touches tsuku-llm (Linux on pull requests, every platform on push
   # to main), so a build break shows up before a tag. Change the two together.
+  #
+  # Each platform's timeout matches llm-build.yml, whose comment gives the build
+  # durations behind it. The timeouts are generous on purpose: cutting off a
+  # release build that would have passed is worse than waiting on one that hangs.
   build-llm:
     name: "Build tsuku-llm (${{ matrix.platform }})"
     needs: [release]
@@ -216,11 +220,13 @@ jobs:
             target: aarch64-apple-darwin
             artifact_suffix: darwin-arm64
             backend: metal
+            timeout: 60
           - platform: darwin-amd64
             runner: macos-15-intel
             target: x86_64-apple-darwin
             artifact_suffix: darwin-amd64
             backend: metal
+            timeout: 120
 
           # Linux AMD64 builds
           - platform: linux-amd64-cuda
@@ -228,23 +234,28 @@ jobs:
             target: x86_64-unknown-linux-gnu
             artifact_suffix: linux-amd64-cuda
             backend: cuda
+            timeout: 90
           - platform: linux-amd64-vulkan
             runner: ubuntu-22.04
             target: x86_64-unknown-linux-gnu
             artifact_suffix: linux-amd64-vulkan
             backend: vulkan
+            timeout: 60
           # Linux ARM64 builds
           - platform: linux-arm64-cuda
             runner: ubuntu-24.04-arm
             target: aarch64-unknown-linux-gnu
             artifact_suffix: linux-arm64-cuda
             backend: cuda
+            timeout: 90
           - platform: linux-arm64-vulkan
             runner: ubuntu-24.04-arm
             target: aarch64-unknown-linux-gnu
             artifact_suffix: linux-arm64-vulkan
             backend: vulkan
+            timeout: 60
     runs-on: ${{ matrix.runner }}
+    timeout-minutes: ${{ matrix.timeout || 120 }}
     steps:
       - name: Checkout
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2

@@ -67,12 +67,12 @@ jobs:
           DRAFT: ${{ github.event.pull_request.draft == true }}
         run: |
           ALL='[
-            {"platform": "darwin-arm64",       "runner": "macos-latest",     "backend": "metal"},
-            {"platform": "darwin-amd64",       "runner": "macos-15-intel",   "backend": "metal"},
-            {"platform": "linux-amd64-cuda",   "runner": "ubuntu-22.04",     "backend": "cuda"},
-            {"platform": "linux-amd64-vulkan", "runner": "ubuntu-22.04",     "backend": "vulkan"},
-            {"platform": "linux-arm64-cuda",   "runner": "ubuntu-24.04-arm", "backend": "cuda"},
-            {"platform": "linux-arm64-vulkan", "runner": "ubuntu-24.04-arm", "backend": "vulkan"}
+            {"platform": "darwin-arm64",       "runner": "macos-latest",     "backend": "metal", "timeout": 60},
+            {"platform": "darwin-amd64",       "runner": "macos-15-intel",   "backend": "metal", "timeout": 120},
+            {"platform": "linux-amd64-cuda",   "runner": "ubuntu-22.04",     "backend": "cuda", "timeout": 90},
+            {"platform": "linux-amd64-vulkan", "runner": "ubuntu-22.04",     "backend": "vulkan", "timeout": 60},
+            {"platform": "linux-arm64-cuda",   "runner": "ubuntu-24.04-arm", "backend": "cuda", "timeout": 90},
+            {"platform": "linux-arm64-vulkan", "runner": "ubuntu-24.04-arm", "backend": "vulkan", "timeout": 60}
           ]'
           if [ "$EVENT_NAME" = "pull_request" ] && [ "$DRAFT" = "true" ]; then
             INCLUDE=$(jq -c 'map(select(.runner | startswith("macos") | not))' <<< "$ALL")
@@ -84,6 +84,22 @@ jobs:
           echo "$INCLUDE" | jq -r '.[].platform'
           echo "include=$INCLUDE" >> "$GITHUB_OUTPUT"
 
+  # Each platform's timeout is at least twice its slowest passing build, taken
+  # over every run of this workflow and of release.yml from April to December
+  # 2026. In minutes:
+  #
+  #   platform            slowest pass            timeout
+  #   darwin-amd64        51.0 (llm-build.yml)    120
+  #   darwin-arm64         6.8 (release.yml)       60
+  #   linux-amd64-cuda    40.2 (llm-build.yml)     90
+  #   linux-amd64-vulkan  22.2 (release.yml)       60
+  #   linux-arm64-cuda    12.4 (release.yml)       90
+  #   linux-arm64-vulkan   6.8 (release.yml)       60
+  #
+  # The slow builds spent their time installing packages, not compiling, so the
+  # platforms that have been quick so far get room for a slow install too. The
+  # CUDA install alone has taken 30 minutes and then passed. release.yml sets
+  # the same timeouts; a platform listed without one gets 120.
   build-llm:
     name: "Build tsuku-llm (${{ matrix.platform }})"
     needs: platforms
@@ -92,6 +108,7 @@ jobs:
       matrix:
         include: ${{ fromJSON(needs.platforms.outputs.include) }}
     runs-on: ${{ matrix.runner }}
+    timeout-minutes: ${{ matrix.timeout || 120 }}
     steps:
       - name: Checkout
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
