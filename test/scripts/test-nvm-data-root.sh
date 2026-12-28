@@ -35,7 +35,12 @@ echo "=== Testing that nvm's data root survives an nvm upgrade ==="
 echo ""
 
 WORK_DIR="$(mktemp -d)"
-trap 'rm -rf "$WORK_DIR"' EXIT
+# A failed clean-up is reported but never decides the result: under set -e a failing
+# command in an EXIT trap would replace the exit status of the test itself.
+cleanup() {
+  rm -rf -- "$WORK_DIR" || echo "WARNING: could not remove temporary folder $WORK_DIR" >&2
+}
+trap cleanup EXIT
 
 export TSUKU_HOME="$WORK_DIR/home"
 export TSUKU_TELEMETRY=0
