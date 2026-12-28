@@ -396,12 +396,14 @@ func TestFlagAdviceNamesRegisteredFlags(t *testing.T) {
 // docFlagWorkflow runs the test above for a change to the documents alone.
 const docFlagWorkflow = ".github/workflows/doc-flag-tests.yml"
 
-// docFlagWorkflowProblems compares the workflow with what the test reads: each
-// trigger has to list exactly the groups' documents and the workflow itself, and
-// the job has to name the test and always run it.
+// docFlagWorkflowProblems compares the workflow with what the test reads: push and
+// pull_request have to list exactly the groups' documents and the workflow
+// itself, and the job has to name the test.
 //
-// It reads text, not YAML, so an entry counts only in single quotes on a line of
-// its own. Every other spelling is reported rather than skipped.
+// It reads text, not YAML, and knows only the lines the workflow needs. Any other
+// line in a trigger, and any other key of the job or its steps, could keep the
+// test from running, so it is reported rather than skipped. What the job's script
+// does isn't checked.
 func docFlagWorkflowProblems(workflow string, groups []flagAdviceGroup, testName string) []string {
 	want := []string{"'" + docFlagWorkflow + "'"}
 	for _, group := range groups {
@@ -415,16 +417,26 @@ func docFlagWorkflowProblems(workflow string, groups []flagAdviceGroup, testName
 	}
 	workflow = regexp.MustCompile(`(?m)^\s*(#.*)?\n`).ReplaceAllString(workflow, "")
 
+	triggers, jobs, _ := strings.Cut(workflow, "\njobs:\n")
 	var problems []string
 	for _, trigger := range []string{"push", "pull_request"} {
-		list := regexp.MustCompile(`(?m)^  ` + trigger + `:\n(?:    .*\n)*?    paths:\n((?:    [ -].*\n)+)`).FindStringSubmatch(workflow)
-		if list == nil {
-			problems = append(problems, trigger+": found no paths")
+		block := regexp.MustCompile(`(?m)^  ` + trigger + `:\n((?:    .*\n)+)`).FindStringSubmatch(triggers)
+		if block == nil {
+			problems = append(problems, trigger+": not found")
+			continue
+		}
+		list, found := strings.CutPrefix(block[1], "    branches: [main]\n    paths:\n")
+		if !found {
+			problems = append(problems, trigger+": has to start with `branches: [main]` and a list of paths")
 			continue
 		}
 		var got []string
-		for _, line := range strings.Split(strings.TrimSpace(list[1]), "\n") {
-			got = append(got, strings.TrimPrefix(strings.TrimSpace(line), "- "))
+		for _, line := range strings.Split(strings.TrimSuffix(list, "\n"), "\n") {
+			if path, found := strings.CutPrefix(line, "      - "); found {
+				got = append(got, path)
+			} else {
+				problems = append(problems, fmt.Sprintf("%s: unknown line %q", trigger, strings.TrimSpace(line)))
+			}
 		}
 		for _, path := range want {
 			if !slices.Contains(got, path) {
@@ -440,8 +452,11 @@ func docFlagWorkflowProblems(workflow string, groups []flagAdviceGroup, testName
 	if !strings.Contains(workflow, "\n          TEST: "+testName+"\n") {
 		problems = append(problems, "the job doesn't run "+testName)
 	}
-	if m := regexp.MustCompile(`(?m)^ +(?:- )?(if|continue-on-error):`).FindStringSubmatch(workflow); m != nil {
-		problems = append(problems, m[1]+": lets the job pass without the test")
+	known := []string{"name", "runs-on", "timeout-minutes", "steps", "uses", "with", "env", "run"}
+	for _, m := range regexp.MustCompile(`(?m)^(?:    |      - |        )([^\s-][^:]*):`).FindAllStringSubmatch(jobs, -1) {
+		if !slices.Contains(known, m[1]) {
+			problems = append(problems, "unknown key in the job: "+m[1])
+		}
 	}
 	return problems
 }
@@ -463,6 +478,9 @@ func TestDocFlagWorkflow_CatchesDrift(t *testing.T) {
 		return strings.Replace(s, "      - 'README.md'\n", "      - 'README.md'\n"+line+"\n", 1)
 	}
 	const newPath = "      - 'docs/new.md'"
+	badHead := func(trigger string) string {
+		return trigger + ": has to start with `branches: [main]` and a list of paths"
+	}
 	drop := func(s string) string { return strings.Replace(s, "      - 'README.md'\n", "", 1) }
 	added := append(slices.Clone(flagAdviceGroups), flagAdviceGroup{name: "docs/new", ext: ".md"})
 
@@ -485,7 +503,15 @@ func TestDocFlagWorkflow_CatchesDrift(t *testing.T) {
 		{"path gone from push", drop(push) + pullRequest, flagAdviceGroups, testName, []string{"push: 'README.md' doesn't start the test that reads it"}},
 		{"path gone from pull_request", push + drop(pullRequest), flagAdviceGroups, testName, []string{"pull_request: 'README.md' doesn't start the test that reads it"}},
 		{"renamed test", push + pullRequest, flagAdviceGroups, "TestRenamed", []string{"the job doesn't run TestRenamed"}},
-		{"job skipped on drafts", push + strings.Replace(pullRequest, "    runs-on:", "    if: ${{ !github.event.pull_request.draft }}\n    runs-on:", 1), flagAdviceGroups, testName, []string{"if: lets the job pass without the test"}},
+		{"job skipped on drafts", push + strings.Replace(pullRequest, "    runs-on:", "    if: ${{ !github.event.pull_request.draft }}\n    runs-on:", 1), flagAdviceGroups, testName, []string{"unknown key in the job: if"}},
+		{"job waits for another", push + strings.Replace(pullRequest, "    runs-on:", "    needs: other\n    runs-on:", 1), flagAdviceGroups, testName, []string{"unknown key in the job: needs"}},
+		{"step may fail", push + strings.Replace(pullRequest, "        env:", "        continue-on-error: true\n        env:", 1), flagAdviceGroups, testName, []string{"unknown key in the job: continue-on-error"}},
+		{"documents ignored after the paths", push + "\n    paths-ignore: ['docs/guides/**']" + pullRequest, flagAdviceGroups, testName, []string{`push: unknown line "paths-ignore: ['docs/guides/**']"`}},
+		{"documents ignored before the paths", push + strings.Replace(pullRequest, "    paths:\n", "    paths-ignore:\n      - 'docs/guides/**'\n    paths:\n", 1), flagAdviceGroups, testName, []string{badHead("pull_request")}},
+		{"paths on one line", strings.Replace(push, "    paths:\n", "    paths: ['README.md']\n", 1) + pullRequest, flagAdviceGroups, testName, []string{badHead("push")}},
+		{"another branch", strings.Replace(push, "[main]", "[release]", 1) + pullRequest, flagAdviceGroups, testName, []string{badHead("push")}},
+		{"other pull request events", push + strings.Replace(pullRequest, "    branches:", "    types: [closed]\n    branches:", 1), flagAdviceGroups, testName, []string{badHead("pull_request")}},
+		{"no push", strings.Replace(push, "\n  push:\n", "\n  workflow_dispatch:\n", 1) + pullRequest, flagAdviceGroups, testName, []string{"push: not found"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

@@ -61,22 +61,30 @@ func TestCIJobRunsEveryScenario(t *testing.T) {
 }
 
 // makefileStartProblems returns what keeps a change to the Makefile alone from
-// running the Go jobs of the workflow.
+// running the Go jobs of the workflow. It reads text, not YAML: a trigger, a
+// filter or a condition in another form than today's is reported too.
 func makefileStartProblems(workflow string) []string {
+	workflow = regexp.MustCompile(`(?m)^\s*(#.*)?\n`).ReplaceAllString(workflow, "")
 	var problems []string
 	for _, list := range []struct{ name, pattern string }{
-		{"push", `(?m)^  push:\n(?:    .*\n)*?    paths:\n((?:      - .*\n)+)`},
-		{"pull_request", `(?m)^  pull_request:\n(?:    .*\n)*?    paths:\n((?:      - .*\n)+)`},
-		{"the code filter", `(?m)^            code:\n((?:              - .*\n)+)`},
+		{"push", `(?m)^  push:\n    branches: \[main\]\n    paths:\n((?:      - .*\n)+)  \S`},
+		{"pull_request", `(?m)^  pull_request:\n    types: \[opened, synchronize, reopened, .*\]\n    branches: \[main\]\n    paths:\n((?:      - .*\n)+)  \S`},
+		{"the code filter", `(?m)^            code:\n((?:              - .*\n)+)            \S`},
 	} {
 		m := regexp.MustCompile(list.pattern).FindStringSubmatch(workflow)
-		if m == nil || !strings.Contains(m[1], "- 'Makefile'\n") {
+		switch {
+		case m == nil:
+			problems = append(problems, list.name+" has another form than this test knows")
+		case !strings.Contains(m[1], " - 'Makefile'\n"):
 			problems = append(problems, list.name+" doesn't list 'Makefile'")
+		case strings.Contains(m[1], "!"):
+			problems = append(problems, list.name+" has an exclusion")
 		}
 	}
+	condition := regexp.QuoteMeta("    if: ${{ github.event_name == 'workflow_dispatch' || needs.matrix.outputs.code == 'true' }}\n")
 	for _, job := range []string{"unit-tests", "lint-tests", "functional-tests"} {
-		if !regexp.MustCompile(`(?m)^  ` + job + `:\n(?:    .*\n)*?    if: .*needs\.matrix\.outputs\.code == 'true'`).MatchString(workflow) {
-			problems = append(problems, job+" doesn't run for the code filter")
+		if !regexp.MustCompile(`(?m)^  ` + job + `:\n(?:    .*\n)*?` + condition).MatchString(workflow) {
+			problems = append(problems, job+" doesn't run for the code filter alone")
 		}
 	}
 	return problems
@@ -107,9 +115,15 @@ func TestMakefileStartsGoJobs(t *testing.T) {
 		{planted("- 'Makefile'\n", "- 'other'\n", 1), "push doesn't list 'Makefile'"},
 		{planted("- 'Makefile'\n", "- 'other'\n", 2), "pull_request doesn't list 'Makefile'"},
 		{planted("- 'Makefile'\n", "- 'other'\n", 3), "the code filter doesn't list 'Makefile'"},
-		{planted("outputs.code == 'true'", "outputs.go == 'true'", 1), "unit-tests doesn't run for the code filter"},
-		{planted("outputs.code == 'true'", "outputs.go == 'true'", 2), "lint-tests doesn't run for the code filter"},
-		{planted("outputs.code == 'true'", "outputs.go == 'true'", 3), "functional-tests doesn't run for the code filter"},
+		{planted("outputs.code == 'true'", "outputs.go == 'true'", 1), "unit-tests doesn't run for the code filter alone"},
+		{planted("outputs.code == 'true'", "outputs.go == 'true'", 2), "lint-tests doesn't run for the code filter alone"},
+		{planted("outputs.code == 'true'", "outputs.go == 'true'", 3), "functional-tests doesn't run for the code filter alone"},
+		{planted("outputs.code == 'true'", "outputs.code == 'true' && github.event_name == 'push'", 3), "functional-tests doesn't run for the code filter alone"},
+		{planted("- 'Makefile'\n", "- 'Makefile'\n      - '!Makefile'\n", 1), "push has an exclusion"},
+		{planted("- 'Makefile'\n", "- 'Makefile'\n              - '!Makefile'\n", 3), "the code filter has an exclusion"},
+		{planted("  pull_request:\n", "  pull_request:\n    paths-ignore: ['Makefile']\n", 1), "pull_request has another form than this test knows"},
+		{planted("\n  pull_request:\n", "\n    paths-ignore: ['Makefile']\n  pull_request:\n", 1), "push has another form than this test knows"},
+		{planted("[opened, synchronize, reopened, ", "[", 1), "pull_request has another form than this test knows"},
 	} {
 		if got := makefileStartProblems(tt.workflow); !slices.Equal(got, []string{tt.want}) {
 			t.Errorf("problems = %q, want %q", got, tt.want)
