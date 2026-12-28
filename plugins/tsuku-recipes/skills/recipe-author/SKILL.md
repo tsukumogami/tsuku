@@ -161,6 +161,12 @@ When auto-detection works, skip the `[version]` section. Override with explicit
 fields when the inferred source is wrong or you need `tag_prefix`, `github_repo`,
 or other provider-specific config.
 
+A recipe with neither a `[version]` section nor an action that implies a source has
+no version. It installs as `dev`, and only while no step uses `{version}` or
+`{version_tag}` and nobody names a version; otherwise the install stops. When a
+recipe has a source and the lookup fails, the install stops with the reason and
+never falls back to `dev`.
+
 The `github` provider picks "latest" and range pins (`tool@1`, `tool@1.2`) from
 published releases, not bare tags. It skips drafts and, when the repository
 attaches assets to its releases, releases that have none, so a tag pushed before

@@ -168,14 +168,16 @@ func (e InstallFailed) GetSource() Source { return e.Source }
 
 // UpdateFailed reports a failed update attempt. FromVersion is what
 // was active before the attempt. ActiveAfter is what is active after
-// the attempt AND any automatic recovery by the publisher (the manager,
-// or updates.MaybeAutoApply for a failure outside the manager):
+// the attempt AND any automatic recovery. A version that fails its
+// verification is recovered from by the install command, before the event is
+// published:
 //   - == FromVersion: rollback to prior version succeeded
 //   - == "" if FromVersion == "": should not happen (use InstallFailed)
-//   - == AttemptedVersion: rollback also failed; state is broken
+//   - == AttemptedVersion: rollback also failed; state is broken. If
+//     FromVersion is the same version, it was reinstalled and stays active
 //
 // Telemetry derives "automatic rollback happened" from
-// ActiveAfter == FromVersion && FromVersion != "".
+// ActiveAfter == FromVersion, if that isn't "" or AttemptedVersion.
 type UpdateFailed struct {
 	Tool             string
 	AttemptedVersion string
@@ -241,9 +243,10 @@ func (e LibraryInstalled) GetSource() Source { return e.Source }
 // version if any, "" if the library was fully removed. The shape
 // mirrors Removed for tools so subscriber-side handling stays uniform.
 //
-// No production code path mutates State.Libs for a remove today; the
+// Nothing publishes it yet. A library that fails its verification is
+// removed again, but that is reported as LibraryInstallFailed. The
 // event type is defined now so subscribers and renderers compose
-// unchanged when a future library-remove flow lands. See
+// unchanged when a library-remove command lands. See
 // internal/install/library.go for the deferral note.
 type LibraryRemoved struct {
 	Library     string

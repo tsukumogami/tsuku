@@ -54,6 +54,7 @@ func (b *bgUpdate) addPending(tool, step string) {
 func (b *bgUpdate) setStep(tool, step string) {
 	loader.CacheRecipe(tool, &recipe.Recipe{
 		Metadata: recipe.MetadataSection{Name: tool, Binaries: []string{"bin/" + tool}},
+		Version:  bgSource,
 		Steps:    []recipe.Step{{Action: "run_command", Params: map[string]any{"command": step}}},
 		Verify:   &recipe.VerifySection{Command: "true"},
 	})
@@ -163,7 +164,7 @@ func TestApplyUpdates_CanceledRunLeavesTheRestWaiting(t *testing.T) {
 	b.setStep(interrupted, stepFor(interrupted))
 	b.applyUpdates()
 	for _, tool := range []string{interrupted, waits, failedBefore} {
-		if n := b.notice(tool); n == nil || n.Error != "" || b.active(tool) != "dev" {
+		if n := b.notice(tool); n == nil || n.Error != "" || b.active(tool) != "2.0.0" {
 			t.Errorf("the next run didn't update %s: notice %+v, active %s", tool, n, b.active(tool))
 		}
 	}
@@ -196,6 +197,6 @@ func TestNewInstallBus_CanceledRunStoresNoFailure(t *testing.T) {
 		if b.notice("other") == nil {
 			t.Errorf("canceled = %v: an installed dependency left no notice", canceled)
 		}
-		finish(errors.New("canceled"))
+		_ = finish(errors.New("canceled"))
 	}
 }

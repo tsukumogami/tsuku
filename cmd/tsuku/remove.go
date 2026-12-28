@@ -9,6 +9,7 @@ import (
 	"github.com/tsukumogami/tsuku/internal/config"
 	"github.com/tsukumogami/tsuku/internal/install"
 	"github.com/tsukumogami/tsuku/internal/installevents"
+	"github.com/tsukumogami/tsuku/internal/notices"
 	"github.com/tsukumogami/tsuku/internal/recipe"
 	"github.com/tsukumogami/tsuku/internal/telemetry"
 )
@@ -110,6 +111,8 @@ Examples:
 			telemetryClient.Send(event)
 		}
 
+		forgetNotice(cfg, mgr, toolName, targetVersion)
+
 		// Clean up dependency references (only when removing all versions)
 		if targetVersion == "" {
 			// We need to find which tools this tool depended on to clean up references
@@ -131,6 +134,23 @@ Examples:
 			printInfof("Removed %s (all versions)\n", toolName)
 		}
 	},
+}
+
+// forgetNotice deletes the tool's stored notice after a removal, if the removed
+// version is the one it's about or no version is left. version is empty if all
+// were removed.
+func forgetNotice(cfg *config.Config, mgr *install.Manager, tool, version string) {
+	dir := notices.NoticesDir(cfg.HomeDir)
+	n, err := notices.ReadNotice(dir, tool)
+	if err != nil || n == nil {
+		return
+	}
+	if version != "" && n.AttemptedVersion != version {
+		if ts, err := mgr.GetToolState(tool); err != nil || ts != nil {
+			return
+		}
+	}
+	_ = notices.RemoveNotice(dir, tool)
 }
 
 func cleanupOrphans(mgr *install.Manager, toolName string) {

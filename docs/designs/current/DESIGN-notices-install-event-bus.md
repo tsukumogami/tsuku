@@ -140,8 +140,9 @@ Key assumptions:
   are side-channel observations during an install run, not lifecycle
   events.
 - `install.Manager.Install` owns its own failure recovery: on failure of
-  an update, it activates the prior version internally before publishing.
-  This makes failure events carry post-recovery state.
+  an update, state.json still names the prior version. A version that fails
+  its verification is taken back before the failure is published (see "Failures
+  outside the manager"). Failure events therefore carry post-recovery state.
 
 #### Chosen: Verb-per-event vocabulary (8 typed events) with Source as orthogonal tag
 
@@ -655,8 +656,8 @@ func WithEventBus(bus *installevents.Bus) Option { /* ... */ }
 // Install writes state.json last, so after its own failure the prior
 // version is still the active one there. It publishes UpdateFailed with
 // ActiveAfter naming it.
-// internal/updates/apply.go goes back to the previous version when an update
-// fails outside the manager (see "Failures outside the manager").
+// "Failures outside the manager" says what happens when an installation fails
+// before or after this call.
 ```
 
 The notices subscriber (in `internal/notices`):
@@ -723,7 +724,7 @@ func (s *Subscriber) Handle(event installevents.Event) {
         s.client.SendInstallOutcome(NewInstallOutcomeFailureEvent(e.Tool, e.AttemptedVersion, ClassifyError(e.Err), trigger))
     case installevents.UpdateFailed:
         s.client.SendUpdateOutcome(NewUpdateOutcomeFailureEvent(e.Tool, e.AttemptedVersion, ClassifyError(e.Err), trigger))
-        if e.ActiveAfter == e.FromVersion && e.FromVersion != "" {
+        if e.ActiveAfter == e.FromVersion && e.FromVersion != "" && e.FromVersion != e.AttemptedVersion {
             // Automatic recovery succeeded — emit the rollback event too.
             s.client.SendUpdateOutcome(NewUpdateOutcomeRollbackEvent(e.Tool, e.FromVersion, e.AttemptedVersion, trigger))
         }
@@ -744,6 +745,7 @@ func (s *Subscriber) Handle(event installevents.Event) {
 3. `Manager.Install` sees a prior `ActiveVersion == "0.11.0"`, performs
    the update, writes state.json, then publishes
    `Updated{Tool: "niwa", FromVersion: "0.11.0", ToVersion: "0.11.1", Source: SourceManual}`.
+   The command's bus passes it on once the new version is verified.
 4. Bus invokes notices subscriber synchronously: writes a success notice
    with `Verb: update`, `AttemptedVersion: "0.11.1"`, `Shown: false`.
 5. Bus invokes telemetry subscriber synchronously: emits
@@ -940,25 +942,36 @@ makes no `activate(prior)` call after its own failure: state.json still names th
 prior version. And the auto-apply subprocess wires the notices subscriber only, so
 background updates send no telemetry.
 
-`Manager.InstallWithOptions` publishes only its own failures. A background
-update can also fail while its recipe is loaded, its plan is made, its steps run
-or its new version is verified. `MaybeAutoApply` publishes `UpdateFailed` for
-those, after it has made the previous version active again. An error the manager
-has already published is returned as an `installevents.PublishedError`, which
-keeps the failure from being recorded twice.
+`Manager.InstallWithOptions` publishes only its own failures. An installation
+can also fail while its recipe is loaded, its plan is made, its steps run or its
+new version is verified. For a background update, `MaybeAutoApply` publishes
+`UpdateFailed` for those. An error whose failure is already published is returned
+as an `installevents.PublishedError`, which keeps it from being recorded twice.
 
-The manager publishes a success before the new version is verified. In a
-background update `newInstallBus` (`cmd/tsuku/events_wiring.go`) holds that
-event until the installation has finished, and drops it when the installation
-fails, so a command run during the verification can't show the update as applied.
+The manager publishes a success before the new version is verified. So
+`newInstallBus` (`cmd/tsuku/events_wiring.go`) holds the success of a tool or a
+library until the installation has ended, whoever started it. If the verification
+fails, the success is dropped. In a foreground command the bus then publishes the
+failure in its place; in a background update, `MaybeAutoApply` does. An update
+that is canceled during the verification publishes neither if the version from
+before is active again.
 
-### Scope: tool tracking, not library tracking
+A new version that fails its verification is taken back first:
+`install.ToolSnapshot` makes the version that was active before active again, with
+its commands, its record and the files it keeps outside its folder. Only then does
+it remove the new version, and only if this run installed it and no other tool
+uses it. If going back fails, nothing is removed and the new version stays active.
+`MaybeAutoApply` doesn't try again with `Manager.Activate`, which restores links
+only. A canceled background run leaves no notice, with this one exception: the next
+run would find the new version active and have nothing to update. Without a version
+to go back to, the new one stays. The error and the event's `ActiveAfter` name the version that
+is active afterwards.
 
-`InstallLibrary` (`internal/install/library.go`) manages a separate
-state model for libraries (`State.Libs`). Libraries are not surfaced in
-the notice store today and stay out of scope for this design. If
-library install failures should eventually surface to the user, a
-follow-up design extends the vocabulary; this design does not.
+### Scope: libraries
+
+`InstallLibrary` (`internal/install/library.go`) manages a separate state model
+for libraries (`State.Libs`). Its lifecycle events were added after this design,
+and the notice store keeps them under names that start with `lib--`.
 
 ### Manager.Remove (deprecated wrapper)
 
@@ -1036,7 +1049,8 @@ land because neither has runtime effect until subscribed to a live bus.
   package.
 - Tests assert the rollback-detection logic for `UpdateFailed`
   (`ActiveAfter == FromVersion && FromVersion != ""` → emits both
-  failure and rollback events).
+  failure and rollback events, except for a failed reinstall, where
+  `FromVersion == AttemptedVersion`).
 
 Deliverables:
 - `internal/installevents/events.go` (touched again to add `GetSource`)

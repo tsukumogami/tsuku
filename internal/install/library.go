@@ -48,10 +48,10 @@ type LibraryInstallOptions struct {
 // pattern.
 //
 // Library remove events (LibraryRemoved / LibraryRemoveFailed) are not
-// published from this file. No production code path mutates State.Libs
-// for a remove today; StateManager.RemoveLibraryVersion exists but is
-// only exercised by tests. When a library-remove flow lands, it should
-// emit those events from the same publish-after-state pattern.
+// published from this file. RemoveFailedLibrary removes a version too, but
+// as part of an installation that failed, which LibraryInstallFailed
+// reports. When a library-remove flow lands, it should emit those events
+// from the same publish-after-state pattern.
 func (m *Manager) InstallLibrary(ctx context.Context, name, version, workDir string, opts LibraryInstallOptions) (err error) {
 	if err := ctx.Err(); err != nil {
 		return err
