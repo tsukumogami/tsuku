@@ -22,16 +22,20 @@ type UnsupportedPlatformError struct {
 	UnsupportedReason    string
 }
 
+// Platform names the current platform. On Linux the name includes the libc,
+// as in "linux/amd64 (glibc)".
+func (e *UnsupportedPlatformError) Platform() string {
+	if e.CurrentOS == "linux" && e.CurrentLibc != "" {
+		return fmt.Sprintf("%s/%s (%s)", e.CurrentOS, e.CurrentArch, e.CurrentLibc)
+	}
+	return fmt.Sprintf("%s/%s", e.CurrentOS, e.CurrentArch)
+}
+
 func (e *UnsupportedPlatformError) Error() string {
 	var msg strings.Builder
 
-	// Include libc in platform identifier for Linux
-	platformID := fmt.Sprintf("%s/%s", e.CurrentOS, e.CurrentArch)
-	if e.CurrentOS == "linux" && e.CurrentLibc != "" {
-		platformID = fmt.Sprintf("%s/%s (%s)", e.CurrentOS, e.CurrentArch, e.CurrentLibc)
-	}
 	fmt.Fprintf(&msg, "recipe '%s' is not available for %s\n\n",
-		e.RecipeName, platformID)
+		e.RecipeName, e.Platform())
 
 	// Determine if we have constraints to show
 	hasAllowlist := len(e.SupportedOS) > 0 || len(e.SupportedArch) > 0 || len(e.SupportedLibc) > 0

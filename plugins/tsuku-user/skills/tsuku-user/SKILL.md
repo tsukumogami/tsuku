@@ -122,6 +122,15 @@ existing recipe, or `tsuku create <tool> --from <builder> --force` to replace it
 warnings and the recipe preview. No copy of the old file is kept either way, and both
 say so when they replaced a different recipe. `--dry-run` doesn't work together with `--from`.
 
+**A platform the recipe leaves out**: `Warning: recipe '<tool>' doesn't list
+linux/amd64 (glibc) as supported; trying anyway` means that the recipe's own limits
+exclude this machine. `tsuku install`, `tsuku update` and `tsuku run` print it before
+they download the tool and then go on, so the tool may still install and work. Install
+and update also print it when the tool turns out to be up to date, and with `--quiet`.
+The warning doesn't change the exit code. With `--dry-run`, install and update refuse
+the tool and list its limits instead. Background updates, `--plan` and `--sandbox`
+don't print the warning.
+
 **Switching versions**: `activate` and `rollback` both re-point everything tsuku
 owns for that tool — the `$TSUKU_HOME/bin` symlinks and the shell integration.
 Rollback is one level deep and does not change the version pin, so auto-update
@@ -462,6 +471,8 @@ By default, tsuku checks for updates in the background and applies them within y
    warnings they gave. For a failed update it names the error and the version that
    is still active; `tsuku notices` shows the same until the tool is updated. If
    `updates.auto_apply` is off, tsuku shows a summary of available updates instead.
+   An update that a shutdown interrupts isn't a failure: tsuku says nothing about it
+   and tries it again in the next background run.
 4. Superseded versions of the updated tool are reclaimed once they're older than
    `updates.version_retention`. The active version and the rollback target are always
    kept.
