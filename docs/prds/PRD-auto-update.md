@@ -225,7 +225,7 @@ In all cases, the check is non-blocking: the entry point stats the cache file, s
 
 **D6: Rollback moves to Phase 1 alongside auto-apply.** Since auto-apply is the default, users need a fast revert path from day one. Without rollback, a broken auto-update would require `tsuku install tool@previous-version` (which works but requires knowing the previous version). The multi-version directory model makes rollback cheap. Alternative: keep rollback in Phase 2 and rely on explicit install for reversion. Rejected because auto-apply without rollback is too risky for the default behavior.
 
-**D7: Rollback is temporary, explicit install is permanent.** `tsuku rollback` switches back but doesn't change `Requested`, so auto-update will retry. `tsuku install tool@version` changes `Requested`, creating a permanent pin. This distinction lets users handle "broken release" (rollback, wait for fix) and "I need this exact version" (explicit install) differently.
+**D7: Rollback is temporary, explicit install is permanent.** `tsuku rollback` switches back but doesn't change `Requested`, so auto-update goes on with the next newer version that fits (it doesn't switch to the one rolled back from, which stays installed). `tsuku install tool@version` changes `Requested`, creating a permanent pin. This distinction lets users handle "broken release" (rollback, wait for fix) and "I need this exact version" (explicit install) differently.
 
 ## Phasing
 

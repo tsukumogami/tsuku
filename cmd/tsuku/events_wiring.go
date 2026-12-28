@@ -51,6 +51,9 @@ func newEventBus(cfg *config.Config, tc *telemetry.Client) *installevents.Bus {
 // And the failures of a canceled run are dropped. They are taken to come from
 // the cancellation and not from the tool, which the next run tries again.
 //
+// By hand, a cancellation during the verification is dropped too if the version
+// from before is active again: whoever canceled the run knows about it.
+//
 // Everything else is passed on at once.
 func newInstallBus(ctx context.Context, cfg *config.Config, tc *telemetry.Client, tool string) (bus *installevents.Bus, finish func(error) error) {
 	held := &outcomeHold{
@@ -125,6 +128,9 @@ func (h *outcomeHold) finish(err error) error {
 		var failed *failedVerification
 		if errors.As(err, &failed) {
 			active = failed.after.Active
+			if failed.canceled && active != e.ToVersion {
+				return err
+			}
 		}
 		h.next.Publish(installevents.UpdateFailed{
 			Tool: e.Tool, AttemptedVersion: e.ToVersion, FromVersion: e.FromVersion, ActiveAfter: active,

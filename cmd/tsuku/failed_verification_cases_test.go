@@ -262,7 +262,7 @@ func TestFailedVerification_BackgroundStepBackFails(t *testing.T) {
 				t.Fatalf("active version = %s, want 2.0.0, since going back failed", got)
 			}
 			n := b.stored()
-			b.wantAll("the notice", n.Error, "2.0.0 is active now, and 'tsuku rollback madeup' switches back (tsuku couldn't go back: ")
+			b.wantAll("the notice", n.Error, "tsuku couldn't go back, and 2.0.0 is active now ('tsuku rollback madeup' switches back): ", "(going back failed: ")
 			if n.ActiveVersion != "2.0.0" {
 				t.Errorf("the notice names %q as active, want 2.0.0", n.ActiveVersion)
 			}
@@ -477,31 +477,103 @@ func TestFailedVerification_Messages(t *testing.T) {
 	}{
 		"another command removed the tool": {
 			install.StepBackResult{}, switched,
-			"; no version is active now (tsuku couldn't go back: switched)",
+			"; tsuku couldn't go back, and no version is active now: wrong library (going back failed: switched)",
 		},
 		"another command switched": {
 			install.StepBackResult{Active: "1.5.0"}, switched,
-			"; 1.5.0 is active now (tsuku couldn't go back: switched)",
+			"; tsuku couldn't go back, and 1.5.0 is active now: wrong library (going back failed: switched)",
 		},
 		"the old folder is gone": {
 			install.StepBackResult{Active: "2.0.0"}, errors.New("no such folder"),
-			"; 2.0.0 is active now (tsuku couldn't go back: no such folder)",
+			"; tsuku couldn't go back, and 2.0.0 is active now: wrong library (going back failed: no such folder)",
 		},
 		"rollback can switch back": {
 			install.StepBackResult{Active: "2.0.0", CanRollBack: true}, errors.New("file in the way"),
-			"; 2.0.0 is active now, and 'tsuku rollback madeup' switches back (tsuku couldn't go back: file in the way)",
+			"; tsuku couldn't go back, and 2.0.0 is active now ('tsuku rollback madeup' switches back): wrong library (going back failed: file in the way)",
 		},
 		"another tool uses the version": {
 			install.StepBackResult{Active: "1.0.0", InUse: true}, nil,
-			"; 1.0.0 is active again and 2.0.0 stays installed, because another tool seems to use it",
+			"; 1.0.0 is active again and 2.0.0 stays installed, because another tool seems to use it: wrong library",
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			err := &failedVerification{
 				tool: "madeup", version: "2.0.0", after: tc.after, stepBackErr: tc.stepBackErr, err: errors.New("wrong library"),
 			}
-			if want := "madeup 2.0.0 failed its verification" + tc.want + ": wrong library"; err.Error() != want {
+			if want := "madeup 2.0.0 failed its verification" + tc.want; err.Error() != want {
 				t.Errorf("message = %q, want %q", err, want)
+			}
+		})
+	}
+}
+
+// A stored notice is cut off at the end. The recipe's own error comes before
+// the reason why going back failed, which can hold long paths.
+func TestFailedVerification_LongStepBackErrorHidesNoReason(t *testing.T) {
+	err := &failedVerification{
+		tool: "madeup", version: "2.0.0", after: install.StepBackResult{Active: "2.0.0", CanRollBack: true},
+		stepBackErr: errors.New(strings.Repeat("/a/long/path", notices.MaxErrorBytes)), err: errors.New("wrong library"),
+	}
+	dir := t.TempDir()
+	notices.NewSubscriber(dir).Handle(installevents.UpdateFailed{Tool: "madeup", AttemptedVersion: "2.0.0", Err: err})
+	n, readErr := notices.ReadNotice(dir, "madeup")
+	if readErr != nil || n == nil {
+		t.Fatalf("ReadNotice() = %v, %v", n, readErr)
+	}
+	if !strings.Contains(n.Error, "wrong library") || !strings.Contains(n.Error, "tsuku couldn't go back") {
+		t.Errorf("the notice lacks the reason or what became of the version: %s", n.Error)
+	}
+}
+
+// The command's own last line break doesn't end up in a message of one line.
+func TestFailedVerification_NoticeEndsWithTheOutput(t *testing.T) {
+	b := newBgUpdate(t)
+	b.run(goodStep, "echo wrong library; false")
+	if n := b.stored(); !strings.HasSuffix(n.Error, "wrong library") {
+		t.Errorf("the notice ends with more than the output: %q", n.Error)
+	}
+}
+
+// Ctrl-C during the verification says nothing about the version.
+func TestFailedVerification_CanceledByHand(t *testing.T) {
+	for name, tc := range map[string]struct {
+		first bool
+		want  string
+		kept  string
+	}{
+		"goes back": {
+			want: "madeup 2.0.0 couldn't be verified because the run was canceled, and was removed; 1.0.0 is active again: ",
+			kept: "1.0.0",
+		},
+		"first install": {
+			first: true,
+			want:  "madeup 2.0.0 couldn't be verified because the run was canceled, and is still installed and active ('tsuku remove madeup@2.0.0' removes it): ",
+			kept:  "2.0.0",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := newBgUpdate(t)
+			if tc.first {
+				if err := install.New(b.cfg).GetState().RemoveTool(bgTool); err != nil {
+					t.Fatal(err)
+				}
+			}
+			started := filepath.Join(b.cfg.HomeDir, "started")
+			loader.CacheRecipe(bgTool, madeupUpdate("touch "+started+"; sleep 1; false"))
+			b.cancelOnceThereIs(started)
+
+			err := b.installByHand(installArgs{ReqVersion: "2.0.0", VersionConstraint: "2.0.0"})
+			b.wantError(err, tc.want)
+			if strings.Contains(err.Error(), "failed its verification") {
+				t.Errorf("the error blames the version: %v", err)
+			}
+			if got := b.active(bgTool); got != tc.kept {
+				t.Errorf("active version = %s, want %s", got, tc.kept)
+			}
+			// The user stopped the run, so there's only something to tell later
+			// if the unverified version stayed.
+			if n := b.notice(bgTool); (n != nil) != tc.first {
+				t.Errorf("stored notice = %+v, want one: %v", n, tc.first)
 			}
 		})
 	}

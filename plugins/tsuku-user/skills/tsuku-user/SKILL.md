@@ -118,7 +118,8 @@ version if another tool uses it, and says so. It also keeps a version that was
 installed before this run, and names the `tsuku remove` command for it. With nothing to go back to (a first install, or
 `--reinstall` of the active version) the unverified version stays installed and
 active, and the message says how to remove it. If going back itself fails, tsuku
-removes nothing and says which version is active now. The exit code is 6. If the
+removes nothing and says which version is active now. After Ctrl-C during the check
+it goes back the same way and says that the run was canceled. The exit code is 6. If the
 reason shows that the recipe's own check is wrong, retrying doesn't help: that tool
 can't be updated until the recipe is fixed, so report it.
 

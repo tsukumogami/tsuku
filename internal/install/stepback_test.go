@@ -254,6 +254,30 @@ func TestStepBack_SnapshotOfAnotherVersion(t *testing.T) {
 	}
 }
 
+// If the state can't be read before the installation, there is nothing to go
+// back to for certain, so nothing is changed or removed.
+func TestStepBack_StateUnreadableBeforeTheInstall(t *testing.T) {
+	c := newStepBackCase(t)
+	before := c.state("tool")
+	stateFile := filepath.Join(c.cfg.HomeDir, "state.json")
+	good, err := os.ReadFile(stateFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.write(stateFile, "{")
+	s := c.m.SnapshotTool("tool", before)
+	c.write(stateFile, string(good))
+	c.installNew()
+
+	got, err := s.StepBack("2.0")
+	if err == nil || got.Active != "2.0" || got.Removed {
+		t.Fatalf("StepBack() = %+v, %v; want an error with 2.0 active", got, err)
+	}
+	if ts := c.state("tool"); ts.ActiveVersion != "2.0" || len(ts.Versions) != 2 {
+		t.Errorf("state = %+v, want both versions and 2.0 active", ts)
+	}
+}
+
 func TestStepBack_AnotherCommandSwitchedAfterTheInstall(t *testing.T) {
 	c := newStepBackCase(t)
 	s := c.snapshot()
