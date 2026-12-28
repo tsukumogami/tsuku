@@ -280,8 +280,9 @@ if [[ "$ISSUE_DIAGRAM_COUNT" -gt 1 ]]; then
     exit $EXIT_FAIL
 fi
 
-# Use only the dependency diagram content for validation
-MERMAID_CONTENT="$DEPENDENCY_DIAGRAM_CONTENT"
+# Use only the dependency diagram content for validation. Blanks at the end of a class line are
+# cut here, once: the rules below take the class name off the end to get at the nodes.
+MERMAID_CONTENT=$(sed -E '/^\s*class\s+\S/s/[[:blank:]]+$//' <<< "$DEPENDENCY_DIAGRAM_CONTENT")
 
 FAILED=0
 
@@ -302,9 +303,11 @@ fi
 
 # empty_labels - Print stdin with the text of quoted node labels taken out, so that an arrow in
 # one isn't read as an edge. Only quotes directly inside their own brackets count, with no such
-# bracket in the text: in I1["one] --> I2[two"] the arrow stays.
+# bracket in the text: in I1["one] --> I2[two"] the arrow stays. An arrow in any other label is
+# still refused, on purpose: where such a label ends can't be told from an edge. One pattern
+# takes all three brackets, so that a bracket in one label's text can't pair with the next label's.
 empty_labels() {
-    sed -E 's/\["[^]["]*"\]/[""]/g; s/\("[^()"]*"\)/("")/g; s/\{"[^{}"]*"\}/{""}/g'
+    sed -E 's/\["[^]["]*"\]|\("[^()"]*"\)|\{"[^{}"]*"\}/""/g'
 }
 
 # MM03: Check for edges inside subgraph blocks
@@ -454,7 +457,7 @@ fi
 # MM11: Every node must have a class assigned
 # Extract all nodes that have class assignments
 CLASSED_NODES=$(echo "$MERMAID_CONTENT" | grep -E '^\s*class\s+' | \
-    sed 's/^\s*class\s*//; s/\s*$//' | sed 's/\s*[a-zA-Z]*$//' | tr ',' '\n' | tr -d ' ' | sort -u || true)
+    sed 's/^\s*class\s*//' | sed 's/\s*[a-zA-Z]*$//' | tr ',' '\n' | tr -d ' ' | sort -u || true)
 
 if [[ -n "$DIAGRAM_NODES" ]]; then
     while IFS= read -r node; do
@@ -486,7 +489,8 @@ while IFS= read -r line; do
 done <<< "$MERMAID_CONTENT"
 
 # MM14: Legend line required after diagram
-# Look for "**Legend**:" pattern after the issue dependency diagram
+# Look for "**Legend**:" pattern after the issue dependency diagram, up to the next section. A
+# legend before the diagram doesn't count; one below a further diagram in the section does.
 LEGEND_LINE=$(awk -v diagram_end="$DIAGRAM_END" '
     NR <= diagram_end { next }
     /^\*\*Legend\*\*:/ { found = 1; exit }
