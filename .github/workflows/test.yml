@@ -161,8 +161,9 @@ jobs:
         run: go mod download
 
       # Copied into .claude/shirabe-extensions/verification-map.json (the /work-on verification map), with any deliberate differences noted in work-on.md beside it; change all three together.
+      # -count=1 because the restored build cache can hold an earlier pass, which go test would print again without a new vulnerability scan.
       - name: Run lint tests
-        run: go test -v -run 'Test(GolangCILint|GoFmt|GoModTidy|GoVet|Govulncheck|NoStdlibLog)' .
+        run: go test -count=1 -v -run 'Test(GolangCILint|GoFmt|GoModTidy|GoVet|Govulncheck|NoStdlibLog)' .
 
   functional-tests:
     name: Functional Tests

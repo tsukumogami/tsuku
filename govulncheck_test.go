@@ -21,8 +21,8 @@ import (
 
 // This file holds what TestGovulncheck in lint_test.go is made of: running the
 // scanner, telling a complete scan from a broken one, and deciding from the
-// findings. The scan is passed in as a function, so the tests below check all of
-// it on made-up output, without the network.
+// findings. The scan is passed in as a function, so the tests below check all but
+// runGovulncheck on made-up output, without the network.
 
 // govulncheckVersion is pinned rather than @latest: CI runs with
 // GOTOOLCHAIN=local, so a release that needs a newer Go than go.mod's can't
@@ -36,8 +36,8 @@ const govulncheckVersion = "v1.11.0"
 const govulncheckScanning = "Checking the code against the vulnerabilities..."
 
 // scanLimits bounds the attempts to get a complete scan. A scan takes well under
-// half a minute, so each covers a slow one, and a hung attempt still leaves time
-// for another.
+// half a minute, so the limit for one attempt covers a slow scan, and a hung
+// attempt still leaves time for another.
 type scanLimits struct {
 	attempts int           // attempts at most
 	each     time.Duration // for one attempt
@@ -148,8 +148,9 @@ func checkVulns(scan func(context.Context) scanOutput, limits scanLimits, goMod 
 
 	// Findings in modules whose affected code isn't called are left out here on
 	// purpose. This log is public, and nobody has to act on them. The start time
-	// is there because go test can print an earlier pass again from its cache;
-	// -count=1 makes it scan.
+	// is there because a local go test can print an earlier pass again from its
+	// cache, even after the code changed. With -count=1 it always scans, which is
+	// how the Lint Tests job runs it.
 	msg := fmt.Sprintf("govulncheck %s: scan complete, nothing that has to be fixed (%s, started %s, took %s)",
 		result.scanner, result.goVersion, start.UTC().Format("2006-01-02 15:04 UTC"), took)
 	if len(waiting) > 0 {
@@ -162,7 +163,7 @@ func checkVulns(scan func(context.Context) scanOutput, limits scanLimits, goMod 
 }
 
 // completeScan returns the first complete scan within the limits, or an error
-// that holds the output of every attempt.
+// that says for every attempt why it failed.
 func completeScan(scan func(context.Context) scanOutput, limits scanLimits) (*vulnScan, error) {
 	all, cancel := context.WithTimeout(context.Background(), limits.total)
 	defer cancel()
@@ -191,11 +192,16 @@ func completeScan(scan func(context.Context) scanOutput, limits scanLimits) (*vu
 		}
 		if n >= limits.attempts || all.Err() != nil {
 			return nil, fmt.Errorf("govulncheck %s didn't complete a scan, so nothing is known about vulnerabilities:\n%s\n\n"+
-				"What to do: if the network was at fault, run the test again. It needs the Go module proxy and vuln.go.dev.",
+				"What to do: if the network was at fault, run the test again. It needs the Go module proxy and vuln.go.dev.\n"+
+				"Otherwise fix the error shown above.",
 				govulncheckVersion, strings.Join(failed, "\n"))
 		}
 	}
 }
+
+// releasedGo matches versions such as go1.26.12 and go1.27rc1. Go experiments
+// follow after a space.
+var releasedGo = regexp.MustCompile(`^go1\.\d+(\.\d+|(beta|rc)\d+)?( |$)`)
 
 // parseScan reads the scanner's JSON output and returns an error unless it
 // comes from a complete scan. The output has no end marker, so that takes all of
@@ -205,6 +211,8 @@ func completeScan(scan func(context.Context) scanOutput, limits scanLimits) (*vu
 //     this says nothing about findings. It catches a crash late in the scan,
 //     when the output so far looks complete.
 //   - The output parses to its end and says that calls were analyzed.
+//   - It names a released Go version. The scanner checks the standard library
+//     against that, and skips it without a word for a custom or devel build.
 //   - govulncheckScanning was sent, so the vulnerability data was fetched.
 //   - The data had at least one entry. The scanner sends the entries of every
 //     module in use, the standard library included, whether or not the version
@@ -234,6 +242,9 @@ func parseScan(out scanOutput) (*vulnScan, error) {
 			if c.ScanMode != "source" || c.ScanLevel != "symbol" {
 				return nil, incomplete("the scan was in %q mode at %q level, which doesn't tell what the code calls", c.ScanMode, c.ScanLevel)
 			}
+			if !releasedGo.MatchString(c.GoVersion) {
+				return nil, incomplete("the standard library wasn't checked, because %q isn't a released Go version", c.GoVersion)
+			}
 			result = &vulnScan{scanner: c.ScannerVersion, goVersion: c.GoVersion}
 		}
 		if msg.Progress != nil && msg.Progress.Message == govulncheckScanning {
@@ -253,7 +264,7 @@ func parseScan(out scanOutput) (*vulnScan, error) {
 	case result == nil:
 		return nil, incomplete("the output doesn't say how the scan was configured")
 	case !scanning:
-		return nil, incomplete("the scan ended before it checked the code: no %q message", govulncheckScanning)
+		return nil, incomplete("no %q message, so the scan ended before it checked the code, or this scanner version words it differently", govulncheckScanning)
 	case !entries:
 		return nil, incomplete("the vulnerability data was empty")
 	}
@@ -323,8 +334,8 @@ func judgeFindings(findings []vulnFinding, goMod []byte) (toFix, waiting []strin
 	return toFix, waiting, nil
 }
 
-// Made-up scanner output, in the form v1.11.0 writes. Modules and vulnerabilities
-// are invented: a recorded scan is large and names real ones.
+// Made-up scanner output, with the fields of v1.11.0's that are read here. Modules
+// and vulnerabilities are invented: a recorded scan is large and names real ones.
 const (
 	vulnConfig   = `{"config":{"scanner_name":"govulncheck","scanner_version":"v1.11.0","go_version":"go1.26.12","scan_level":"symbol","scan_mode":"source"}}` + "\n"
 	vulnFetching = `{"progress":{"message":"Fetching vulnerabilities from the database..."}}` + "\n"
@@ -407,6 +418,10 @@ func TestVulnScanDecision(t *testing.T) {
 			want: []string{"didn't complete a scan", "fetching vulnerabilities: made up"}},
 		{name: "end after the entries, before the check", stdout: vulnConfig + vulnFetching + vulnEntry,
 			want: []string{"didn't complete a scan", "ended before it checked the code"}},
+		{name: "custom Go build", stdout: strings.Replace(vulnClean, "go1.26.12", "go1.26.12-custom", 1),
+			want: []string{"didn't complete a scan", "standard library wasn't checked", "go1.26.12-custom"}},
+		{name: "release candidate of Go with an experiment", stdout: strings.Replace(vulnClean, "go1.26.12", "go1.27rc1 X:made-up", 1), pass: true,
+			want: []string{passed}},
 		{name: "empty vulnerability data", stdout: vulnConfig + vulnFetching + vulnChecking,
 			want: []string{"didn't complete a scan", "data was empty"}},
 		{name: "finding without a trace", stdout: vulnClean + `{"finding":{"osv":"GO-0000-0001"}}`,
