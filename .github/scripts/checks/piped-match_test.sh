@@ -14,9 +14,10 @@ set -uo pipefail
 # caller's pipefail, or get pipefail from a file it sources.
 #
 # Known limits: a script that sets other options and gets pipefail from a file it sources is
-# left alone. A grep -q further down in a group or loop behind a pipe isn't found, nor one
-# behind another command such as sudo or xargs. The form in a string or in a comment at the
-# end of a line is reported too.
+# left alone, and so is a sourced library that sets options of its own but not pipefail, though
+# it runs under its caller's. A grep -q further down in a group or loop behind a pipe isn't
+# found, nor one behind another command such as sudo or xargs. The form in a string or in a
+# comment at the end of a line is reported too.
 
 CHECKS="$(cd "$(dirname "$0")" && pwd)"
 REPO="$(cd "$CHECKS/../../.." && pwd)"
