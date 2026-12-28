@@ -31,8 +31,11 @@ import (
 //
 // A flag that stands apart from its command ("use `--force` to overwrite it",
 // "the `--mode` flag of `tsuku run`") is not checked, except in a table row:
-// nothing in the text says for certain which command it belongs to. Neither is
-// a command whose program is a variable (`"$BINARY" install --force`).
+// nothing in the text says for certain which command it belongs to. A command
+// is only recognized by the program's name, so `verify --integrity` and
+// `"$BINARY" install --force` aren't checked either. Nor is a command tsuku
+// doesn't have when it stands in the middle of a sentence without quotes or a
+// code span, where "tsuku" is more likely the subject.
 
 // flagAdviceGroup is a set of files the scan reads together. Each group has to
 // yield at least one checked flag, so a moved folder or a changed format can't
@@ -64,9 +67,9 @@ type flagAdvice struct {
 
 func (a flagAdvice) String() string {
 	if a.missing {
-		return fmt.Sprintf("%s:%d: there is no command '%s' to take the flag %s", a.file, a.line, a.command, a.flag)
+		return fmt.Sprintf("%s:%d: there is no command '%s' to take the flag %s (write a placeholder as tsuku <command>)", a.file, a.line, a.command, a.flag)
 	}
-	return fmt.Sprintf("%s:%d: '%s' has no flag %s", a.file, a.line, a.command, a.flag)
+	return fmt.Sprintf("%s:%d: '%s' has no flag %s (write a placeholder as --<flag>)", a.file, a.line, a.command, a.flag)
 }
 
 // scanFlagAdvice reads one group below root and returns every flag it checked.
@@ -119,7 +122,7 @@ func (l adviceLine) lineAt(offset int) int {
 	return n
 }
 
-var fencePattern = regexp.MustCompile("^\\s*(```+|~~~+)([^`]*)$")
+var fencePattern = regexp.MustCompile("^\\s*(```+)([^`]*)$")
 
 // joinAdviceLines splits text into lines, joining a command that goes on after
 // a backslash and, in markdown prose, a code span that wraps.
@@ -142,7 +145,7 @@ func joinAdviceLines(text string, markdown bool) []adviceLine {
 		}
 		l := adviceLine{text: lines[i], first: i + 1, fenced: fence != ""}
 		for i+1 < len(lines) {
-			body, continued := strings.CutSuffix(strings.TrimRight(l.text, " \t\r"), `\`)
+			body, continued := strings.CutSuffix(strings.TrimRight(l.text, " \t"), `\`)
 			if !continued {
 				wrapped := markdown && !l.fenced && strings.Count(l.text, "`")%2 == 1
 				if !wrapped || strings.TrimSpace(lines[i+1]) == "" {
@@ -161,10 +164,10 @@ func joinAdviceLines(text string, markdown bool) []adviceLine {
 }
 
 // tsukuWord matches the program's name where a command can start. The name may
-// carry a path or the suffix of a build the guides make (tsuku-test,
-// tsuku-linux-amd64). A colon is not allowed in the path, which keeps the
-// repository's URL from reading as a command. In Go source the name can follow
-// an escape: "Run:\n\ttsuku ...".
+// carry a path or the suffix of a build: tsuku-test, or a release's platform.
+// A colon is not allowed in the path, which keeps the repository's URL from
+// reading as a command. In Go source the name can follow an escape:
+// "Run:\n\ttsuku ...".
 var tsukuWord = regexp.MustCompile("(^|[\\s`'\"(=|&;]|\\\\[nt])((?:[^\\s:`'\"(=|&;]*/)?tsuku(?:-test|-(?:linux|darwin)-(?:amd64|arm64))?)(?:[\\s`]|$)")
 
 // goAdviceStart matches the text before a command that a Go message prints on a
@@ -215,8 +218,8 @@ func flagAdviceInText(file, text string) []flagAdvice {
 			pos = end
 		}
 
-		// A table lists a command in a row's first cell and its flags, each in
-		// a code span of its own, in a later one.
+		// A table row names a command and lists its flags, each in a code span
+		// of its own. They belong to the first command in the row.
 		if markdown && !l.fenced && firstCommand != nil && strings.HasPrefix(strings.TrimSpace(l.text), "|") {
 			for _, m := range bareFlagSpan.FindAllStringSubmatchIndex(l.text, -1) {
 				add(*firstCommand, commandWords(l.text, m[2], m[2]))
@@ -247,7 +250,7 @@ func commandWords(text string, start, end int) []adviceWord {
 
 	var words []adviceWord
 	for i := end; i < len(text); {
-		if text[i] == ' ' || text[i] == '\t' || text[i] == '\r' {
+		if text[i] == ' ' || text[i] == '\t' {
 			i++
 			continue
 		}
@@ -255,7 +258,7 @@ func commandWords(text string, start, end int) []adviceWord {
 			break
 		}
 		wordStart := i
-		for i < len(text) && !strings.ContainsRune(" \t\r", rune(text[i])) {
+		for i < len(text) && text[i] != ' ' && text[i] != '\t' {
 			if strings.IndexByte(stops, text[i]) >= 0 {
 				// `2>&1` redirects; it doesn't end the command.
 				if text[i] != '&' || text[i-1] != '>' {
@@ -297,10 +300,7 @@ type adviceCommand struct {
 func resolveCommand(words []adviceWord) (adviceCommand, bool) {
 	args := make([]string, len(words))
 	for i, w := range words {
-		args[i] = strings.TrimRight(w.text, ".,:!?")
-		if args[i] == "" {
-			args[i] = w.text // "...": cobra skips an empty word
-		}
+		args[i] = w.text
 	}
 	cmd, _, err := rootCmd.Find(args)
 	if err != nil {
@@ -317,8 +317,8 @@ var (
 	// A real flag has a letter or digit right after its dashes. A placeholder
 	// such as --<flag>, --... or --$name does not, which is what tells the two
 	// apart. An opening bracket marks an optional flag: [--json].
-	longFlag  = regexp.MustCompile(`^[\[(]?(--[A-Za-z0-9][A-Za-z0-9_-]*)`)
-	shortFlag = regexp.MustCompile(`^[\[(]?-([A-Za-z]+)`)
+	longFlag  = regexp.MustCompile(`^\[?(--[A-Za-z0-9][A-Za-z0-9_-]*)`)
+	shortFlag = regexp.MustCompile(`^\[?-([A-Za-z]+)`)
 )
 
 // flagNames returns the flags a word names: one for --name or --name=value, and
@@ -344,15 +344,15 @@ func flagNames(cmd *cobra.Command, word string) []string {
 
 // hasFlag reports whether a flag is one of the command's own or a global one.
 func hasFlag(cmd *cobra.Command, flag string) bool {
-	// Cobra adds --help and --version when a command runs, not before.
+	// Cobra adds --help and --version when a command runs, not before. The first
+	// call also merges the global flags into cmd.Flags().
 	cmd.InitDefaultHelpFlag()
 	cmd.InitDefaultVersionFlag()
 
 	if name, ok := strings.CutPrefix(flag, "--"); ok {
 		return cmd.Flag(name) != nil
 	}
-	letter := strings.TrimPrefix(flag, "-")
-	return cmd.Flags().ShorthandLookup(letter) != nil || cmd.InheritedFlags().ShorthandLookup(letter) != nil
+	return cmd.Flags().ShorthandLookup(strings.TrimPrefix(flag, "-")) != nil
 }
 
 // takesValue reports whether a short flag of the command is followed by a
@@ -372,7 +372,7 @@ func TestFlagAdviceNamesRegisteredFlags(t *testing.T) {
 			}
 			for _, a := range found {
 				if !a.known {
-					t.Errorf("%s; correct the text, or write a placeholder as --<flag>", a)
+					t.Error(a)
 				}
 			}
 			t.Logf("checked %d flags", len(found))
@@ -405,7 +405,7 @@ func TestFlagAdviceScan_CatchesPlantedFlags(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				want := fmt.Sprintf("%s:3: 'tsuku %s' has no flag --planted", file, command)
+				want := fmt.Sprintf("%s:3: 'tsuku %s' has no flag --planted (write a placeholder as --<flag>)", file, command)
 				if got := unknownAdvice(found); !slices.Equal(got, []string{want}) {
 					t.Errorf("findings = %q, want %q", got, want)
 				}
@@ -449,6 +449,16 @@ func unknownAdvice(found []flagAdvice) []string {
 		}
 	}
 	return out
+}
+
+// TestFlagAdviceScan_NamesMissingCommand covers a command that was renamed or
+// removed while the text still shows it.
+func TestFlagAdviceScan_NamesMissingCommand(t *testing.T) {
+	got := unknownAdvice(flagAdviceInText("x.md", "Run `tsuku frobnicate --json`."))
+	want := []string{"x.md:1: there is no command 'tsuku frobnicate' to take the flag --json (write a placeholder as tsuku <command>)"}
+	if !slices.Equal(got, want) {
+		t.Errorf("findings = %q, want %q", got, want)
+	}
 }
 
 // TestFlagAdviceInText covers how the scan reads a command. Each case lists
@@ -512,6 +522,19 @@ func TestFlagAdviceInText(t *testing.T) {
 			name: "line breaks after a backslash",
 			text: fenced("tsuku eval jq --os linux | \\\n  tsuku install \\\n    --plan - \\\n    --nope"),
 			want: []string{"2 tsuku eval --os", "4 tsuku install --plan", "!5 tsuku install --nope"},
+		},
+		{
+			name: "code span that is never closed",
+			text: "A stray ` here.\n\ntsuku verify jq --nope",
+			want: []string{"!3 tsuku verify --nope"},
+		},
+		{
+			name: "command at the end of a sentence",
+			text: "Then run tsuku list. The option --nope is not one of its flags.",
+		},
+		{
+			name: "a row in a code block is not a table",
+			text: fenced("| tsuku list | `--nope` |"),
 		},
 		{
 			name: "code span that wraps",
