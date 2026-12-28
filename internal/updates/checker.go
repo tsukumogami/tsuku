@@ -261,6 +261,11 @@ func resolveTool(
 		entry.Error = fmt.Sprintf("load recipe: %v", err)
 		return entry
 	}
+	// A retired recipe has no update to offer, whatever its version source
+	// still names.
+	if r.Retired() {
+		return entry
+	}
 	entry.recipe = r
 
 	// Create provider

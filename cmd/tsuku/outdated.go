@@ -102,6 +102,15 @@ var outdatedCmd = &cobra.Command{
 				continue
 			}
 
+			// A retired recipe has no update to offer, whatever its version
+			// source still names.
+			if r.Retired() {
+				if !jsonOutput && tool.IsActive {
+					printInfof("%s gets no more updates: %s\n", tool.Name, r.Metadata.UnsupportedReason)
+				}
+				continue
+			}
+
 			// A tool whose source changed isn't an ordinary update: the
 			// version its recipe offers belongs to another program. It's
 			// listed once, for its active version.

@@ -13,6 +13,7 @@ import (
 	"github.com/tsukumogami/tsuku/internal/install"
 	"github.com/tsukumogami/tsuku/internal/installevents"
 	"github.com/tsukumogami/tsuku/internal/progress"
+	"github.com/tsukumogami/tsuku/internal/recipe"
 	"github.com/tsukumogami/tsuku/internal/telemetry"
 	"github.com/tsukumogami/tsuku/internal/toolsource"
 	"github.com/tsukumogami/tsuku/internal/version"
@@ -148,6 +149,11 @@ Examples:
 		}
 		if err != nil {
 			reporter.Stop()
+			// Nothing has said yet that the recipe is retired.
+			var unsupported *recipe.UnsupportedPlatformError
+			if errors.As(err, &unsupported) {
+				printError(err)
+			}
 			// UpdateFailed event was already published from Manager.Install
 			// via the bus; the telemetry subscriber emitted the
 			// UpdateOutcomeFailure event. No direct telemetry call needed.

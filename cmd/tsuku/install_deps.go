@@ -178,9 +178,10 @@ func installEvalDepsCallback(deps []string, autoAccept bool) error {
 //
 // Returns true if depRecipe is nil so a missing recipe defers the decision
 // to the recursive installWithDependencies call (which will surface the
-// lookup error in its standard form).
+// lookup error in its standard form). A retired recipe defers it too, so that
+// the install is refused with the reason.
 func shouldInstallRuntimeDep(depRecipe *recipe.Recipe) bool {
-	if depRecipe == nil {
+	if depRecipe == nil || depRecipe.Retired() {
 		return true
 	}
 	return depRecipe.SupportsPlatformRuntime()
@@ -354,6 +355,12 @@ func installWithDependencies(ctx context.Context, args installArgs, visited map[
 		fmt.Fprintf(os.Stderr, "\nTo create a recipe from a package ecosystem:\n")
 		fmt.Fprintf(os.Stderr, "  tsuku create %s --from <ecosystem>\n", toolName)
 		fmt.Fprintf(os.Stderr, "\nAvailable ecosystems: crates.io, rubygems, pypi, npm\n")
+		return err
+	}
+
+	// A retired recipe installs nothing, whatever the version and whoever asks.
+	// A version that is already installed stays as it is.
+	if err := r.RetiredError(); err != nil {
 		return err
 	}
 

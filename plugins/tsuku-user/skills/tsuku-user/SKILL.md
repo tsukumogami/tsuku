@@ -131,6 +131,14 @@ The warning doesn't change the exit code. With `--dry-run`, install and update r
 the tool and list its limits instead. Background updates, `--plan` and `--sandbox`
 don't print the warning.
 
+**A retired recipe**: `recipe '<tool>' can't be installed anymore: <reason>` means that
+the recipe is kept only to say why the tool is gone and what to use instead, if there is
+a successor. No flag or version gets around it, and a tool that depends on it can't be
+installed either. A version you already have keeps working, and `tsuku run` still uses
+it. `tsuku outdated` says that it gets no more updates (not with `--json`), `tsuku
+update <tool>` exits 6 with the reason, and `tsuku update --all` counts the tool as
+failed and goes on with the others. `tsuku remove <tool>` removes it.
+
 **Switching versions**: `activate` and `rollback` both re-point everything tsuku
 owns for that tool — the `$TSUKU_HOME/bin` symlinks and the shell integration.
 Rollback is one level deep and does not change the version pin, so auto-update

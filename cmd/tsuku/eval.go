@@ -218,14 +218,7 @@ func runEval(cmd *cobra.Command, args []string) {
 
 	// Check platform support for target platform
 	if !r.SupportsPlatform(targetOS, targetArch) {
-		printError(&recipe.UnsupportedPlatformError{
-			RecipeName:           r.Metadata.Name,
-			CurrentOS:            targetOS,
-			CurrentArch:          targetArch,
-			SupportedOS:          r.Metadata.SupportedOS,
-			SupportedArch:        r.Metadata.SupportedArch,
-			UnsupportedPlatforms: r.Metadata.UnsupportedPlatforms,
-		})
+		printError(r.NewUnsupportedPlatformErrorFor(targetOS, targetArch, ""))
 		exitWithCode(ExitGeneral)
 	}
 
