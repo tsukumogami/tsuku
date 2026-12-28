@@ -71,7 +71,7 @@ A new `InboxReporter` must implement `progress.Reporter` so the background subpr
 
 #### Chosen: Flush-on-Stop accumulation
 
-`InboxReporter` holds all `Warn()` and `DeferWarn()` messages in an in-memory slice. On `Stop()`, it writes a single `Notice` to disk via `notices.WriteNotice()`. Deferred messages are flushed into the slice before the write, in order (immediate warns first, then deferred warns). One file write per install run; one notice per tool per run.
+`InboxReporter` holds all `Warn()` and `DeferWarn()` messages in an in-memory slice. On `Stop()`, it stores them via `notices.AddMessages()`, which adds them to the notice the run wrote for the tool. Deferred messages are flushed into the slice before the write, in order (immediate warns first, then deferred warns). One file write per install run; one notice per tool per run.
 
 The `Notice` struct gains one field:
 
@@ -230,13 +230,7 @@ func (r *InboxReporter) Stop() {
             break
         }
     }
-    _ = notices.WriteNotice(r.noticesDir, &notices.Notice{
-        Tool:      r.toolName,
-        Timestamp: time.Now(),
-        Shown:     false,
-        Kind:      kind,
-        Messages:  msgs,
-    })
+    _ = notices.AddMessages(r.noticesDir, r.toolName, kind, msgs, r.started)
 }
 ```
 
@@ -314,7 +308,7 @@ _ = notices.WriteNotice(noticesDir, &notices.Notice{
 })
 ```
 
-This write happens inside `runInstallWithExternalReporter`, before the deferred `reporter.Stop()`. The ordering is deliberate: `InboxReporter.Stop()` runs after and adds its `Messages` to this notice if warnings accumulated. If no warnings fired, `Stop()` returns early and the notice stays as it is. Either way `AttemptedVersion` stays, so the installed version is always visible. A failure notice keeps its error, its count and its `Kind`.
+This write happens inside `runInstallWithExternalReporter`, before the deferred `reporter.Stop()`. The ordering is deliberate: `InboxReporter.Stop()` runs after and adds its `Messages` to this notice if warnings accumulated. If no warnings fired, `Stop()` returns early and the notice stays as it is. Either way `AttemptedVersion` stays, so the version the update was for is always recorded. After a version fallback the warning names the version that was installed. A failure notice keeps its error, its count and its `Kind`.
 
 **`cmd/tsuku/update.go`** (modified)
 

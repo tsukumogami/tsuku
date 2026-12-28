@@ -168,7 +168,8 @@ func (e InstallFailed) GetSource() Source { return e.Source }
 
 // UpdateFailed reports a failed update attempt. FromVersion is what
 // was active before the attempt. ActiveAfter is what is active after
-// the attempt AND any automatic recovery the manager performed:
+// the attempt AND any automatic recovery by the publisher (the manager,
+// or updates.MaybeAutoApply for a failure outside the manager):
 //   - == FromVersion: rollback to prior version succeeded
 //   - == "" if FromVersion == "": should not happen (use InstallFailed)
 //   - == AttemptedVersion: rollback also failed; state is broken

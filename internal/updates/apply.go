@@ -163,10 +163,9 @@ func MaybeAutoApply(cfg *config.Config, userCfg *userconfig.Config, projectCfg *
 		results = append(results, ar)
 
 		if applyErr == nil {
-			// Telemetry success event and the on-disk success notice are
-			// emitted from install.Manager via the install lifecycle bus
-			// when installFn runs the install through Manager.Install.
-			// This loop no longer writes them directly.
+			// The success notice isn't written here: install.Manager
+			// publishes the success on the install lifecycle bus when
+			// installFn runs the install through it.
 			//
 			// Garbage-collect old version directories (the design's notice
 			// store reconciliation handles notices; tool directories are
@@ -181,12 +180,11 @@ func MaybeAutoApply(cfg *config.Config, userCfg *userconfig.Config, projectCfg *
 		}
 
 		if applyErr != nil {
-			// Go back to the previous version. The new one may already be
-			// active when its verification failed. When Manager.Install
-			// failed, state.json is untouched (atomic rename), but a partial
-			// symlink update could have left current/ pointing at a
-			// now-deleted new-version directory. Activate is internal; no
-			// bus event is published.
+			// Go back to the previous version: the new one is already active
+			// when its verification fails. After any earlier failure
+			// state.json still names the previous version as active, and
+			// Activate returns without touching the symlinks. Activate
+			// publishes no bus event.
 			if previousVersion != "" {
 				// Background defensive rollback runs under SourceAuto:
 				// the bus requires a non-empty Source even though Activate

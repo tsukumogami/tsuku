@@ -48,6 +48,8 @@ var applyUpdatesCmd = &cobra.Command{
 			func(args installArgs) error { return runInstallWithReporter(ctx, args) },
 		)
 
+		// The installs above get no telemetry client either: background
+		// updates send no telemetry, for a success or a failure.
 		updates.MaybeAutoApply(cfg, userCfg, nil, installFn, newEventBus(cfg, nil))
 		flushNotices()
 
@@ -69,8 +71,8 @@ var applyUpdatesCmd = &cobra.Command{
 // foreground ones run, through the same helper.
 //
 // Warnings do reach the user even though apply-updates sends stdout and stderr
-// to /dev/null, because an InboxReporter accumulates them in memory and writes
-// them as a notice on Stop(). That is what makes the ordering load-bearing: the
+// to /dev/null, because an InboxReporter accumulates them in memory and adds
+// them to the update's notice on Stop(). That is what makes the ordering load-bearing: the
 // reconcile has to happen inside the callback, before flushNotices runs, or the
 // warning is composed after the only thing that would have persisted it.
 func autoApplyInstaller(

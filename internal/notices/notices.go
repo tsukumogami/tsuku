@@ -27,7 +27,8 @@ const (
 	KindCheckFailure    = "check_failure"
 )
 
-// Notice represents a failed auto-update for a single tool.
+// Notice is what the user is to be told about a single tool: the outcome of an
+// install or update, its warnings, or both.
 // Stored at $TSUKU_HOME/notices/<toolname>.json.
 type Notice struct {
 	Tool             string `json:"tool"`
@@ -129,9 +130,10 @@ func WriteNotice(noticesDir string, notice *Notice) error {
 
 // AddMessages stores the warnings of an install run that started at since.
 // They are added to the notice that run wrote for the tool, so its version,
-// verb and error stay. A failure notice is always kept, whatever its age. When
-// the run wrote no notice, the warnings are stored in one of their own, with no
-// version and no verb.
+// verb and error stay. A failure notice is kept whatever its age, since a run
+// that wrote no notice hasn't resolved the failure. Otherwise, when the run wrote
+// no notice, the warnings are stored in one of their own, with no version and no
+// verb.
 //
 // kind replaces the kind of a success only: a failure keeps its own, because
 // single-view kinds are removed once displayed.

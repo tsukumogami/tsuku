@@ -41,7 +41,8 @@ func newEventBus(cfg *config.Config, tc *telemetry.Client) *installevents.Bus {
 // version is verified after that. A background update has no terminal to
 // correct itself on: another command run in between would tell the user that the
 // update was applied. So its success reaches the subscribers from finish, and
-// only if the installation succeeded.
+// only if the installation succeeded. A dependency is installed by a call of its
+// own, which holds the dependency's success until its own verification.
 func newInstallBus(ctx context.Context, cfg *config.Config, tc *telemetry.Client, tool string) (bus *installevents.Bus, finish func(error)) {
 	bus = newEventBus(cfg, tc)
 	if installevents.SourceFromContext(ctx) != installevents.SourceAuto {

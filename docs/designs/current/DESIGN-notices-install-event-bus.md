@@ -923,8 +923,8 @@ asserts no `Notice.Error` contains a newline.
 
 ### InboxReporter ordering
 
-`InboxReporter.Stop()` (in `internal/progress/`) writes a richer
-notice file when warnings accumulate during an install run. Today it
+`InboxReporter.Stop()` (in `internal/progress/`) stores the warnings
+that accumulate during an install run. Today it
 runs **after** `Manager.Install` returns. With the bus, the subscriber's
 write happens synchronously inside `bus.Publish` called from `Manager.Install`,
 which still happens before `Stop()` runs. `Stop()` adds its warnings to the
@@ -1058,8 +1058,9 @@ This phase must happen in a single commit.
   update (prior `ActiveVersion` existed), `Install` internally calls
   the unexported `activate(tool, prior)` helper to restore the prior
   version, then publishes `UpdateFailed` with `ActiveAfter` set to the
-  post-recovery state. `internal/updates/apply.go` no longer
-  orchestrates rollback itself — it just calls `mgr.Install`.
+  post-recovery state. `internal/updates/apply.go` goes back
+  to the prior version only for failures outside the manager (see
+  "Failures outside the manager").
 - Per-method publish sites have code comments naming the
   publish-after-state invariant.
 - New unit tests in `manager_test.go`: each method publishes the right
@@ -1071,7 +1072,8 @@ This phase must happen in a single commit.
 - `internal/updates/apply.go`: remove direct `notices.WriteNotice`
   and `tc.SendUpdateOutcome` calls. The loop just calls `mgr.Install`
   with the entry's `Source: SourceAuto` and lets the publishers in
-  `Manager.Install` fire all events.
+  `Manager.Install` fire its events. It publishes `UpdateFailed` itself
+  for a failure outside the manager.
 - `internal/updates/self.go`, `internal/updates/trigger.go`: add a
   `*installevents.Bus` parameter where needed. Self-update success
   publishes `Updated{Tool: "tsuku", Source: <Manual or Auto>}`;
@@ -1265,8 +1267,8 @@ identical to today. No new TOCTOU window is introduced.
   plus the caller wiring; no further API churn.
 - Moving auto-rollback into `Manager.Install` is the natural shape:
   `Install` is the only caller that has the prior version handy and
-  the only place that decides whether to recover. `apply.go` becomes
-  a simpler loop that delegates.
+  the place that decides whether to recover from its own failures.
+  `apply.go` recovers only from failures outside the manager.
 - The wiring helper file (`cmd/tsuku/events_wiring.go`) is named to
   be obviously where subscribers live; a reader looking for "what
   happens on Updated" finds it in one grep.

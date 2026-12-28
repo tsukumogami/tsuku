@@ -176,6 +176,11 @@ Key assumptions:
 
 #### Chosen: Emit from MaybeAutoApply directly
 
+> Superseded for the emission point by
+> [DESIGN-notices-install-event-bus.md](DESIGN-notices-install-event-bus.md):
+> `MaybeAutoApply` now takes the install event bus instead of a telemetry client,
+> and background updates send no telemetry.
+
 Pass `*telemetry.Client` as a parameter to `MaybeAutoApply`. Emit events at the three
 branch points in the auto-apply loop: after successful install, after failed install
 (alongside notice writing), and after successful rollback activation. For manual

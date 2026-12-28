@@ -1,10 +1,15 @@
 package main
 
 import (
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
+	"github.com/tsukumogami/tsuku/internal/config"
+	"github.com/tsukumogami/tsuku/internal/installevents"
 	"github.com/tsukumogami/tsuku/internal/notices"
 )
 
@@ -39,5 +44,47 @@ func TestApplyUpdates_FailedVerificationIsCountedOn(t *testing.T) {
 	b.run(goodStep, "false")
 	if n := b.stored(); n.ConsecutiveFailures != 2 {
 		t.Errorf("stored notice = %+v, want 2 failures", n)
+	}
+}
+
+// Only the tool's own success waits for the end of its installation. What else
+// happens on the way, such as the installation of a dependency, is passed on at
+// once.
+func TestNewInstallBus_HoldsOnlyTheToolsOwnSuccess(t *testing.T) {
+	const dep = "dep"
+	for _, tc := range []struct {
+		name       string
+		source     installevents.Source
+		err        error
+		early, end bool
+	}{
+		{"background success", installevents.SourceAuto, nil, false, true},
+		{"background failure", installevents.SourceAuto, errors.New("verification failed"), false, false},
+		{"foreground", installevents.SourceProjectAuto, nil, true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := &config.Config{HomeDir: t.TempDir()}
+			stored := func(tool string) bool {
+				n, err := notices.ReadNotice(notices.NoticesDir(cfg.HomeDir), tool)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return n != nil
+			}
+			bus, finish := newInstallBus(installevents.WithSource(context.Background(), tc.source), cfg, nil, bgTool)
+			for _, tool := range []string{dep, bgTool} {
+				bus.Publish(installevents.Installed{Tool: tool, Version: "1.0.0", Source: tc.source, Timestamp: time.Now()})
+			}
+			if !stored(dep) {
+				t.Error("the dependency's success was held")
+			}
+			if got := stored(bgTool); got != tc.early {
+				t.Errorf("before the end: tool's notice stored = %v, want %v", got, tc.early)
+			}
+			finish(tc.err)
+			if got := stored(bgTool); got != tc.end {
+				t.Errorf("at the end: tool's notice stored = %v, want %v", got, tc.end)
+			}
+		})
 	}
 }
