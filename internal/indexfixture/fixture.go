@@ -340,15 +340,13 @@ func (f *Fixture) Lookup(ctx context.Context, command string) ([]index.BinaryMat
 // This is what makes the fixture reachable from the `tsuku install` path as
 // well as from `tsuku run`.
 //
-// Three conditions come with driving an install. Only the first fails
-// silently, which is why it is first:
+// Three conditions come with driving an install:
 //
 //  1. Pin the install to [SharedVersion]. An exact version resolves with no
 //     network, but an empty or `latest` constraint sends the install to the
 //     recipe's version endpoint, which is deliberately unreachable -- see
-//     recipeVersionHost. An empty constraint then falls back to the "dev"
-//     version with only a warning, so the install succeeds and lands somewhere
-//     nobody expected; `latest` fails outright.
+//     recipeVersionHost. The install then fails with "version resolution
+//     failed".
 //
 //  2. In cmd/tsuku, assign this loader to the package-level `loader` variable
 //     and restore it afterwards. The install pipeline reads that variable, not

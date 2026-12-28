@@ -88,7 +88,7 @@ Nothing below your home directory changed.
 | `tsuku install` | Install all tools from `.tsuku.toml` | `--yes`, `--dry-run`, `--fresh`, `--reinstall` |
 | `tsuku remove <tool>` | Remove a tool (or specific version with `@version`) | `--force` |
 | `tsuku update <tool>` | Update within pin boundaries | `--dry-run` |
-| `tsuku update --all` | Update all tools (skips exact-pinned) | `--dry-run` |
+| `tsuku update --all` | Update all tools (skips exact-pinned, unless `dev` was installed in place of the version) | `--dry-run` |
 | `tsuku activate <tool> <version>` | Switch to another already-installed version | |
 | `tsuku rollback <tool>` | Revert to the version active before the last update | |
 | `tsuku list` | List installed tools | `--json`, `--all` |
@@ -470,6 +470,17 @@ By default, tsuku checks for updates in the background and applies them within y
    kept.
 
 Exact-pinned tools (`go = "1.23.4"`) are never auto-updated.
+
+An update keeps the version you asked for: after `tsuku install fzf@0.60`, every
+update stays within 0.60. Up to v0.17.0, `tsuku update` installed the right version
+but forgot the request, so the next update went to the newest one. A request lost
+that way doesn't come back by itself; `tsuku install fzf@0.60 --reinstall` sets it
+again.
+
+When a version can't be looked up, install and update stop with the reason and
+change nothing. Up to v0.17.0 they could install a version called `dev` instead.
+`tsuku outdated` lists such a tool, and `tsuku update` replaces it, also when you
+had asked for an exact version.
 
 ### When a recipe's source changes
 

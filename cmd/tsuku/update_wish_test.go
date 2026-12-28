@@ -207,3 +207,30 @@ func (b *bgUpdate) unchanged() {
 		b.t.Errorf("state = %+v, %v; want only 1.0.0", ts, err)
 	}
 }
+
+// Libraries take an install path of their own, with its own plan.
+func TestInstallLibrary_FailedLookupInstallsNothing(t *testing.T) {
+	for _, tc := range []struct {
+		name, version string
+		source        recipe.VersionSection
+	}{
+		{"failed lookup", "", bgSource},
+		{"named version without a source", "1.2.3", recipe.VersionSection{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			const lib = "madeuplib"
+			b := newBgUpdate(t)
+			noNetwork(t)
+			r := bgRecipe(tc.source)
+			r.Metadata = recipe.MetadataSection{Name: lib, Type: "library"}
+			loader.CacheRecipe(lib, r)
+			err := runInstallWithReporter(globalCtx, installArgs{Tool: lib, ReqVersion: tc.version, IsExplicit: true, Reporter: &countingReporter{}})
+			if err == nil || !strings.Contains(err.Error(), "version resolution failed") {
+				t.Errorf("error = %v, want the failed lookup", err)
+			}
+			if got := install.New(b.cfg).GetInstalledLibraryVersion(lib); got != "" {
+				t.Errorf("version %q was installed", got)
+			}
+		})
+	}
+}

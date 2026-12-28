@@ -8,6 +8,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/tsukumogami/tsuku/internal/config"
+	"github.com/tsukumogami/tsuku/internal/executor"
 	"github.com/tsukumogami/tsuku/internal/install"
 	"github.com/tsukumogami/tsuku/internal/recipe"
 	"github.com/tsukumogami/tsuku/internal/toolsource"
@@ -77,14 +78,17 @@ var outdatedCmd = &cobra.Command{
 		var heldTools []*toolsource.Held
 
 		for _, tool := range tools {
-			// Skip exact-pinned tools (they can't update by definition)
+			// Skip exact-pinned tools (they can't update by definition),
+			// unless the active one is a "dev" that was installed in place of
+			// the version they name.
 			var requested string
 			if ts, ok := state.Installed[tool.Name]; ok {
 				if vs, vok := ts.Versions[ts.ActiveVersion]; vok {
 					requested = vs.Requested
 				}
 			}
-			if install.PinLevelFromRequested(requested) == install.PinExact {
+			exact := install.PinLevelFromRequested(requested) == install.PinExact
+			if exact && (tool.Version != executor.DevVersion || !tool.IsActive) {
 				continue
 			}
 

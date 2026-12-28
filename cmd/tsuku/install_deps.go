@@ -21,7 +21,7 @@ import (
 // planRetrievalConfig configures the plan retrieval flow.
 type planRetrievalConfig struct {
 	Tool              string               // Tool name
-	VersionConstraint string               // User's version constraint (e.g., "14.1.0", "", "@lts")
+	VersionConstraint string               // The version to install (e.g., "14.1.0", "", "@lts")
 	Fresh             bool                 // If true, skip cache and regenerate plan
 	OS                string               // Target OS (defaults to runtime.GOOS)
 	Arch              string               // Target arch (defaults to runtime.GOARCH)
@@ -84,14 +84,12 @@ func getOrGeneratePlanWith(
 	// Phase 1: Version Resolution (ALWAYS runs)
 	resolvedVersion, err := resolver.ResolveVersion(ctx, cfg.VersionConstraint)
 	if err != nil {
-		// If user requested a specific version, fail with error instead of falling back
-		if cfg.VersionConstraint != "" {
+		// Only a tool that has no version goes on without one.
+		if !errors.Is(err, executor.ErrUnversioned) {
 			return nil, fmt.Errorf("version resolution failed: %w", err)
 		}
-		// Fall back to "dev" version for recipes without proper version sources
-		// This matches the behavior in executor.Execute() for backward compatibility
 		reporter.Warn("version resolution failed: %v, using 'dev'", err)
-		resolvedVersion = "dev"
+		resolvedVersion = executor.DevVersion
 	}
 
 	// Generate cache key from resolution output
@@ -598,7 +596,7 @@ func installWithDependencies(ctx context.Context, args installArgs, visited map[
 	// Get or generate installation plan (two-phase flow)
 	planCfg := planRetrievalConfig{
 		Tool:              toolName,
-		VersionConstraint: versionConstraint,
+		VersionConstraint: reqVersion,
 		Fresh:             installFresh,
 		DownloadCacheDir:  cfg.DownloadCacheDir,
 		RecipeLoader:      loader,

@@ -2,6 +2,7 @@ package executor
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"runtime"
 	"strings"
@@ -251,14 +252,15 @@ func (e *Executor) GeneratePlan(ctx context.Context, cfg PlanConfig) (*Installat
 		var err error
 		versionInfo, err = e.resolveVersionWith(ctx, resolver)
 		if err != nil {
-			// Fall back to "dev" version for recipes without proper version sources
-			// This matches the behavior in Execute() for backward compatibility
+			if !errors.Is(err, ErrUnversioned) {
+				return nil, fmt.Errorf("version resolution failed: %w", err)
+			}
 			if cfg.OnWarning != nil {
 				cfg.OnWarning("version", fmt.Sprintf("version resolution failed: %v, using 'dev'", err))
 			}
 			versionInfo = &version.VersionInfo{
-				Version: "dev",
-				Tag:     "dev",
+				Version: DevVersion,
+				Tag:     DevVersion,
 			}
 		}
 	}

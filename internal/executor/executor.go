@@ -30,6 +30,7 @@ type Executor struct {
 	ctx                     *actions.ExecutionContext
 	version                 string               // Resolved version
 	reqVersion              string               // Requested version (optional)
+	lookup                  *versionLookup       // The last version lookup that succeeded
 	execPaths               []string             // Additional bin paths for execution (e.g., nodejs for npm tools)
 	toolsDir                string               // Tools directory (~/.tsuku/tools/) for finding other installed tools
 	libsDir                 string               // Libraries directory (~/.tsuku/libs/) for finding installed libraries
@@ -111,29 +112,9 @@ func (e *Executor) SetSkipCacheSecurityChecks(skip bool) {
 	e.skipCacheSecurityChecks = skip
 }
 
-// resolveVersionWith attempts to resolve the latest version for the recipe using the given resolver.
-//
-// For pipx_install recipes, the executor first ensures python-standalone
-// is installed (via the eval-deps callback set by SetEvalDepsCallback)
-// and then probes its major.minor so PyPI's per-release requires_python
-// filtering runs at the cache-key seam. See
-// docs/designs/DESIGN-pipx-pypi-version-pinning.md.
+// resolveVersionWith resolves the version this executor was asked to install.
 func (e *Executor) resolveVersionWith(ctx context.Context, resolver *version.Resolver) (*version.VersionInfo, error) {
-	pythonMajorMinor, err := e.resolvePipxPythonMajorMinor()
-	if err != nil {
-		return nil, err
-	}
-
-	factory := version.NewProviderFactory()
-	provider, err := factory.ProviderFromRecipeForPipx(resolver, e.recipe, pythonMajorMinor)
-	if err != nil {
-		return nil, err
-	}
-
-	// Resolve version using boundary-aware resolution so that partial semver
-	// constraints (e.g., "1.7", "2") match the highest version within that
-	// prefix for providers that implement VersionLister.
-	return version.ResolveWithinBoundary(ctx, provider, e.reqVersion)
+	return e.lookUpVersion(ctx, resolver, e.reqVersion)
 }
 
 // resolvePipxPythonMajorMinor returns the bundled Python's major.minor
@@ -223,32 +204,19 @@ func truncatePythonMajorMinor(full string) string {
 // If constraint is specified, attempts to resolve that specific version.
 // Returns the resolved version string (e.g., "14.1.0").
 //
+// Returns ErrUnversioned when the tool has no version and DevVersion may stand
+// in for it.
+//
 // For pipx_install recipes, this routes through the same Python-compat-aware
 // path as resolveVersionWith so the cache key produced here matches the
 // version the install plan will install. See
 // docs/designs/DESIGN-pipx-pypi-version-pinning.md.
 func (e *Executor) ResolveVersion(ctx context.Context, constraint string) (string, error) {
-	pythonMajorMinor, err := e.resolvePipxPythonMajorMinor()
+	info, err := e.lookUpVersion(ctx, version.New(), constraint)
 	if err != nil {
 		return "", err
 	}
-
-	resolver := version.New()
-	factory := version.NewProviderFactory()
-	provider, err := factory.ProviderFromRecipeForPipx(resolver, e.recipe, pythonMajorMinor)
-	if err != nil {
-		return "", err
-	}
-
-	// Use boundary-aware resolution so that partial semver constraints
-	// (e.g., "1.7", "2") match the highest version within that prefix
-	// for providers that implement VersionLister.
-	versionInfo, err := version.ResolveWithinBoundary(ctx, provider, constraint)
-	if err != nil {
-		return "", err
-	}
-
-	return versionInfo.Version, nil
+	return info.Version, nil
 }
 
 // shouldExecute checks if a step should be executed based on 'when' conditions.
