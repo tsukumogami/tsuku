@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, beforeAll, beforeEach, afterEach, vi } from "vitest";
 import { env, SELF, fetchMock } from "cloudflare:test";
 import worker, { type Env } from "./index";
 
@@ -1150,21 +1150,6 @@ describe("tsuku-telemetry worker", () => {
     });
 
     // Validation: llm_generation_started required fields
-    it("returns 400 for llm_generation_started missing provider", async () => {
-      const response = await SELF.fetch("http://localhost/event", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          action: "llm_generation_started",
-          tool_name: "serve",
-          repo: "owner/repo",
-          ...baseFields,
-        }),
-      });
-      expect(response.status).toBe(400);
-      expect(await response.text()).toContain("provider is required");
-    });
-
     it("returns 400 for llm_generation_started missing tool_name", async () => {
       const response = await SELF.fetch("http://localhost/event", {
         method: "POST",
@@ -1178,21 +1163,6 @@ describe("tsuku-telemetry worker", () => {
       });
       expect(response.status).toBe(400);
       expect(await response.text()).toContain("tool_name is required");
-    });
-
-    it("returns 400 for llm_generation_started missing repo", async () => {
-      const response = await SELF.fetch("http://localhost/event", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          action: "llm_generation_started",
-          provider: "claude",
-          tool_name: "serve",
-          ...baseFields,
-        }),
-      });
-      expect(response.status).toBe(400);
-      expect(await response.text()).toContain("repo is required");
     });
 
     // Validation: llm_generation_completed required fields
@@ -1903,8 +1873,52 @@ describe("tsuku-telemetry worker", () => {
         repo: spelling,
         tool_name: spelling,
       });
-      expect(event.blobs[2]).toBe("(removed)");
-      expect(event.blobs[3]).toBe("(removed)");
+      expect(event.blobs.slice(1, 4)).toEqual(["", "(removed)", ""]);
+    });
+
+    it.each([
+      ["both fields", { provider: "claude", repo: "someowner/serve" }],
+      ["provider only", { provider: "claude" }],
+      ["repo only", { repo: "someowner/serve" }],
+      ["a Homebrew formula", { provider: "claude", repo: "homebrew:serve" }],
+      ["neither field", {}],
+    ])("accepts llm_generation_started with %s and stores neither", async (_, fields) => {
+      expect(await stored({ action: "llm_generation_started", tool_name: "serve", ...fields })).toEqual({
+        blobs: [
+          "llm_generation_started", "", "serve", "", "", "", "", "",
+          "", "", "", "", "linux", "amd64", "v0.16.5", "1",
+        ],
+        indexes: ["llm_generation_started"],
+      });
+    });
+
+    it.each([
+      ["no tool name", { ...base }],
+      ["no os", { ...base, tool_name: "someowner/serve", os: undefined }],
+    ])("repeats, logs and stores no value when it refuses llm_generation_started with %s", async (_, fields) => {
+      const spies = (["log", "info", "warn", "error"] as const).map((method) => vi.spyOn(console, method));
+      const writeDataPoint = vi.fn();
+      const response = await worker.fetch(
+        new Request("http://localhost/event", {
+          method: "POST",
+          body: JSON.stringify({
+            action: "llm_generation_started",
+            provider: "claude",
+            repo: "someowner/serve",
+            ...fields,
+          }),
+        }),
+        { ...env, ANALYTICS: { writeDataPoint } } as unknown as Env
+      );
+      expect(response.status).toBe(400);
+      expect(await response.text()).toMatch(
+        /^Bad request: (os is required|tool_name is required for llm_generation_started)$/
+      );
+      expect(writeDataPoint).not.toHaveBeenCalled();
+      for (const spy of spies) {
+        expect(spy).not.toHaveBeenCalled();
+        spy.mockRestore();
+      }
     });
 
     it("keeps numbers and flags", async () => {
@@ -2030,7 +2044,10 @@ describe("tsuku-telemetry worker", () => {
           reason: text,
           failures: text,
         },
-        [gone, gone, gone, "", "", "", "", gone, "", gone, "", gone, gone, gone, "1"],
+        [
+          action === "llm_generation_started" ? "" : gone,
+          gone, "", "", "", "", "", gone, "", gone, "", gone, gone, gone, "1",
+        ],
         [action],
       ]),
       ...[

@@ -79,7 +79,6 @@ interface LLMTelemetryEvent {
   action: LLMActionType;
   provider?: string;
   tool_name?: string;
-  repo?: string;
   success?: boolean;
   duration_ms?: number;
   attempts?: number;
@@ -295,9 +294,7 @@ function validateLLMEvent(event: LLMTelemetryEvent): string | null {
   // Action-specific validation
   switch (event.action) {
     case "llm_generation_started":
-      if (!event.provider) return "provider is required for llm_generation_started";
       if (!event.tool_name) return "tool_name is required for llm_generation_started";
-      if (!event.repo) return "repo is required for llm_generation_started";
       break;
     case "llm_generation_completed":
       if (!event.provider) return "provider is required for llm_generation_completed";
@@ -820,9 +817,14 @@ export default {
           // Handle LLM event
           const llmEvent: LLMTelemetryEvent = {
             action: event.action as LLMActionType,
-            provider: event.provider as string | undefined,
+            // The CLI up to and including v0.16.5 also sends provider and repo
+            // with llm_generation_started. Neither is kept: the event says no
+            // more than an install does.
+            provider:
+              event.action === "llm_generation_started"
+                ? undefined
+                : (event.provider as string | undefined),
             tool_name: event.tool_name as string | undefined,
-            repo: event.repo as string | undefined,
             success: event.success as boolean | undefined,
             duration_ms: event.duration_ms as number | undefined,
             attempts: event.attempts as number | undefined,
@@ -852,7 +854,7 @@ export default {
               llmEvent.action, // blob0: action
               keepName(llmEvent.provider), // blob1: provider
               keepName(llmEvent.tool_name), // blob2: tool_name
-              keepName(llmEvent.repo), // blob3: repo
+              "", // blob3: unused (was repo); keeps the later blobs in place
               keepNumber(llmEvent.success), // blob4: success
               keepNumber(llmEvent.duration_ms), // blob5: duration_ms
               keepNumber(llmEvent.attempts), // blob6: attempts
