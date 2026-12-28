@@ -149,7 +149,7 @@ func (r *Registry) fetchRemoteRecipe(ctx context.Context, name string) ([]byte, 
 			Type:    ErrTypeNetwork,
 			Recipe:  name,
 			Message: "failed to create request",
-			Err:     err,
+			Err:     httputil.HideLogin(err),
 		}
 	}
 
@@ -258,7 +258,7 @@ func (r *Registry) fetchRemoteDiscoveryEntry(ctx context.Context, relPath string
 			Type:    ErrTypeNetwork,
 			Recipe:  relPath,
 			Message: "failed to create request",
-			Err:     err,
+			Err:     httputil.HideLogin(err),
 		}
 	}
 

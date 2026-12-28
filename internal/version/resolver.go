@@ -130,6 +130,14 @@ func (r *Resolver) wrapGitHubRateLimitError(err error, context GitHubRateLimitCo
 	return nil
 }
 
+// isGitHubNotFound reports whether GitHub answered a request with a 404. The
+// error's text doesn't show that: it holds the URL, and so the repository's
+// name.
+func isGitHubNotFound(err error) bool {
+	var answer *github.ErrorResponse
+	return errors.As(err, &answer) && answer.Response != nil && answer.Response.StatusCode == http.StatusNotFound
+}
+
 // ResolveGitHub resolves the latest version from a GitHub repository
 // Falls back to tags API if releases API returns 404 (some repos use tags without releases)
 func (r *Resolver) ResolveGitHub(ctx context.Context, repo string) (*VersionInfo, error) {
@@ -155,7 +163,7 @@ func (r *Resolver) ResolveGitHub(ctx context.Context, repo string) (*VersionInfo
 
 		// If 404, repository may use tags without releases (e.g., golang/go)
 		// Fall back to listing tags
-		if strings.Contains(err.Error(), "404") {
+		if isGitHubNotFound(err) {
 			return r.resolveFromTags(ctx, owner, repoName)
 		}
 
@@ -172,9 +180,14 @@ func (r *Resolver) ResolveGitHub(ctx context.Context, repo string) (*VersionInfo
 	// install of it 404s until they are. When the latest release has none,
 	// prefer the newest earlier release that does. Repositories whose
 	// releases never carry assets (the recipe downloads from elsewhere) keep
-	// the latest release.
+	// the latest release. When the earlier ones can't be read, nothing says
+	// which of the two it is, so the lookup stops.
 	if len(release.Assets) == 0 {
-		if earlier := r.newestReleaseWithAssets(ctx, repo, latest.Version); earlier != nil {
+		earlier, err := r.newestReleaseWithAssets(ctx, repo, latest.Version)
+		if err != nil {
+			return nil, err
+		}
+		if earlier != nil {
 			return earlier, nil
 		}
 	}
@@ -183,12 +196,11 @@ func (r *Resolver) ResolveGitHub(ctx context.Context, repo string) (*VersionInfo
 
 // newestReleaseWithAssets returns the highest-versioned published, non-draft,
 // non-prerelease release on the first page of repo's releases that has
-// assets and is no newer than ceiling. It returns nil when there is none, or
-// when the listing fails, so the caller keeps its own answer.
-func (r *Resolver) newestReleaseWithAssets(ctx context.Context, repo, ceiling string) *VersionInfo {
+// assets and is no newer than ceiling. It returns nil when there is none.
+func (r *Resolver) newestReleaseWithAssets(ctx context.Context, repo, ceiling string) (*VersionInfo, error) {
 	releases, err := r.ListGitHubReleases(ctx, repo, 1)
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	var best *VersionInfo
 	for _, rel := range releases {
@@ -203,7 +215,7 @@ func (r *Resolver) newestReleaseWithAssets(ctx context.Context, repo, ceiling st
 			best = &VersionInfo{Tag: *rel.TagName, Version: v}
 		}
 	}
-	return best
+	return best, nil
 }
 
 // resolveFromTags resolves version from repository tags when releases aren't available
@@ -415,7 +427,9 @@ func (r *Resolver) ListAllGitHubVersions(ctx context.Context, repo string) ([]st
 
 // ListGitHubReleases lists a repository's releases, 100 per page, reading at
 // most maxPages pages. The listing isn't in version order, and it includes
-// drafts when the caller has push access to the repository.
+// drafts when the caller has push access to the repository. A page that can't
+// be read fails the whole listing with a ReleaseListError. That includes a
+// 404; what it means is up to the caller (see isGitHubNotFound).
 func (r *Resolver) ListGitHubReleases(ctx context.Context, repo string, maxPages int) ([]*github.RepositoryRelease, error) {
 	owner, repoName, err := parseRepo(repo)
 	if err != nil {
@@ -431,7 +445,7 @@ func (r *Resolver) ListGitHubReleases(ctx context.Context, repo string, maxPages
 			if rateLimitErr := r.wrapGitHubRateLimitError(err, GitHubContextVersionResolution); rateLimitErr != nil {
 				return nil, rateLimitErr
 			}
-			return nil, fmt.Errorf("failed to list releases: %w", err)
+			return nil, &ReleaseListError{repo: repo, err: err}
 		}
 		releases = append(releases, batch...)
 		if resp == nil || resp.NextPage == 0 {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 )
@@ -365,6 +366,51 @@ func TestHTTPError_Messages(t *testing.T) {
 				}
 				if !found {
 					t.Errorf("expected message to contain %q, got %q", tt.contains, msg)
+				}
+			}
+		})
+	}
+}
+
+// The registry's address can hold a login. No error prints it, whatever goes
+// wrong with the request.
+func TestHTTPStore_ErrorsLeaveOutTheLogin(t *testing.T) {
+	answering := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer answering.Close()
+	gone := httptest.NewServer(http.NotFoundHandler())
+	gone.Close()
+	host := func(s *httptest.Server) string { return strings.TrimPrefix(s.URL, "http://") }
+
+	for name, tc := range map[string]struct{ base, want string }{
+		"error status": {"http://example-user:example-password@" + host(answering), "HTTP 503 from " + answering.URL + "/recipes/e/example.toml"},
+		"no server":    {"http://example-user:example-password@" + host(gone), "fetching recipes/e/example.toml: "},
+		"name alone":   {"http://example-token@" + host(gone), "fetching recipes/e/example.toml: "},
+		"query":        {"http://" + host(gone) + "/x?token=example-token", "fetching recipes/e/example.toml: "},
+		"bad address":  {"http://example-user:example-password%zz@localhost", "creating request for recipes/e/example.toml: "},
+		"split login":  {"http://example-user:example-password/x@localhost", "creating request for recipes/e/example.toml: "},
+	} {
+		t.Run(name, func(t *testing.T) {
+			store := NewHTTPStore(HTTPStoreConfig{BaseURL: tc.base, CacheDir: t.TempDir()})
+			_, err := store.Get(t.Context(), "recipes/e/example.toml")
+			if err == nil {
+				t.Fatal("Get() succeeded")
+			}
+			if !strings.HasPrefix(err.Error(), tc.want) {
+				t.Errorf("error = %q, want it to start with %q", err, tc.want)
+			}
+			// An expired copy in the cache takes another way to the registry.
+			_, again := store.conditionalFetch(t.Context(), "recipes/e/example.toml", &CacheMeta{ETag: "x"})
+			if again == nil {
+				t.Fatal("conditionalFetch() succeeded")
+			}
+			for _, err := range []error{err, again} {
+				if strings.Contains(err.Error(), "example-password") || strings.Contains(err.Error(), "example-token") {
+					t.Errorf("error = %q, want it without the login", err)
+				}
+				if IsNotFound(err) {
+					t.Errorf("error = %q counts as a missing recipe", err)
 				}
 			}
 		})
