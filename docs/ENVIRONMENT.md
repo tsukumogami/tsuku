@@ -38,7 +38,7 @@ If tsuku can't read the value, it prints a warning and uses the default. A value
 
 Whatever this is set to, tsuku gives GitHub and most other sources ten seconds to start their answer. After a 5xx or a timeout it asks most sources once more, unless the time set here has run out.
 
-The time set here also covers a download from the recipe registry. After a 5xx, or a timeout before the file starts to arrive, tsuku asks the registry up to twice more. It gives these further tries up 15 seconds after the first request. If they don't help, tsuku asks only once for each further file until the registry answers again. When it gets no file, it uses an expired copy from its cache when that copy is recent enough. Recipe registries added with `tsuku registry add` are asked once.
+The time set here also covers a download from the recipe registry. After a 5xx, or a timeout before the file starts to arrive, tsuku asks the registry up to twice more. It stops trying 15 seconds after the first request, even if a further try is still running. If no try succeeds, tsuku asks only once for each further file until the registry answers again. When it gets no file, it uses an expired copy from its cache when that copy is recent enough. Recipe registries added with `tsuku registry add` are asked once.
 
 ### TSUKU_VERSION_CACHE_TTL
 
