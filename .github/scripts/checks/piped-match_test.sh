@@ -1,17 +1,22 @@
 #!/usr/bin/env bash
 set -uo pipefail
 
-# Keeps `writer | grep -q` out of every script in this folder and in scripts/ that runs under
-# pipefail.
+# Keeps `writer | grep -q` out of the *.sh files in this folder and in scripts/ that can run
+# under pipefail.
 #
 # grep -q stops reading at its first match. A writer that still has a line to write then
 # dies of SIGPIPE, and pipefail reports a match as a miss (#2803, #2901). bash writes a
 # text of several lines one line at a time, so a short text can be misread too. Read the
 # text with a here-string instead: grep -q PATTERN <<< "$text".
 #
-# A script without pipefail takes grep's own exit status and is left alone. One that gets
-# pipefail from a file it sources counts, one step deep: a sourced file that gets it from
-# yet another file isn't followed.
+# A script that sets its own options but not pipefail takes grep's own exit status and is left
+# alone. A file with no `set` line is examined: it may be a library that runs under its
+# caller's pipefail, or get pipefail from a file it sources.
+#
+# Known limits: a script that sets other options and gets pipefail from a file it sources is
+# left alone. A grep -q further down in a group or loop behind a pipe isn't found, nor one
+# behind another command such as sudo or xargs. The form in a string or in a comment at the
+# end of a line is reported too.
 
 CHECKS="$(cd "$(dirname "$0")" && pwd)"
 REPO="$(cd "$CHECKS/../../.." && pwd)"
@@ -63,28 +68,20 @@ piped_matches() {
     sort -un
 }
 
-sets_pipefail() { grep -qE '^[[:space:]]*set[[:space:]].*pipefail' "$1"; }
-
-# sources_pipefail <script> <folder> : the script sources a file below the folder that sets
-# pipefail. The path usually starts with a variable, so the file is looked up by its name.
-sources_pipefail() {
-  local name file
-  while IFS= read -r name; do
-    while IFS= read -r file; do
-      if sets_pipefail "$file"; then return 0; fi
-    done < <(find "$2" -name "$name")
-  done < <(sed -nE 's/^[[:space:]]*(source|\.)[[:space:]]+(.*[/"[:space:]])?([A-Za-z0-9_.-]+\.sh)([^A-Za-z0-9_.-].*)?$/\3/p' "$1")
-  return 1
+# without_pipefail <script> : the script sets options of its own, and pipefail isn't one.
+without_pipefail() {
+  grep -qE '^[[:space:]]*set[[:space:]]+[-+][A-Za-z]' "$1" &&
+    ! grep -qE '^[[:space:]]*set[[:space:]].*pipefail' "$1"
 }
 
-# examine <folder> : sets examined to the number of scripts below the folder that run under
-# pipefail, and found to their pipes into a quiet grep, each as <script>:<line>:<text>.
+# examine <folder> : sets examined to the number of scripts below the folder that can run
+# under pipefail, and found to their pipes into a quiet grep, each as <script>:<line>:<text>.
 examine() {
   local script hits
   examined=0
   found=""
   while IFS= read -r script; do
-    sets_pipefail "$script" || sources_pipefail "$script" "$1" || continue
+    if without_pipefail "$script"; then continue; fi
     examined=$((examined + 1))
     hits=$(piped_matches "$script" | sed "s|^|${script#"$1"/}:|")
     [ -z "$hits" ] || found+="$hits"$'\n'
@@ -130,17 +127,16 @@ echo "The search through a folder"
 PLANT="$SCRATCH/scripts"
 mkdir -p "$PLANT/lib"
 printf '%s\n' 'set -euo pipefail' "echo \"\$x\" $P grep -q a" > "$PLANT/lib/deep.sh"
-printf '%s\n' 'set -euo pipefail' > "$PLANT/lib/strict.sh"
-printf '%s\n' "source \"\$(dirname \"\$0\")/lib/strict.sh\"" "echo \"\$x\" $P grep -q b" > "$PLANT/sources.sh"
-printf '%s\n' "echo \"\$x\" $P grep -q c" > "$PLANT/without.sh"
+printf '%s\n' "echo \"\$x\" $P grep -q b" > "$PLANT/lib/library.sh"
+printf '%s\n' 'set -eu' "echo \"\$x\" $P grep -q c" > "$PLANT/without.sh"
 examine "$PLANT"
 want="lib/deep.sh:2:echo \"\$x\" $P grep -q a
-sources.sh:2:echo \"\$x\" $P grep -q b
+lib/library.sh:1:echo \"\$x\" $P grep -q b
 "
 if [ "$found" = "$want" ]; then
-  report PASS "names a script in a subfolder and one that sources pipefail, not one without it"
+  report PASS "names a script in a subfolder and a library, not a script without pipefail"
 else
-  report FAIL "names a script in a subfolder and one that sources pipefail, not one without it" "$found"
+  report FAIL "names a script in a subfolder and a library, not a script without pipefail" "$found"
 fi
 
 echo "The scripts of the repository"
@@ -148,13 +144,13 @@ for folder in "$CHECKS" "$REPO/scripts"; do
   name="${folder#"$REPO"/}"
   examine "$folder"
   if [ "$examined" -eq 0 ]; then
-    report FAIL "$name holds scripts to examine" "none runs under pipefail"
+    report FAIL "$name holds scripts to examine" "none can run under pipefail"
   elif [ -n "$found" ]; then
     report FAIL "$name" "pipes text into grep -q; pipefail can report a match as a miss.
-Use grep -q PATTERN <<< \"\$text\" instead:
+Use grep -q PATTERN <<< \"\$text\" instead, with a command's output in a variable first:
 $found"
   else
-    report PASS "examined $examined scripts in $name that run under pipefail"
+    report PASS "examined $examined scripts in $name that can run under pipefail"
   fi
 done
 
