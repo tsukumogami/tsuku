@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+
+	"github.com/tsukumogami/tsuku/internal/httputil"
 )
 
 const (
@@ -108,7 +110,7 @@ func (r *Registry) FetchManifest(ctx context.Context) (*Manifest, error) {
 				Type:    ErrTypeNetwork,
 				Recipe:  "manifest",
 				Message: "failed to create manifest request",
-				Err:     reqErr,
+				Err:     httputil.HideLogin(reqErr),
 			}
 		}
 

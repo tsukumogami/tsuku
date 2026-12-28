@@ -400,8 +400,15 @@ func TestHTTPStore_ErrorsLeaveOutTheLogin(t *testing.T) {
 			if !strings.HasPrefix(err.Error(), tc.want) {
 				t.Errorf("error = %q, want it to start with %q", err, tc.want)
 			}
-			if strings.Contains(err.Error(), "example-password") || strings.Contains(err.Error(), "example-token") {
-				t.Errorf("error = %q, want it without the login", err)
+			// An expired copy in the cache takes another way to the registry.
+			_, again := store.conditionalFetch(t.Context(), "recipes/e/example.toml", &CacheMeta{ETag: "x"})
+			if again == nil {
+				t.Fatal("conditionalFetch() succeeded")
+			}
+			for _, err := range []error{err, again} {
+				if strings.Contains(err.Error(), "example-password") || strings.Contains(err.Error(), "example-token") {
+					t.Errorf("error = %q, want it without the login", err)
+				}
 			}
 		})
 	}

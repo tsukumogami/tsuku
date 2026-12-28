@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"os"
 	"runtime"
 	"strings"
@@ -14,6 +15,7 @@ import (
 	"github.com/tsukumogami/tsuku/internal/config"
 	"github.com/tsukumogami/tsuku/internal/errmsg"
 	"github.com/tsukumogami/tsuku/internal/executor"
+	"github.com/tsukumogami/tsuku/internal/httputil"
 	"github.com/tsukumogami/tsuku/internal/recipe"
 	"github.com/tsukumogami/tsuku/internal/registry"
 	"github.com/tsukumogami/tsuku/internal/validate"
@@ -128,6 +130,9 @@ func formatDeprecationWarning(dep *registry.DeprecationNotice, registryURL, cliV
 			fmt.Fprintf(&b, "\n  Your CLI (%s) is already compatible. Run 'tsuku update-registry' after the migration.", cliVersion)
 		} else {
 			// CLI needs an upgrade
+			if u, err := url.Parse(registryURL); err == nil && u.Host != "" {
+				registryURL = httputil.PrintableURL(u) // it can hold a login
+			}
 			fmt.Fprintf(&b, "Warning: tsuku %s or later is required by %s", dep.MinCLIVersion, registryURL)
 			if dep.SunsetDate != "" {
 				fmt.Fprintf(&b, " after %s", dep.SunsetDate)

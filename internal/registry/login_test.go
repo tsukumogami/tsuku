@@ -44,3 +44,27 @@ func TestRegistry_ErrorsLeaveOutTheLogin(t *testing.T) {
 		})
 	}
 }
+
+// The recipe list has an address of its own, which can hold a login too.
+func TestFetchManifest_ErrorsLeaveOutTheLogin(t *testing.T) {
+	gone := httptest.NewServer(http.NotFoundHandler())
+	gone.Close()
+	host := strings.TrimPrefix(gone.URL, "http://")
+
+	for name, address := range map[string]string{
+		"no server":   "http://example-token@" + host + "/recipes.json",
+		"bad address": "http://example-user:example-password%zz@localhost/recipes.json",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv(EnvManifestURL, address)
+			reg := &Registry{BaseURL: DefaultRegistryURL, CacheDir: t.TempDir(), client: &http.Client{}}
+			_, err := reg.FetchManifest(t.Context())
+			if err == nil {
+				t.Fatal("FetchManifest() succeeded")
+			}
+			if strings.Contains(err.Error(), "example-") {
+				t.Errorf("error = %q, want it without the login", err)
+			}
+		})
+	}
+}

@@ -89,6 +89,14 @@ func TestOutdatedLookup_FailedLookup(t *testing.T) {
 		t.Errorf("stderr = %q, want only silent", got.stderr)
 	}
 
+	origQuiet := quietFlag
+	t.Cleanup(func() { quietFlag = origQuiet })
+	quietFlag = true
+	if got = runOutdated(t, false); !strings.Contains(got.stderr, "  silent: ") {
+		t.Errorf("stderr = %q, want silent with --quiet too", got.stderr)
+	}
+	quietFlag = origQuiet
+
 	// "young" comes after the tool whose lookup fails.
 	recordInstalled(t, cfg, "old", "", "1.0.0")
 	recordInstalled(t, cfg, "young", "", "1.0.0")

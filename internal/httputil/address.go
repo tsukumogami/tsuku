@@ -1,7 +1,6 @@
 package httputil
 
 import (
-	"errors"
 	"fmt"
 	"net/url"
 	"regexp"
@@ -21,12 +20,14 @@ func PrintableURL(u *url.URL) string {
 	return printable.String()
 }
 
-// HideLogin returns an error from making or sending a request, without the parts
-// of the address that can hold a login or a token. A request that was sent keeps
-// its *url.Error, so callers can still tell a transport fault by its type.
+// HideLogin takes an error as net/http returned it from making or sending a
+// request, and returns it without the parts of the address that can hold a login
+// or a token. A request that was sent keeps its *url.Error, so callers can still
+// tell a transport fault by its type. Any other error, a wrapped one too, comes
+// back unchanged.
 func HideLogin(err error) error {
-	var urlErr *url.Error
-	if !errors.As(err, &urlErr) {
+	urlErr, ok := err.(*url.Error)
+	if !ok {
 		return err
 	}
 	if urlErr.Op == "parse" {

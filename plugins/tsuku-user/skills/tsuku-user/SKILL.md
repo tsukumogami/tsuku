@@ -560,8 +560,9 @@ tsuku update --all --dry-run
 
 "All tools are up to date!" from `tsuku outdated` means that every tool was
 checked, apart from those pinned to an exact version, which it leaves out. A tool
-it couldn't check, because its recipe or its latest version couldn't be loaded,
-is named on stderr with the reason:
+it couldn't check is named on stderr with the reason. That's the case when its
+recipe or its latest version couldn't be loaded, and always when its recipe
+doesn't say where versions come from:
 
 ```
 Couldn't check for updates:
