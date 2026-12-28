@@ -274,8 +274,9 @@ tsuku verify zlib
 #   Tier 3: 1 libraries loaded successfully
 # zlib is working correctly
 
-# Output on failure:
-# zlib: FAILED (cannot open shared object file)
+# Output when the library can't be loaded ends with:
+#     lib/libz.so.1.4: FAIL - <error from the dynamic loader>
+# Library verification failed: dlopen failed for 1 of 1 libraries
 ```
 
 ## Troubleshooting
