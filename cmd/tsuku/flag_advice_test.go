@@ -378,6 +378,108 @@ func TestFlagAdviceNamesRegisteredFlags(t *testing.T) {
 			t.Logf("checked %d flags", len(found))
 		})
 	}
+
+	// Part of this test, not one of its own: a pull request that changes only
+	// the workflow runs nothing but this test.
+	t.Run("workflow", func(t *testing.T) {
+		data, err := os.ReadFile(filepath.Join("..", "..", filepath.FromSlash(docFlagWorkflow)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		testName, _, _ := strings.Cut(t.Name(), "/")
+		if problem := docFlagWorkflowProblem(string(data), flagAdviceGroups, testName); problem != "" {
+			t.Error(problem)
+		}
+	})
+}
+
+// docFlagWorkflow runs the test above for a change to the documents alone.
+const docFlagWorkflow = ".github/workflows/doc-flag-tests.yml"
+
+// docFlagWorkflowProblem compares the workflow with what the test reads: both
+// triggers have to list exactly the groups' documents and the workflow itself,
+// and the job has to name the test.
+//
+// It compares the text of the triggers, comments and blank lines aside, so an
+// exclusion or another key there shows as well. Apart from the test's name, it
+// doesn't look at the job.
+func docFlagWorkflowProblem(workflow string, groups []flagAdviceGroup, testName string) string {
+	var paths strings.Builder
+	for _, group := range groups {
+		switch group.ext {
+		case ".go": // a Go change runs the test in test.yml
+		case "":
+			fmt.Fprintf(&paths, "      - '%s'\n", group.name)
+		default:
+			fmt.Fprintf(&paths, "      - '%s/**/*%s'\n", group.name, group.ext)
+		}
+	}
+	fmt.Fprintf(&paths, "      - '%s'\n", docFlagWorkflow)
+	trigger := "    branches: [main]\n    paths:\n" + paths.String()
+	want := "on:\n  push:\n" + trigger + "  pull_request:\n" + trigger
+
+	workflow = regexp.MustCompile(`(?m)^\s*(#.*)?\n`).ReplaceAllString(workflow, "")
+	if got := regexp.MustCompile(`(?m)^on:\n(?: .*\n)+`).FindString(workflow); got != want {
+		return fmt.Sprintf("the triggers don't fit flagAdviceGroups; they are\n%swant\n%s", got, want)
+	}
+	if !strings.Contains(workflow, "\n          TEST: "+testName+"\n") {
+		return "the job doesn't run " + testName
+	}
+	return ""
+}
+
+// TestDocFlagWorkflow_CatchesDrift changes one side at a time and requires the
+// comparison to notice.
+func TestDocFlagWorkflow_CatchesDrift(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("..", "..", filepath.FromSlash(docFlagWorkflow)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const testName = "TestFlagAdviceNamesRegisteredFlags"
+	workflow := string(data)
+	// The nth place that has old gets new instead.
+	planted := func(old, new string, n int) string {
+		parts := strings.SplitAfterN(workflow, old, n+1)
+		if len(parts) != n+1 {
+			t.Fatalf("the workflow has %q fewer than %d times", old, n)
+		}
+		parts[n-1] = strings.TrimSuffix(parts[n-1], old) + new
+		return strings.Join(parts, "")
+	}
+	const readme = "      - 'README.md'\n"
+	const triggers = "the triggers don't fit flagAdviceGroups"
+	added := append(slices.Clone(flagAdviceGroups), flagAdviceGroup{name: "docs/new", ext: ".md"})
+
+	tests := []struct {
+		name     string
+		workflow string
+		groups   []flagAdviceGroup
+		testName string
+		want     string // how the problem starts; "" means none
+	}{
+		{"group only in the test", workflow, added, testName, triggers},
+		{"group only in the workflow", workflow, flagAdviceGroups[:len(flagAdviceGroups)-1], testName, triggers},
+		{"path only in push", planted(readme, readme+"      - 'docs/new.md'\n", 1), flagAdviceGroups, testName, triggers},
+		{"path only in pull_request", planted(readme, readme+"      - 'docs/new.md'\n", 2), flagAdviceGroups, testName, triggers},
+		{"path gone from push", planted(readme, "", 1), flagAdviceGroups, testName, triggers},
+		{"path gone from pull_request", planted(readme, "", 2), flagAdviceGroups, testName, triggers},
+		{"path without quotes", planted(readme, readme+"      - docs/new.md\n", 1), flagAdviceGroups, testName, triggers},
+		{"path after a comment", planted(readme, readme+"      # more\n\n      - 'docs/new.md'\n", 1), flagAdviceGroups, testName, triggers},
+		{"documents excluded", planted(readme, readme+"      - \"!docs/guides/**\"\n", 2), flagAdviceGroups, testName, triggers},
+		{"documents ignored", planted("    paths:\n", "    paths-ignore: ['docs/**']\n    paths:\n", 2), flagAdviceGroups, testName, triggers},
+		{"another branch", planted("[main]", "[release]", 1), flagAdviceGroups, testName, triggers},
+		{"other pull request events", planted("    branches:", "    types: [closed]\n    branches:", 2), flagAdviceGroups, testName, triggers},
+		{"renamed test", workflow, flagAdviceGroups, "TestRenamed", "the job doesn't run TestRenamed"},
+		{"comment in a list", planted(readme, readme+"      # more\n\n", 1), flagAdviceGroups, testName, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := docFlagWorkflowProblem(tt.workflow, tt.groups, tt.testName)
+			if (got == "") != (tt.want == "") || !strings.HasPrefix(got, tt.want) {
+				t.Errorf("problem = %q, want %q", got, tt.want)
+			}
+		})
+	}
 }
 
 // TestFlagAdviceScan_CatchesPlantedFlags plants a wrong flag in every group,

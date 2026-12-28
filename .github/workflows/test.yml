@@ -15,6 +15,7 @@ on:
       - '**/*.go'
       - 'go.mod'
       - 'go.sum'
+      - 'Makefile'
       - 'test/scripts/**'
       - 'test/functional/**'
       - 'test-matrix.json'
@@ -29,6 +30,7 @@ on:
       - '**/*.go'
       - 'go.mod'
       - 'go.sum'
+      - 'Makefile'
       - 'test/scripts/**'
       - 'test/functional/**'
       - 'test-matrix.json'
@@ -422,6 +424,7 @@ jobs:
               - '**/*.go'
               - 'go.mod'
               - 'go.sum'
+              - 'Makefile'
               - 'test/functional/**'
               - '.github/workflows/**'
             rust:
