@@ -90,13 +90,14 @@ golangci-lint run --timeout=5m ./...
 
 ### Development Build
 
-`make build` builds a `tsuku` binary that keeps its data in `.tsuku-dev` in the current directory, so your own installation stays as it is. If `TSUKU_HOME` is set, it wins.
+`make build` builds a `tsuku` binary that keeps its data in `.tsuku-dev` in the current directory unless `TSUKU_HOME` is set. That default is a relative path, and links to the tools it installs break. Set `TSUKU_HOME` to an absolute path before you install anything:
 
 ```bash
 make build
+export TSUKU_HOME="$PWD/.tsuku-dev"
 
 # Install a tool in a clean container (needs Docker or Podman)
-./tsuku install serve --sandbox
+./tsuku install gh --sandbox
 ```
 
 ### Integration Tests
@@ -104,6 +105,9 @@ make build
 ```bash
 # Build tsuku first
 make build
+
+# Keep its data apart from your own installation
+export TSUKU_HOME="$PWD/.tsuku-dev"
 
 # Put the tools this build installs on PATH
 eval "$(./tsuku shellenv)"

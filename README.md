@@ -828,7 +828,7 @@ tsuku install ruff --sandbox --json | jq '.passed'
 tsuku install ruff --sandbox --json | jq -r '.install_output'
 ```
 
-For technical details, see [DESIGN-install-sandbox.md](docs/DESIGN-install-sandbox.md).
+For technical details, see [DESIGN-install-sandbox.md](docs/designs/current/DESIGN-install-sandbox.md).
 
 ### Command suggestions
 
@@ -969,7 +969,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for detailed testing guide and best pract
 
 ### Building and Testing
 
-You need Go. From a clone of the repository:
+You need Go 1.26 or later and `make`. From a clone of the repository:
 
 ```bash
 # Build a development binary
@@ -978,19 +978,22 @@ make build
 # Run tests
 go test ./...
 
+# Keep its data apart from your own tsuku installation
+export TSUKU_HOME="$PWD/.tsuku-dev"
+
 # Put the tools this build installs on PATH, then install one
 eval "$(./tsuku shellenv)"
-./tsuku install serve
+./tsuku install gh
 ```
 
-The binary from `make build` keeps its data, including any Node.js, Python or Rust it installs along the way, in `.tsuku-dev` in the directory you run it from. Your own tsuku installation isn't touched. If `TSUKU_HOME` is set, that directory is used instead.
+Set `TSUKU_HOME` to an absolute path, as above, before you install anything. Without it, the binary from `make build` uses the relative path `.tsuku-dev`, and links to the tools it installs break.
 
 ### Testing in a Container
 
-To try an install in a clean environment, add `--sandbox`. It needs Docker or Podman:
+To try an install in a clean environment, add `--sandbox` in the same shell. It needs Docker or Podman:
 
 ```bash
-./tsuku install serve --sandbox
+./tsuku install gh --sandbox
 ```
 
 See [Sandbox Testing](#sandbox-testing) for the options.

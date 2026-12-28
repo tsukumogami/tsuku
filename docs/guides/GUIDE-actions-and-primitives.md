@@ -35,7 +35,7 @@ File operation primitives are the atomic building blocks of installation. They p
 
 #### require_system Action (Legacy)
 
-The `require_system` action validates that a system dependency exists and optionally checks its version. This is used for dependencies tsuku cannot provision (Docker, CUDA, kernel modules).
+The `require_system` action validates that a system dependency exists and optionally checks its version. This is used for dependencies tsuku cannot provision (GPU drivers, the CUDA toolkit, kernel modules).
 
 **Note**: For new recipes, prefer the system dependency actions described below (`require_command`, `apt_install`, etc.), which provide better platform targeting and documentation generation. The `require_system` action remains for backward compatibility, and no recipe in the registry uses it.
 
@@ -73,8 +73,8 @@ System dependency primitives generate instructions for platform package managers
 | `apt_ppa` | add-apt-repository | `when.linux_family = "debian"` |
 | `apt_repo` | apt sources | `when.linux_family = "debian"` |
 | `apk_install` | apk | `when.linux_family = "alpine"` |
-| `brew_cask` | Homebrew Cask | `when.platform = "darwin/*"` |
-| `brew_install` | Homebrew | `when.platform = "darwin/*"` |
+| `brew_cask` | Homebrew Cask | `when.os = ["darwin"]` |
+| `brew_install` | Homebrew | `when.os = ["darwin"]` |
 | `dnf_install` | dnf | `when.linux_family = "rhel"` |
 | `dnf_repo` | dnf config-manager | `when.linux_family = "rhel"` |
 | `pacman_install` | pacman | `when.linux_family = "arch"` |
@@ -718,4 +718,4 @@ tsuku eval lazygit | jq '.steps[] | select(.action=="go_build") | .locks.go_sum'
 
 - [Plan-Based Installation Guide](GUIDE-plan-based-installation.md) - How to use plans for reproducible deployments
 - [Recipe Verification Guide](GUIDE-recipe-verification.md) - How tsuku verifies installations
-- [Design: Deterministic Resolution](designs/current/DESIGN-deterministic-resolution.md) - Technical architecture details (action classification and decomposition)
+- [Design: Deterministic Resolution](../designs/current/DESIGN-deterministic-resolution.md) - Technical architecture details (action classification and decomposition)
