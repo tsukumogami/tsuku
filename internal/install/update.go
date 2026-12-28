@@ -215,12 +215,12 @@ func warnShellInitChanges(toolName string, old, new []CleanupAction, warn WarnFu
 
 // recordedPaths is the set of cleanup paths every installed version of every
 // tool still references. A path in this set belongs to something that is still
-// installed and must not be deleted.
+// installed and must not be deleted. It is nil if the state can't be read.
 func (m *Manager) recordedPaths() map[string]bool {
 	paths := make(map[string]bool)
 	state, err := m.state.Load()
 	if err != nil || state == nil {
-		return paths
+		return nil
 	}
 	for _, ts := range state.Installed {
 		for _, vs := range ts.Versions {

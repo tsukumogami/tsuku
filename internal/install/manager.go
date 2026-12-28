@@ -367,9 +367,10 @@ func (m *Manager) publishInstallOutcome(name, version, priorActiveVersion string
 // Rollback reverts a tool to a prior installed version and publishes
 // either RolledBack (success) or RollbackFailed (failure). Unlike
 // Activate, Rollback is a user-visible lifecycle operation; explicit
-// `tsuku rollback` calls this method. Internal auto-rollback after
-// a failed update does NOT call Rollback — that flow leaves state
-// untouched and is reported via UpdateFailed.ActiveAfter.
+// `tsuku rollback` calls this method. Going back after a failed
+// verification does NOT call Rollback: ToolSnapshot.StepBack also undoes
+// what the update recorded, and it is reported via
+// UpdateFailed.ActiveAfter.
 //
 // Publish-after-state invariant: the publish is the last line before
 // return; the Activate call has either committed state or returned an
@@ -493,8 +494,7 @@ func (m *Manager) Activate(ctx context.Context, name, version string) error {
 
 	// Switching the active version switches which shell.d fragment belongs in
 	// the cache. The hook lives here rather than in cmd/tsuku so that it covers
-	// `tsuku rollback`, which delegates to Activate, and auto-apply's failure
-	// rollback, which calls Activate directly from internal/updates.
+	// `tsuku rollback` too, which delegates to Activate.
 	m.rebuildShellCachesForTool(name, nil)
 
 	return nil
