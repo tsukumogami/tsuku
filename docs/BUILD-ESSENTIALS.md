@@ -35,7 +35,7 @@ source_dir = "gdbm-{version}"
 configure_args = ["--disable-shared"]
 ```
 
-**Implicit dependencies:** make, zig (if no system compiler), pkg-config
+**Implicit dependencies:** make, zig (used if there is no system compiler), pkg-config
 
 ### cmake_build
 
@@ -56,7 +56,7 @@ executables = ["ninja"]
 cmake_args = ["-DBUILD_TESTING=OFF"]
 ```
 
-**Implicit dependencies:** cmake, make, zig (if no system compiler), pkg-config
+**Implicit dependencies:** cmake, make, zig (used if there is no system compiler), pkg-config
 
 ### setup_build_env
 
@@ -208,24 +208,24 @@ decision is recorded in #2614.
 ### Building from Source with Autotools
 
 When you install a tool that uses configure_make, tsuku:
-1. Auto-installs make, zig (if no system compiler) and pkg-config
+1. Auto-installs make, zig (used if there is no system compiler) and pkg-config, unless the recipe or its step has its own `dependencies` list
 2. Configures PKG_CONFIG_PATH, CPPFLAGS, LDFLAGS
 3. Runs `./configure` with specified flags
 4. Runs `make` and `make install`
 
-Example installation (curl is built from source on Linux only; on macOS tsuku installs the Homebrew bottle):
+Example installation (pcre2 is built from source on Linux only; on macOS tsuku installs the Homebrew bottle):
 ```bash
-tsuku install curl
+tsuku install pcre2
 ```
 
 Behind the scenes (from recipe):
 ```toml
 [[steps]]
 action = "configure_make"
-when = { os = ["linux"] }
-source_dir = "curl-{version}"
-configure_args = ["--with-openssl", "--with-zlib", "--disable-silent-rules", "--without-libpsl", "--disable-shared", "--enable-static"]
-executables = ["curl"]
+when = { os = ["linux"], libc = ["glibc", "musl"] }
+source_dir = "pcre2-{version}"
+configure_args = ["--disable-bzip2", "--disable-readline", "--disable-shared", "--enable-static"]
+executables = ["pcre2grep", "pcre2test"]
 
 # tsuku automatically:
 # - Installs make, zig, pkg-config as implicit dependencies

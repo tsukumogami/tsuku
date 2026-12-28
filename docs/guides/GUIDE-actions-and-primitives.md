@@ -395,9 +395,9 @@ binaries = ["Contents/Resources/app/bin/code"]
 
 | Composite | Decomposes To | Example Recipe Use |
 |-----------|---------------|--------------------|
-| `cargo_install` | download + extract + cargo_build | Install Rust crate from source |
+| `cargo_install` | cargo_build | Install Rust crate from source |
 | `gem_install` | download + extract + gem_exec | Install Ruby gem from source |
-| `go_install` | download + extract + go_build | Install Go module from source |
+| `go_install` | go_build | Install Go module from source |
 | `nix_install` | nix_realize | Install from Nix flake |
 | `npm_install` | download + extract + npm_exec | Install Node.js package from source |
 | `pipx_install` | download + extract + pip_exec | Install Python package from source |

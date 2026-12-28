@@ -236,7 +236,7 @@ This is useful for testing or ensuring a specific version is available.
 
 Build tools are also auto-provisioned when needed. If a recipe uses `configure_make`, tsuku automatically installs:
 - make
-- zig (C/C++ compiler if no system compiler exists)
+- zig (used as C/C++ compiler if there is no system compiler)
 - pkg-config
 
 See [BUILD-ESSENTIALS.md](../BUILD-ESSENTIALS.md) for details on build tool auto-provisioning.
