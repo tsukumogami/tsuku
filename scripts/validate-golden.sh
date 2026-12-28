@@ -315,7 +315,12 @@ fi
 
 # Create temp directory for generated files (and R2 downloads if needed)
 TEMP_DIR=$(mktemp -d)
-trap 'rm -rf "$TEMP_DIR"' EXIT
+# A failed clean-up is reported but never decides the result: under set -e a failing
+# command in an EXIT trap would replace the exit status of the validation itself.
+cleanup() {
+    rm -rf -- "$TEMP_DIR" || echo "WARNING: could not remove temporary folder $TEMP_DIR" >&2
+}
+trap cleanup EXIT
 
 # Handle R2 golden source
 R2_GOLDEN_DIR=""
