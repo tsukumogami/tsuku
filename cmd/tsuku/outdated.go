@@ -4,11 +4,13 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"strings"
 
 	"github.com/spf13/cobra"
 	"github.com/tsukumogami/tsuku/internal/config"
 	"github.com/tsukumogami/tsuku/internal/install"
 	"github.com/tsukumogami/tsuku/internal/recipe"
+	"github.com/tsukumogami/tsuku/internal/toolsource"
 	"github.com/tsukumogami/tsuku/internal/updates"
 	"github.com/tsukumogami/tsuku/internal/version"
 )
@@ -64,8 +66,15 @@ var outdatedCmd = &cobra.Command{
 			Current       string `json:"current"`
 			Latest        string `json:"latest"`
 			LatestOverall string `json:"latest_overall,omitempty"`
+
+			// HeldBack is true when 'tsuku update' leaves this tool alone,
+			// because its recipe installs from another source now.
+			HeldBack        bool   `json:"held_back,omitempty"`
+			InstalledSource string `json:"installed_source,omitempty"`
+			RecipeSource    string `json:"recipe_source,omitempty"`
 		}
 		var toolUpdates []updateInfo
+		var heldTools []*toolsource.Held
 
 		for _, tool := range tools {
 			// Skip exact-pinned tools (they can't update by definition)
@@ -82,6 +91,16 @@ var outdatedCmd = &cobra.Command{
 			// Load recipe using source-directed loading
 			r, err := loadRecipeForTool(ctx, tool.Name, state, cfg)
 			if err != nil {
+				continue
+			}
+
+			// A tool whose source changed isn't an ordinary update: the
+			// version its recipe offers belongs to another program. It's
+			// listed once, for its active version.
+			if held := heldUpdate(ctx, tool.Name, state, r); held != nil {
+				if tool.IsActive {
+					heldTools = append(heldTools, held)
+				}
 				continue
 			}
 
@@ -142,6 +161,13 @@ var outdatedCmd = &cobra.Command{
 				Updates []updateInfo `json:"updates"`
 				Self    *updateInfo  `json:"self,omitempty"`
 			}
+			for _, h := range heldTools {
+				info := updateInfo{Name: h.Tool, Current: h.Installed, Latest: h.Offered, HeldBack: true}
+				if h.Verdict == toolsource.Changed {
+					info.InstalledSource, info.RecipeSource = h.Was.String(), h.Now.String()
+				}
+				toolUpdates = append(toolUpdates, info)
+			}
 			output := outdatedOutput{Updates: toolUpdates, Self: selfUpdate}
 			if output.Updates == nil {
 				output.Updates = []updateInfo{}
@@ -151,7 +177,7 @@ var outdatedCmd = &cobra.Command{
 		}
 
 		printInfo()
-		if len(toolUpdates) == 0 && selfUpdate == nil {
+		if len(toolUpdates) == 0 && len(heldTools) == 0 && selfUpdate == nil {
 			printInfo("All tools are up to date!")
 			return
 		}
@@ -180,8 +206,15 @@ var outdatedCmd = &cobra.Command{
 			printInfo("\nTo update, run: tsuku update <tool> or tsuku update --all")
 		}
 
+		for i, h := range heldTools {
+			if i > 0 || len(toolUpdates) > 0 {
+				fmt.Println()
+			}
+			fmt.Println(strings.Join(h.Lines(), "\n"))
+		}
+
 		if selfUpdate != nil {
-			if len(toolUpdates) > 0 {
+			if len(toolUpdates) > 0 || len(heldTools) > 0 {
 				printInfo()
 			}
 			fmt.Fprintf(os.Stderr, "tsuku %s available (current: %s)\n", selfUpdate.Latest, selfUpdate.Current)

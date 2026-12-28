@@ -222,10 +222,11 @@ func (h *reinstallHarness) writeTreeFor(tool, markerContent string) {
 func (h *reinstallHarness) run(reinstall bool) error {
 	h.t.Helper()
 	return installWithDependencies(lifecycleCtx(), installArgs{
-		Tool:       reinstallTool,
-		IsExplicit: true,
-		Reinstall:  reinstall,
-		Reporter:   &countingReporter{},
+		Tool:            reinstallTool,
+		IsExplicit:      true,
+		Reinstall:       reinstall,
+		MaySwitchSource: true, // as 'tsuku install' sets it
+		Reporter:        &countingReporter{},
 	}, make(map[string]bool))
 }
 

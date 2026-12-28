@@ -114,7 +114,8 @@ the case where you want the stored plan, since it is what produced the originals
 owns for that tool — the `$TSUKU_HOME/bin` symlinks and the shell integration.
 Rollback is one level deep and does not change the version pin, so auto-update
 may re-apply the update on the next cycle; pin with `tsuku install <tool>@<version>`
-to make it stick. Neither command downloads anything: the target version has to be
+to make it stick. A version whose recipe has since moved to another source isn't
+re-applied (see "When a recipe's source changes" below). Neither command downloads anything: the target version has to be
 installed already.
 
 **Install output**: In a terminal, `tsuku install` shows a single in-place status line that updates throughout the full install — including dependency resolution, action execution, and verification — then replaces with a permanent success line when done. In CI or piped output (non-TTY), it prints one line when a tool starts installing, one line per verification step, and one line on completion. A binary tool with one dependency produces 4 permanent lines; tools with no dependencies produce 3. Errors, retries, and command output also appear as permanent lines. `--quiet` hides only part of the normal output: the progress and result lines above still appear.
@@ -389,6 +390,7 @@ When a command fails, the exit code tells you what went wrong:
 | 14 | Forbidden: running as root, or a `.tsuku.toml` discovery refused |
 | 15 | Partial failure (some tools failed in batch install) |
 | 16 | A project-named recipe source needs your approval; its tools were skipped and nothing was written |
+| 17 | `tsuku update <tool>` left the tool as it is: its recipe installs from another source now, or the source can't be told. From `tsuku run`: the installed version doesn't fit the project either, or lacks the command, so nothing was run |
 | 130 | Cancelled (Ctrl+C) |
 
 Codes 10 through 14 come from `tsuku run` and so from the command-not-found
@@ -397,7 +399,10 @@ practice. Code 16 comes from `tsuku install` with no arguments, and it is the
 one worth scripting against rather than retrying: a retry cannot supply an
 approval nobody gave. It outranks the install-failure codes, so a run that both
 skips a source and fails an unrelated tool returns 16 and you meet the failure
-on the next run.
+on the next run. Code 17 comes from `tsuku update <tool>`, also with `--dry-run`,
+and from `tsuku run`.
+Nothing failed and a retry changes nothing: a person has to decide.
+`tsuku update --all` goes on with the other tools and doesn't return it.
 
 ### Diagnosing Issues
 
@@ -437,6 +442,43 @@ By default, tsuku checks for updates in the background and applies them within y
    kept.
 
 Exact-pinned tools (`go = "1.23.4"`) are never auto-updated.
+
+### When a recipe's source changes
+
+A recipe can move to another source under the same name, for example from
+RubyGems to Homebrew. What it installs then can be a different program, so no
+update makes that switch by itself. The tool stays as it is and tsuku says so:
+
+```
+example now comes from a different source and wasn't updated.
+  installed: 0.6.0 from RubyGems (example)
+  recipe:    6.10.2 from Homebrew (example)
+To switch, run: tsuku install example
+To keep 0.6.0, do nothing.
+```
+
+Background updates show this once per change. `tsuku notices` keeps it,
+`tsuku outdated` lists it every time (with `--json`: `held_back`,
+`installed_source` and `recipe_source`), and `tsuku update <tool>` prints it and
+exits with 17. Other tools are still updated.
+
+`tsuku run` never makes the switch either, not even after its install prompt. If
+the installed version fits what the project's `.tsuku.toml` declares, that
+version runs, and the message appears on stderr once per change. If it doesn't
+fit or lacks the command, the message appears every time, nothing runs and the
+exit code is 17. That also goes for a declared version that is still on disk
+after a rollback, if it came from the new source. All of this holds in `suggest`
+mode too, where a missing tool only gets its install command printed.
+
+Check that the new source is the program you want before you run the command.
+`tsuku install <tool>` switches without asking, also when it runs because of a
+`.tsuku.toml`, and prints one line that names both sources. `tsuku rollback <tool>`
+goes back, as long as the earlier version is still installed.
+
+If tsuku can't tell where the installed version or the recipe's program comes
+from, the tool waits in the same way and the message names the reason. A tool
+that has no stored installation plan, and one that is only there because another
+tool needs it and doesn't show in `tsuku list`, update as before.
 
 ### When a tool changes its shell init
 

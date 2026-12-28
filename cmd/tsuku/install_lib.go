@@ -59,6 +59,7 @@ func installLibrary(ctx context.Context, libName, reqVersion string, reinstall b
 				Parent:          libName,
 				Reporter:        reporter,
 				TelemetryClient: telemetryClient,
+				AsDependency:    true,
 			}, visited); err != nil {
 				return fmt.Errorf("failed to install dependency '%s': %w", dep, err)
 			}

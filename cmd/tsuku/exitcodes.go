@@ -77,6 +77,18 @@ const (
 	// script meets the unrelated failure on the next run.
 	ExitNeedsApproval = 16
 
+	// ExitSourceChanged indicates that 'tsuku update <tool>' left the tool as
+	// it is, because its recipe installs from another source now than the
+	// installed version came from, or because the source can't be told.
+	// 'tsuku run' returns it when the installed version doesn't fit the
+	// project either, and then runs nothing.
+	//
+	// A code of its own rather than 6: nothing failed, and running the command
+	// again changes nothing. A script can tell from it that a person has to
+	// decide. 'tsuku update --all' and background updates go on with the other
+	// tools and don't return it.
+	ExitSourceChanged = 17
+
 	// ExitCancelled indicates the operation was canceled by the user (Ctrl+C)
 	ExitCancelled = 130
 )

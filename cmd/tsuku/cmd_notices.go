@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"os"
+	"strings"
 
 	"github.com/spf13/cobra"
 	"github.com/tsukumogami/tsuku/internal/config"
@@ -16,7 +17,9 @@ var noticesCmd = &cobra.Command{
 
 Shows tool name, attempted version, error message (if any), and timestamp for
 each update result. Failure notices persist until the tool is successfully updated.
-Success notices are shown once and cleared after viewing.`,
+Success notices are shown once and cleared after viewing. A tool that wasn't
+updated because its recipe installs from another source now is listed with both
+sources and the command to switch.`,
 	Args: cobra.NoArgs,
 	Run: func(cmd *cobra.Command, args []string) {
 		cfg, err := config.DefaultConfig()
@@ -35,6 +38,23 @@ Success notices are shown once and cleared after viewing.`,
 		if len(all) == 0 {
 			printInfo("No update notices.")
 			return
+		}
+
+		// Tools that wait for a decision have their own text. They are neither
+		// failed updates nor successful ones, and they stay until the source
+		// is settled.
+		all, undecided := splitSourceChanges(all)
+		for i, n := range undecided {
+			if i > 0 {
+				fmt.Println()
+			}
+			fmt.Println(strings.Join(n.Messages, "\n"))
+		}
+		if len(all) == 0 {
+			return
+		}
+		if len(undecided) > 0 {
+			fmt.Println()
 		}
 
 		fmt.Printf("%-15s  %-15s  %-30s  %s\n", "TOOL", "VERSION", "ERROR", "TIMESTAMP")
@@ -73,6 +93,18 @@ Success notices are shown once and cleared after viewing.`,
 			}
 		}
 	},
+}
+
+// splitSourceChanges takes the notices about changed sources out of the rest.
+func splitSourceChanges(all []notices.Notice) (rest, changed []notices.Notice) {
+	for _, n := range all {
+		if n.Kind == notices.KindSourceChanged {
+			changed = append(changed, n)
+		} else {
+			rest = append(rest, n)
+		}
+	}
+	return rest, changed
 }
 
 func init() {

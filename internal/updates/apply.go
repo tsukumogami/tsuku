@@ -2,6 +2,7 @@ package updates
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"time"
@@ -10,8 +11,10 @@ import (
 	"github.com/tsukumogami/tsuku/internal/install"
 	"github.com/tsukumogami/tsuku/internal/installevents"
 	"github.com/tsukumogami/tsuku/internal/log"
+	"github.com/tsukumogami/tsuku/internal/notices"
 	"github.com/tsukumogami/tsuku/internal/project"
 	"github.com/tsukumogami/tsuku/internal/telemetry"
+	"github.com/tsukumogami/tsuku/internal/toolsource"
 	"github.com/tsukumogami/tsuku/internal/userconfig"
 )
 
@@ -152,6 +155,17 @@ func MaybeAutoApply(cfg *config.Config, userCfg *userconfig.Config, projectCfg *
 
 		applyErr := applyUpdate(entry, installFn)
 
+		// The install stops before it changes the tool when the source changed
+		// since the entry was written, or when the recipe shows its source
+		// only in the plan. That's no failure, and there is nothing to roll
+		// back.
+		var held *toolsource.Held
+		if errors.As(applyErr, &held) {
+			reportSourceChange(mgr, notices.NoticesDir(cfg.HomeDir), held)
+			_ = RemoveEntry(cacheDir, entry.Tool)
+			continue
+		}
+
 		ar := ApplyResult{
 			Tool:       entry.Tool,
 			OldVersion: entry.ActiveVersion,
@@ -219,11 +233,12 @@ func applyUpdate(entry UpdateCheckEntry, installFn InstallFunc) error {
 
 // IsPendingEntry reports whether an update check entry should be processed by
 // auto-apply: not a self-update, has a resolved candidate version, no check
-// error, and the candidate differs from the currently active version.
+// error, not held back because of its source, and the candidate differs from
+// the currently active version.
 // All code paths that decide whether to act on a cache entry must call this
 // predicate so filter changes stay consistent across callers.
 func IsPendingEntry(e *UpdateCheckEntry) bool {
-	if IsSelfUpdate(e) {
+	if IsSelfUpdate(e) || e.HeldBack {
 		return false
 	}
 	return e.LatestWithinPin != "" && e.Error == "" && e.LatestWithinPin != e.ActiveVersion

@@ -38,6 +38,11 @@ var (
 
 	// ErrSuggestOnly is returned in suggest mode after printing instructions.
 	ErrSuggestOnly = errors.New("autoinstall: suggest mode, not installing")
+
+	// ErrUseInstalled is what Runner.BeforeInstall and Installer.Install return
+	// when nothing may be installed but the active version can run the command.
+	// Run then runs that version, and records no install.
+	ErrUseInstalled = errors.New("autoinstall: use the installed version")
 )
 
 // auditEntry is one line of the NDJSON audit log.
@@ -208,6 +213,11 @@ func (r *Runner) Run(ctx context.Context, command string, args []string, mode Mo
 
 		// If the declared version is already installed, exec directly.
 		if _, statErr := os.Stat(binaryPath); statErr == nil {
+			if r.BeforeDeclared != nil {
+				if err := r.BeforeDeclared(match.Recipe, version); err != nil {
+					return err
+				}
+			}
 			return r.execBinary(binaryPath, args)
 		}
 
@@ -217,6 +227,19 @@ func (r *Runner) Run(ctx context.Context, command string, args []string, mode Mo
 		// Nothing declared -- use the globally active version.
 		binaryPath := filepath.Join(r.cfg.CurrentDir, command)
 		return r.execBinary(binaryPath, args)
+	}
+
+	// Ask before anything is announced or prompted for: a question about an
+	// install that isn't going to happen has no right answer.
+	currentPath := filepath.Join(r.cfg.CurrentDir, command)
+	if r.BeforeInstall != nil {
+		err := r.BeforeInstall(ctx, match.Recipe, version)
+		if errors.Is(err, ErrUseInstalled) {
+			return r.execBinary(currentPath, args)
+		}
+		if err != nil {
+			return err
+		}
 	}
 
 	// The bounded elevation. It raises the mode and nothing else: the terminal
@@ -376,7 +399,11 @@ func (r *Runner) Run(ctx context.Context, command string, args []string, mode Mo
 	if r.Installer == nil {
 		return fmt.Errorf("autoinstall: Installer not configured")
 	}
-	if err := r.Installer.Install(ctx, match.Recipe, version); err != nil {
+	err = r.Installer.Install(ctx, match.Recipe, version)
+	if errors.Is(err, ErrUseInstalled) {
+		return r.execBinary(currentPath, args)
+	}
+	if err != nil {
 		return fmt.Errorf("autoinstall: install failed: %w", err)
 	}
 
@@ -395,8 +422,7 @@ func (r *Runner) Run(ctx context.Context, command string, args []string, mode Mo
 	writeAuditLog(r.cfg.HomeDir, match.Recipe, version, effectiveMode, effectiveOrigin, loweredBy)
 
 	// Exec the installed binary.
-	binaryPath := filepath.Join(r.cfg.CurrentDir, command)
-	return r.execBinary(binaryPath, args)
+	return r.execBinary(currentPath, args)
 }
 
 // elevate applies the bounded elevation: what mode is in force for this
