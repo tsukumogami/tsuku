@@ -29,6 +29,7 @@ type BootstrapResult struct {
 	RecipeEntries   int // Entries created from scanning recipes
 	CuratedEntries  int // Entries added from curated overrides (not already in queue)
 	HomebrewEntries int // Entries added from homebrew queue (not already in queue)
+	RefusedEntries  int // Entries left out because their name or source doesn't fit the registry's pattern
 	TotalEntries    int // Total entries in the output queue
 }
 
@@ -113,14 +114,33 @@ func Bootstrap(cfg BootstrapConfig) (*BootstrapResult, error) {
 	seen := make(map[string]bool)
 	var entries []QueueEntry
 
+	// refused logs an entry whose name or source doesn't fit. Its name counts
+	// as seen, so a later phase doesn't add it with another source.
+	refusedCount := 0
+	refused := func(e QueueEntry) bool {
+		err := e.CheckNames()
+		if err == nil {
+			return false
+		}
+		seen[e.Name] = true
+		refusedCount++
+		fmt.Fprintf(os.Stderr, "refused %q: %v\n", e.Name, err)
+		return true
+	}
+
 	// Phase 1: Scan recipes
+	recipeCount := 0
 	recipeEntries, err := scanRecipes(cfg.RecipesDir)
 	if err != nil {
 		return nil, fmt.Errorf("scan recipes: %w", err)
 	}
 	for _, e := range recipeEntries {
+		if refused(e) {
+			continue
+		}
 		seen[e.Name] = true
 		entries = append(entries, e)
+		recipeCount++
 	}
 
 	// Phase 2: Import curated overrides
@@ -130,7 +150,7 @@ func Bootstrap(cfg BootstrapConfig) (*BootstrapResult, error) {
 		return nil, fmt.Errorf("parse curated: %w", err)
 	}
 	for _, e := range curatedEntries {
-		if !seen[e.Name] {
+		if !seen[e.Name] && !refused(e) {
 			seen[e.Name] = true
 			entries = append(entries, e)
 			curatedCount++
@@ -144,7 +164,7 @@ func Bootstrap(cfg BootstrapConfig) (*BootstrapResult, error) {
 		return nil, fmt.Errorf("parse homebrew: %w", err)
 	}
 	for _, e := range homebrewEntries {
-		if !seen[e.Name] {
+		if !seen[e.Name] && !refused(e) {
 			seen[e.Name] = true
 			entries = append(entries, e)
 			homebrewCount++
@@ -171,9 +191,10 @@ func Bootstrap(cfg BootstrapConfig) (*BootstrapResult, error) {
 	}
 
 	return &BootstrapResult{
-		RecipeEntries:   len(recipeEntries),
+		RecipeEntries:   recipeCount,
 		CuratedEntries:  curatedCount,
 		HomebrewEntries: homebrewCount,
+		RefusedEntries:  refusedCount,
 		TotalEntries:    len(entries),
 	}, nil
 }

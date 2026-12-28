@@ -594,6 +594,7 @@ Exit codes:
   "curated_invalid": [
     {"package": "example-tool", "source": "homebrew:example-tool", "error": "404 Not Found"}
   ],
+  "names_refused": 0,
   "errors": []
 }
 ```

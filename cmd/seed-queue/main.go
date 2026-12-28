@@ -208,6 +208,11 @@ func execute(cfg *config) int {
 			continue
 		}
 
+		if err := entry.CheckNames(); err != nil {
+			summary.RefuseName(os.Stderr, entry.Name, err)
+			continue
+		}
+
 		if seed.IsCurated(*entry) {
 			summary.CuratedSkipped++
 			if err := curatedValidator.Validate(entry.Source); err != nil {
@@ -254,6 +259,11 @@ func execute(cfg *config) int {
 		}
 
 		newSource := rr.Selected.Builder + ":" + rr.Selected.Source
+		// The entry stays as it is, its date too, so the next run looks again.
+		if err := batch.CheckSource(newSource); err != nil {
+			summary.RefuseName(os.Stderr, entry.Name, err)
+			continue
+		}
 		selectionReason := rr.Selected.Metadata.SelectionReason
 
 		seed.ApplySelectionResult(entry, selectionReason)
@@ -332,6 +342,8 @@ func processHomebrew(ctx context.Context, cfg *config, queue *batch.UnifiedQueue
 		fmt.Fprintf(os.Stderr, "  homebrew: discovered %d candidates\n", len(packages))
 	}
 
+	packages = refuseUnfitNames(packages, "homebrew", summary)
+
 	// Track discovered names for trigger 3.
 	for _, p := range packages {
 		discoveredNames[p.Name] = "homebrew:" + p.Name
@@ -371,11 +383,6 @@ func processDiscoverer(ctx context.Context, cfg *config, sourceName string, disc
 		fmt.Fprintf(os.Stderr, "  %s: discovered %d candidates\n", sourceName, len(candidates))
 	}
 
-	// Track discovered names for trigger 3.
-	for _, c := range candidates {
-		discoveredNames[c.Name] = sourceName + ":" + c.Name
-	}
-
 	// Convert to seed.Package for filtering.
 	now := seedingRun.Format(time.RFC3339)
 	packages := make([]seed.Package, 0, len(candidates))
@@ -389,6 +396,12 @@ func processDiscoverer(ctx context.Context, cfg *config, sourceName string, disc
 			Status:  "pending",
 			AddedAt: now,
 		})
+	}
+	packages = refuseUnfitNames(packages, sourceName, summary)
+
+	// Track discovered names for trigger 3.
+	for _, p := range packages {
+		discoveredNames[p.Name] = p.Source
 	}
 
 	// Filter packages with existing recipes.
@@ -413,39 +426,55 @@ func processDiscoverer(ctx context.Context, cfg *config, sourceName string, disc
 	return nil
 }
 
+// refuseUnfitNames returns the packages whose name fits the registry's
+// pattern, and records the others in the summary.
+func refuseUnfitNames(packages []seed.Package, sourceName string, summary *seed.SeedingSummary) []seed.Package {
+	kept := make([]seed.Package, 0, len(packages))
+	for _, pkg := range packages {
+		if err := batch.CheckName(sourceName, pkg.Name); err != nil {
+			summary.RefuseName(os.Stderr, pkg.Name, err)
+			continue
+		}
+		kept = append(kept, pkg)
+	}
+	return kept
+}
+
 // mergeNewPackages disambiguates (if enabled) and merges new packages into
 // the unified queue. Returns the count of actually added entries.
 func mergeNewPackages(ctx context.Context, cfg *config, packages []seed.Package, sourceName string, queue *batch.UnifiedQueue, existingSources map[string]string, auditDir string, d *seed.Disambiguator, summary *seed.SeedingSummary, seedingRun time.Time) int {
 	var entries []batch.QueueEntry
 
-	if d != nil {
-		for _, pkg := range packages {
+	for _, pkg := range packages {
+		var rr *discover.ResolveResult
+		var selected *discover.DiscoveryResult
+		if d != nil {
 			if cfg.verbose {
 				fmt.Fprintf(os.Stderr, "  %s: disambiguating %s\n", sourceName, pkg.Name)
 			}
-
-			rr, err := d.Resolve(ctx, pkg.Name)
-			if err != nil {
-				if cfg.verbose {
-					fmt.Fprintf(os.Stderr, "  %s: disambiguation error for %s: %v\n", sourceName, pkg.Name, err)
-				}
-				entries = append(entries, seed.ToQueueEntry(pkg, nil))
-				continue
-			}
-			entries = append(entries, seed.ToQueueEntry(pkg, rr.Selected))
-
-			if rr.Selected != nil && !cfg.dryRun {
-				auditEntry := buildAuditEntry(pkg.Name, rr, existingSources, seedingRun)
-				if writeErr := seed.WriteAuditEntry(auditDir, auditEntry); writeErr != nil {
-					if cfg.verbose {
-						fmt.Fprintf(os.Stderr, "  %s: audit write error for %s: %v\n", sourceName, pkg.Name, writeErr)
-					}
-				}
+			var err error
+			rr, err = d.Resolve(ctx, pkg.Name)
+			if err == nil {
+				selected = rr.Selected
+			} else if cfg.verbose {
+				fmt.Fprintf(os.Stderr, "  %s: disambiguation error for %s: %v\n", sourceName, pkg.Name, err)
 			}
 		}
-	} else {
-		for _, pkg := range packages {
-			entries = append(entries, seed.ToQueueEntry(pkg, nil))
+
+		entry := seed.ToQueueEntry(pkg, selected)
+		if err := entry.CheckNames(); err != nil {
+			summary.RefuseName(os.Stderr, pkg.Name, err)
+			continue
+		}
+		entries = append(entries, entry)
+
+		if selected != nil && !cfg.dryRun {
+			auditEntry := buildAuditEntry(pkg.Name, rr, existingSources, seedingRun)
+			if writeErr := seed.WriteAuditEntry(auditDir, auditEntry); writeErr != nil {
+				if cfg.verbose {
+					fmt.Fprintf(os.Stderr, "  %s: audit write error for %s: %v\n", sourceName, pkg.Name, writeErr)
+				}
+			}
 		}
 	}
 

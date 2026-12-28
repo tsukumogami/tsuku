@@ -2,6 +2,8 @@ package seed
 
 import (
 	"encoding/json"
+	"fmt"
+	"io"
 	"time"
 )
 
@@ -15,7 +17,24 @@ type SeedingSummary struct {
 	SourceChanges    []SourceChange   `json:"source_changes"`
 	CuratedSkipped   int              `json:"curated_skipped"`
 	CuratedInvalid   []CuratedInvalid `json:"curated_invalid"`
+	NamesRefused     int              `json:"names_refused"`
 	Errors           []string         `json:"errors"`
+
+	refused map[string]bool
+}
+
+// RefuseName records a package that is skipped because its name or source
+// doesn't fit the registry's pattern. Each name is logged and counted once.
+func (s *SeedingSummary) RefuseName(log io.Writer, name string, reason error) {
+	if s.refused[name] {
+		return
+	}
+	if s.refused == nil {
+		s.refused = make(map[string]bool)
+	}
+	s.refused[name] = true
+	s.NamesRefused++
+	_, _ = fmt.Fprintf(log, "refused %q: %v\n", name, reason)
 }
 
 // NewSeedingSummary returns a summary with all array fields initialized to
@@ -65,6 +84,7 @@ type SeedingRunEntry struct {
 	SourceChanges    []SourceChange   `json:"source_changes"`
 	CuratedSkipped   int              `json:"curated_skipped"`
 	CuratedInvalid   []CuratedInvalid `json:"curated_invalid"`
+	NamesRefused     int              `json:"names_refused"`
 	Errors           []string         `json:"errors"`
 }
 
@@ -101,6 +121,7 @@ func (s *SeedingSummary) ToRunEntry(runAt time.Time) SeedingRunEntry {
 		SourceChanges:    sourceChanges,
 		CuratedSkipped:   s.CuratedSkipped,
 		CuratedInvalid:   curatedInvalid,
+		NamesRefused:     s.NamesRefused,
 		Errors:           errors,
 	}
 }
