@@ -410,6 +410,9 @@ supported_libc = ["glibc"]
 unsupported_reason = "Depends on glibc-specific features not in musl"
 ```
 
+With `supported_os = []`, which leaves out every platform, the reason retires the
+recipe: tsuku refuses to install the tool and prints the reason.
+
 ## CI Validation
 
 CI automatically validates recipes for libc coverage:

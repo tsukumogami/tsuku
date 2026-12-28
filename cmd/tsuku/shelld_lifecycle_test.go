@@ -448,7 +448,9 @@ func TestShellDLifecycle_UpdateThenRollback(t *testing.T) {
 	if len(stale) == 0 {
 		t.Fatal("expected the old version's version-keyed fragments to read as stale")
 	}
-	h.mgr.ExecuteStaleCleanup(stale)
+	if err := h.mgr.ExecuteStaleCleanup(stale); err != nil {
+		t.Errorf("ExecuteStaleCleanup: %v", err)
+	}
 
 	h.assertFragmentsOnDisk(h.fragmentsFor(lifecycleV1))
 	h.assertShellSees(lifecycleV2, lifecycleV1)

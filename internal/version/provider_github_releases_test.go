@@ -29,6 +29,9 @@ type releaseStub struct {
 	releases [][]stubRelease
 	latest   string
 
+	// releasesFailFrom, when not 0, makes /releases answer 503 from that page on.
+	releasesFailFrom int
+
 	mu    sync.Mutex
 	calls map[string]int
 }
@@ -102,6 +105,10 @@ func (s *releaseStub) resolver(t *testing.T) *Resolver {
 				return
 			}
 			n := page(w, r, r.URL.Path, len(s.releases))
+			if s.releasesFailFrom != 0 && n >= s.releasesFailFrom {
+				http.Error(w, `{"message":"Service Unavailable"}`, http.StatusServiceUnavailable)
+				return
+			}
 			out := []release{}
 			if n >= 1 && n <= len(s.releases) {
 				for _, rel := range s.releases[n-1] {

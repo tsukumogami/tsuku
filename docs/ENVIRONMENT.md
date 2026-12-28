@@ -36,6 +36,8 @@ Timeout for HTTP API requests to version providers (GitHub, PyPI, crates.io, etc
 
 If tsuku can't read the value, it prints a warning and uses the default. A value below `1s` or above `10m` also gives a warning, and tsuku uses that bound instead.
 
+Whatever this is set to, tsuku gives GitHub and most other sources ten seconds to start their answer. After a 5xx or a timeout it asks most sources once more, unless the time set here has run out.
+
 ### TSUKU_VERSION_CACHE_TTL
 
 How long `tsuku versions` reuses a version list it has already fetched.

@@ -43,7 +43,7 @@ Feature: Update
 
       [[steps]]
       action = "download"
-      url = "https://example.com/movedtool-{version}"
+      url = "https://example.com/movedtool"
 
       [[steps]]
       action = "install_binaries"

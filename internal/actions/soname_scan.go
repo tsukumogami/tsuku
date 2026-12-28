@@ -143,8 +143,8 @@ func runSonameCompletenessScan(ctx *ExecutionContext, reporter progress.Reporter
 	// Resolve each auto-included recipe to (name, version) for the chain
 	// walk. Version comes from ctx.Dependencies.Runtime if available
 	// (the dep is already resolved as a transitive runtime dep of the
-	// declared graph), otherwise we glob $LibsDir/<name>-* for the highest
-	// installed version. An auto-included entry that resolves to neither
+	// declared graph), otherwise it is the highest version
+	// installed in $LibsDir. An auto-included entry that resolves to neither
 	// is skipped with a warning rather than emitted as a known-bad
 	// "-latest" path that does not exist on disk.
 	names := make([]string, 0, len(autoNames))
@@ -427,8 +427,8 @@ func isSystemSoname(platform sonameindex.Platform, soname string, systemSet map[
 // so the chain walk and the SONAME scan agree on which version of a dep
 // to pin into the emitted RPATH.
 //
-// Returns ("", false) when neither the executor's Runtime map nor a glob
-// over ctx.LibsDir/<name>-* yields a real version. Callers must NOT emit
+// Returns ("", false) when neither the executor's Runtime map nor the
+// libraries in ctx.LibsDir yield a real version. Callers must NOT emit
 // an RPATH for an unresolved entry — the historical "-latest" fallback
 // produced paths that did not exist on disk and broke binaries at
 // runtime ("cannot open shared object file").

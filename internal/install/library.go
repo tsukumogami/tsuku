@@ -48,10 +48,10 @@ type LibraryInstallOptions struct {
 // pattern.
 //
 // Library remove events (LibraryRemoved / LibraryRemoveFailed) are not
-// published from this file. No production code path mutates State.Libs
-// for a remove today; StateManager.RemoveLibraryVersion exists but is
-// only exercised by tests. When a library-remove flow lands, it should
-// emit those events from the same publish-after-state pattern.
+// published from this file. RemoveFailedLibrary removes a version too, but
+// as part of an installation that failed, which LibraryInstallFailed
+// reports. When a library-remove flow lands, it should emit those events
+// from the same publish-after-state pattern.
 func (m *Manager) InstallLibrary(ctx context.Context, name, version, workDir string, opts LibraryInstallOptions) (err error) {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -250,10 +250,10 @@ func swapIntoPlace(staging, dst string) error {
 //
 // It sits in the same parent as the final library directory so os.Rename stays
 // within one filesystem, and it is dot-prefixed so directory scans of
-// $TSUKU_HOME/libs can skip it. Four scans read that directory: ListLibraries
+// $TSUKU_HOME/libs can skip it. Three scans read that directory: ListLibraries
 // and collectLibraryPaths skip dot-prefixed entries explicitly, while
-// GetInstalledLibraryVersion and actions.discoverLibraryVersion match on a
-// "<name>-" prefix a dot-prefixed entry cannot satisfy.
+// InstalledLibraryVersions matches on a "<name>-" prefix a dot-prefixed entry
+// cannot satisfy.
 func (m *Manager) libStagingDir(name, version string) string {
 	return filepath.Join(m.config.LibsDir, fmt.Sprintf(".%s-%s.staging", name, version))
 }
@@ -268,28 +268,80 @@ func (m *Manager) IsLibraryInstalled(name, version string) bool {
 	return info.IsDir()
 }
 
-// GetInstalledLibraryVersion returns the installed version of a library if present
-// For Phase 1, we only support exact version matching
-// Returns empty string if not installed
+// GetInstalledLibraryVersion returns the version of a library that is
+// installed, or an empty string if there is none. With several versions it
+// returns the first one in the order of the folder names.
 func (m *Manager) GetInstalledLibraryVersion(name string) string {
-	// Check libs directory for any version of this library
-	libsDir := m.config.LibsDir
-	entries, err := os.ReadDir(libsDir)
-	if err != nil {
+	versions, err := InstalledLibraryVersions(m.config.LibsDir, m.state, name)
+	if err != nil || len(versions) == 0 {
 		return ""
 	}
+	return versions[0]
+}
 
-	prefix := name + "-"
-	for _, entry := range entries {
-		if entry.IsDir() && len(entry.Name()) > len(prefix) {
-			if entry.Name()[:len(prefix)] == prefix {
-				// Extract version from directory name
-				return entry.Name()[len(prefix):]
+// InstalledLibraryVersions returns the versions of a library that have a folder
+// in libsDir, in the order of the folder names. It returns the error of reading
+// libsDir.
+//
+// A folder is called <name>-<version>, and that can't be taken apart again:
+// zlib-ng-compat-2.3.2 is version 2.3.2 of zlib-ng-compat, but it also begins
+// with "zlib-". So every folder that begins with the name counts, except one
+// that the state gives to a library with a longer name. The state does that with
+// the library's own record, or with the stored plan of a tool that needs it:
+// libraries that are installed along with a tool are only in its plan.
+//
+// A folder without either counts, whatever else is recorded. That keeps a
+// library that was installed before the state recorded it, and one that the
+// running installation has just put there. It also means that a folder of a
+// library with a longer name is taken for this one while nothing in the state
+// names it, or if the state can't be read.
+func InstalledLibraryVersions(libsDir string, sm *StateManager, name string) ([]string, error) {
+	entries, err := os.ReadDir(libsDir)
+	if err != nil {
+		return nil, err
+	}
+
+	othersFolders := make(map[string]bool)
+	// An older tsuku could also record such a folder for the shorter name, so
+	// that record doesn't settle it.
+	claim := func(lib, version string) {
+		if strings.HasPrefix(lib, name+"-") {
+			othersFolders[lib+"-"+version] = true
+		}
+	}
+	if state, err := sm.loadWithoutLock(); err == nil {
+		for lib, versions := range state.Libs {
+			for version := range versions {
+				claim(lib, version)
+			}
+		}
+		for _, ts := range state.Installed {
+			for _, vs := range ts.Versions {
+				if vs.Plan != nil {
+					eachPlannedLibrary(vs.Plan.Dependencies, claim)
+				}
 			}
 		}
 	}
 
-	return ""
+	var versions []string
+	for _, entry := range entries {
+		version, ok := strings.CutPrefix(entry.Name(), name+"-")
+		if ok && version != "" && entry.IsDir() && !othersFolders[entry.Name()] {
+			versions = append(versions, version)
+		}
+	}
+	return versions, nil
+}
+
+// eachPlannedLibrary calls f for every library among a plan's dependencies.
+func eachPlannedLibrary(deps []PlanDependency, f func(name, version string)) {
+	for _, d := range deps {
+		if d.RecipeType == "library" {
+			f(d.Tool, d.Version)
+		}
+		eachPlannedLibrary(d.Dependencies, f)
+	}
 }
 
 // AddLibraryUsedBy adds a tool to the used_by list for an installed library
