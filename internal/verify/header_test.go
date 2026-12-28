@@ -770,7 +770,7 @@ func TestCategorizeELFError(t *testing.T) {
 		},
 		{
 			name:    "format error",
-			err:     &elf.FormatError{},
+			err:     contentError{&elf.FormatError{}},
 			wantCat: ErrCorrupted,
 		},
 		{
@@ -810,7 +810,7 @@ func TestCategorizeMachOError(t *testing.T) {
 		{"EOF", io.EOF, ErrTruncated},
 		{"not exist", os.ErrNotExist, ErrUnreadable},
 		{"permission", os.ErrPermission, ErrUnreadable},
-		{"format error", &macho.FormatError{}, ErrCorrupted},
+		{"format error", contentError{&macho.FormatError{}}, ErrCorrupted},
 		{"other error that names a load command", errors.New("cannot read load command"), ErrUnreadable},
 		{"generic error", errors.New("something else"), ErrUnreadable},
 	}

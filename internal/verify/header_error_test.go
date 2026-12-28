@@ -2,6 +2,7 @@ package verify
 
 import (
 	"bytes"
+	"compress/zlib"
 	"debug/elf"
 	"debug/macho"
 	"encoding/binary"
@@ -12,7 +13,10 @@ import (
 	"testing"
 )
 
-const testFatSliceOffset = 64
+const (
+	testELFSize        = 64
+	testFatSliceOffset = 64
+)
 
 // testELF returns the 64-byte header of a shared object with no sections.
 func testELF() []byte {
@@ -50,6 +54,36 @@ func testFat() []byte {
 	return b.Bytes()
 }
 
+// testCompressedELF returns an ELF file whose only section, the table of section
+// names, is compressed.
+func testCompressedELF(t *testing.T) []byte {
+	t.Helper()
+	names := []byte("\x00.shstrtab\x00")
+	section := new(bytes.Buffer)
+	le := binary.LittleEndian
+	_ = binary.Write(section, le, elf.Chdr64{
+		Type: uint32(elf.COMPRESS_ZLIB), Size: uint64(len(names)), Addralign: 1})
+	w := zlib.NewWriter(section)
+	if _, err := w.Write(names); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	content := testELF()
+	le.PutUint64(content[40:], uint64(len(content)+section.Len())) // section header offset
+	le.PutUint16(content[60:], 2)                                  // section count
+	le.PutUint16(content[62:], 1)                                  // section with the names
+	b := bytes.NewBuffer(content)
+	b.Write(section.Bytes())
+	_ = binary.Write(b, le, elf.Section64{})
+	_ = binary.Write(b, le, elf.Section64{
+		Name: 1, Type: uint32(elf.SHT_STRTAB), Flags: uint64(elf.SHF_COMPRESSED),
+		Off: testELFSize, Size: uint64(section.Len())})
+	return b.Bytes()
+}
+
 // headerCategory runs ValidateHeader on a file with the given content.
 func headerCategory(t *testing.T, content []byte) (ErrorCategory, error) {
 	t.Helper()
@@ -71,6 +105,7 @@ func TestValidateHeader_CutOff(t *testing.T) {
 		content []byte
 	}{
 		{"ELF", testELF()},
+		{"ELF with a compressed section", testCompressedELF(t)},
 		{"Mach-O", testMachO()},
 		{"universal binary", testFat()},
 	}
@@ -100,6 +135,8 @@ func TestValidateHeader_Corrupted(t *testing.T) {
 		{"ELF data encoding", with(testELF(), 5, 9)},
 		{"ELF version", with(testELF(), 6, 9)},
 		{"ELF section header offset", with(testELF(), 47, 0xff)},
+		// The compressed data starts after its 24-byte header and 2 bytes of zlib's.
+		{"ELF compressed section", with(testCompressedELF(t), testELFSize+26, 0xff)},
 		{"Mach-O command size", with(testMachO(), 36, 0xff)},
 		{"Mach-O command block", with(testMachO(), 20, 4)},
 		{"universal binary without images", with(testFat(), 4, 0, 0, 0, 0)},
@@ -148,6 +185,7 @@ func TestParse_ReadFails(t *testing.T) {
 		run     func(io.ReaderAt) *ValidationError
 	}{
 		{"ELF", testELF(), parseELF},
+		{"ELF with a compressed section", testCompressedELF(t), parseELF},
 		{"Mach-O", testMachO(), parseMachO},
 		{"universal binary", testFat(), parseFat},
 	}
@@ -163,6 +201,17 @@ func TestParse_ReadFails(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// A read of no bytes at the end of the content may return io.EOF, which a
+// bytes.Reader does. The parser ignores it and then rejects the content.
+func TestParse_EmptyReadAtEnd(t *testing.T) {
+	content := testMachO()[:32]
+	content[20] = 0 // the size of all commands, of which there is still one
+	_, err := parse(bytes.NewReader(content), macho.NewFile)
+	if got := categorizeMachOError("lib", err); got.Category != ErrCorrupted {
+		t.Errorf("Category = %v, want %v (%v)", got.Category, ErrCorrupted, err)
 	}
 }
 
