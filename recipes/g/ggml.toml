@@ -21,6 +21,12 @@ min_version = "2.38"
 action = "homebrew"
 formula = "ggml"
 
+# The BLAS and Vulkan backends need openblas and shaderc, which have no recipe.
+[[steps]]
+action = "run_command"
+command = "rm libexec/libggml-blas.so libexec/libggml-vulkan.so"
+description = "Remove the backends whose libraries are missing"
+
 # libexec holds one CPU backend for each processor generation. ggml looks for
 # them in Homebrew's own folder and beside the running program, so a tool that
 # uses ggml links them into its bin folder.

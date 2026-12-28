@@ -7,6 +7,14 @@ supported_os = ["linux"]
 supported_libc = ["glibc"]
 unsupported_reason = "The library comes from Homebrew's Linux package of GCC, which needs glibc"
 
+# The library needs glibc 2.38. Checked first, since the package is large.
+[[steps]]
+action = "require_system"
+command = "ldd"
+version_flag = "--version"
+version_regex = 'ldd \(.*\) ([0-9.]+)'
+min_version = "2.38"
+
 [[steps]]
 action = "homebrew"
 formula = "gcc"

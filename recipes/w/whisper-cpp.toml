@@ -5,6 +5,7 @@ homepage = "https://github.com/ggml-org/whisper.cpp"
 dependencies = ["ggml"]
 supported_libc = ["glibc"]
 unsupported_platforms = ["darwin/arm64", "darwin/amd64"]
+unsupported_reason = "The recipe has only been tried on Linux with glibc"
 
 # Homebrew renamed its package from whisper-cpp to whisper.cpp.
 [[steps]]
@@ -17,17 +18,17 @@ binaries = ["bin/whisper-cli", "bin/whisper-bench", "bin/whisper-quantize", "bin
 rpath = "$ORIGIN/../lib:{libs_dir}/ggml-{deps.ggml.version}/lib"
 
 # ggml finds its CPU backends beside the running program. They have to be of the
-# version the programs load, so it's read from the path set above. The BLAS and
-# Vulkan backends need libraries that ggml's recipe doesn't bring, so they stay out.
-# whisper-command, whisper-lsp, whisper-stream and whisper-talk-llama need SDL2.
+# version the programs load, so it's read from the path set above.
+# whisper-command, whisper-lsp, whisper-stream and whisper-talk-llama need SDL2,
+# and whisper-talk-llama needs libllama too.
 [[steps]]
 action = "run_command"
 command = '''
 set -e
 rm bin/whisper-command bin/whisper-lsp bin/whisper-stream bin/whisper-talk-llama
 ggml=$(grep -a -o 'libs/ggml-[^/:]*/lib' bin/whisper-cli | head -n 1 | cut -d/ -f2)
-for f in {libs_dir}/"$ggml"/libexec/libggml-cpu-*.so; do
-  test -f "$f"
+for f in "{libs_dir}/$ggml"/libexec/libggml-cpu-*.so; do
+  test -f "$f" || { echo "no CPU backend found in {libs_dir}/$ggml/libexec"; exit 1; }
   ln -s "../../../libs/$ggml/libexec/$(basename "$f")" bin/
 done
 '''
