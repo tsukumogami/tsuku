@@ -186,6 +186,24 @@ node_names() {
     '
 }
 
+# other_kind : succeeds when the first line of the diagram text on stdin is the name of another kind of
+# diagram than a graph, and nothing else. A gantt chart may have a milestone M1, a sequence diagram a
+# participant M1. Blank lines, comments, directives and front matter may come before. With any other
+# first line the diagram is read, so that no node is lost. awk reads all of the text: if it stopped
+# early, pipefail could report a match as a miss (#2901).
+other_kind() {
+    tr '\r' '\n' | awk '
+        first || /^[ \t]*(%%.*)?$/ { next }
+        /^---[ \t]*$/ { front = !front; next }
+        front { next }
+        {
+            first = 1
+            found = /^[ \t]*(sequenceDiagram|(state|class)Diagram(-v2)?|erDiagram|gantt|timeline|mindmap|journey|quadrantChart)[ \t]*$/
+        }
+        END { exit !found }
+    '
+}
+
 # Go through every mermaid block. The first one with I<number> or M<number> nodes is the issue
 # dependency diagram, which is validated; further ones are counted, and all other diagrams ignored.
 DEPENDENCY_DIAGRAM_CONTENT=""
@@ -214,7 +232,7 @@ current_block=""
 while IFS= read -r line; do
     if [[ "$line" == "$BLOCK_SEP "* ]]; then
         # End of block, process it
-        if [[ -n "$current_block" ]]; then
+        if [[ -n "$current_block" ]] && ! other_kind <<< "$current_block"; then
             block_nodes=$(node_names <<< "$current_block" | sort -u)
 
             # If this block has I<number> or M<number> nodes, it's an issue dependency diagram. Only

@@ -316,8 +316,9 @@ printf '%s\n' '| [#1: one](u/1) | None |' '| ^_Child: [DESIGN-c.md](DESIGN-c.md)
 expect "MM20, a finished child design" "MM20" --skip-status-check
 
 # nodes <name> <diagram line>... : I1, I2 and I3 are nodes of these lines, and the only issue nodes. The
-# first run shows by MM06 that none is missed, and the second by MM09 that there are no others. A
-# milestone node needs a class line of its own, or MM11 reports it.
+# first run shows by MM06 that none is missed, and by MM09 and MM11 that there are no others; the
+# second that all three are reported when the table lacks them. A milestone node needs a class line of
+# its own, or MM11 reports it.
 nodes() {
   local name="$1"; shift
   table 1 2 3
@@ -431,6 +432,20 @@ for awk in gawk mawk; do
   expect "names in the labels of another kind of diagram ($awk)" clean --skip-status-check
   text '## Context' '' '```mermaid' 'sequenceDiagram' '    A->>B: phase M1 starts' '```' '' "${ISSUES[@]}" "${LEGEND[@]}"
   expect "phase M1 starts, in a sequence diagram in a section before ($awk)" clean --skip-status-check
+
+  HINT="a diagram of another kind is taken for an issue diagram, or an issue diagram is skipped (#2924):"
+  first; also gantt '    M1 :milestone, m1, 2024-01-01, 0d'
+  expect "a milestone in a gantt chart ($awk)" clean --skip-status-check
+  first; also '' '---' 'title: M1' '---' '%%{init: {}}%%' '%% M1' $'  sequenceDiagram\r' '    M1->>A: hi'
+  expect "a sequence diagram with a participant M1, lines before its name ($awk)" clean --skip-status-check
+  first; also 'stateDiagram-v2' '    [*] --> M1' "    %% $FILLER"
+  expect "a long state diagram with a state M1 ($awk)" clean --skip-status-check
+  table 1 2
+  text '```mermaid' gantt '    I2 :milestone, m1, 2024-01-01, 0d' '```' '' "${ISSUES[@]}" "${LEGEND[@]}"
+  expect "issue 2 is only in a gantt chart in front ($awk)" "MM06" --skip-status-check
+  table 1
+  first; also 'gantt --> M2' '    class M2 done'
+  expect "a graph without its first line, with a node named gantt ($awk)" "MM08" --skip-status-check
 
   node_cases
 
