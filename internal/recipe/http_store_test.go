@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 )
@@ -368,5 +369,25 @@ func TestHTTPError_Messages(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A failed request names the file it was for. The address can hold a login, so
+// it only appears the way net/http prints it, without the password.
+func TestHTTPStore_FailedRequestNamesTheFile(t *testing.T) {
+	srv := httptest.NewServer(http.NotFoundHandler())
+	addr := strings.TrimPrefix(srv.URL, "http://")
+	srv.Close() // nothing listens there any more
+
+	store := NewHTTPStore(HTTPStoreConfig{BaseURL: "http://someone:hunter2@" + addr, CacheDir: t.TempDir()})
+	_, err := store.Get(t.Context(), "recipes/e/example.toml")
+	if err == nil {
+		t.Fatal("Get() succeeded without a server")
+	}
+	if !strings.HasPrefix(err.Error(), "fetching recipes/e/example.toml: ") {
+		t.Errorf("error = %q, want it to name the file first", err)
+	}
+	if strings.Contains(err.Error(), "hunter2") {
+		t.Errorf("error = %q, want it without the password", err)
 	}
 }

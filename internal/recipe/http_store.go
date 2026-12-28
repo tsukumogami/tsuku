@@ -144,12 +144,12 @@ func (s *HTTPStore) fetchAndCache(ctx context.Context, key string) ([]byte, erro
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
-		return nil, fmt.Errorf("creating request for %s: %w", url, err)
+		return nil, fmt.Errorf("creating request for %s: %w", key, err)
 	}
 
 	resp, err := s.client.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("fetching %s: %w", url, err)
+		return nil, fmt.Errorf("fetching %s: %w", key, err)
 	}
 	defer resp.Body.Close()
 
@@ -159,7 +159,7 @@ func (s *HTTPStore) fetchAndCache(ctx context.Context, key string) ([]byte, erro
 
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return nil, fmt.Errorf("reading response from %s: %w", url, err)
+		return nil, fmt.Errorf("reading response for %s: %w", key, err)
 	}
 
 	meta := s.cache.NewMeta(body)
@@ -182,7 +182,7 @@ func (s *HTTPStore) conditionalFetch(ctx context.Context, key string, meta *Cach
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
-		return nil, fmt.Errorf("creating request for %s: %w", url, err)
+		return nil, fmt.Errorf("creating request for %s: %w", key, err)
 	}
 
 	if meta.ETag != "" {
@@ -194,7 +194,7 @@ func (s *HTTPStore) conditionalFetch(ctx context.Context, key string, meta *Cach
 
 	resp, err := s.client.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("fetching %s: %w", url, err)
+		return nil, fmt.Errorf("fetching %s: %w", key, err)
 	}
 	defer resp.Body.Close()
 
@@ -225,7 +225,7 @@ func (s *HTTPStore) conditionalFetch(ctx context.Context, key string, meta *Cach
 
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return nil, fmt.Errorf("reading response from %s: %w", url, err)
+		return nil, fmt.Errorf("reading response for %s: %w", key, err)
 	}
 
 	newMeta := s.cache.NewMeta(body)
