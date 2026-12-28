@@ -255,6 +255,7 @@ in_both() {
 in_both "an arrow in a label" clean clean '    I1["old --> new"]' '    M2["a --- b"]'
 in_both "arrows in two labels on one line" clean clean '    I1["old --> new"]; M2["a --> b"]'
 in_both "an arrow in a label with other brackets in it" clean clean '    I1["f() --> {g}"]'
+in_both "an arrow in a label, quotes in pairs on every other line" clean clean '    %% see "x"' '    I1["old --> new"]' '    M2["c"]; I1["d"]'
 in_both "an arrow in a round and a curly label" clean clean '    I1("old --> new")' '    M2{"a --> b"}'
 
 in_both "a plain edge" MM03 MM04 '    I1 --> M2'
@@ -274,6 +275,10 @@ in_both "an edge between labels with their own kind of bracket and another" MM03
 in_both "an edge between round labels with a square bracket each" MM03 MM04 '    I1("f()[") --> M2("]g")'
 in_both "an edge from a flag with a bracket in its label" MM03 MM04 '    I1>"a {"] --> M2["} b"]'
 in_both "an edge with a bracket in its own label" MM03 MM04 '    I1 -- "x(" --> M2{")y"}'
+in_both "an edge after a label over two lines" MM03 MM04 '    I1["one' '    two ("] --> M2[") y"]'
+in_both "the same, with a second label that runs on" MM03 MM04 '    I1["one' '    two ("] --> M2[") y' '    z"]'
+in_both "an edge after a quote mark without a pair" MM03 MM04 '    I1[6" pipe]; I1["x ("] --> M2[") y"]'
+in_both "an edge between two labels with a quote mark in their text" MM03 MM04 '    I1[a("b] --> M2[c")d]'
 in_both "an arrow in a label with its own kind of bracket in it" MM03 MM04 '    I1("f() --> g")'
 in_both "an arrow in a label without quotes" MM03 MM04 '    I1[old --> new]'
 doc 'graph LR' '    subgraph Group["g"]' '    I1["old --> new"] --> M2' '    end' '    class I1,M2 done'
@@ -295,6 +300,8 @@ NODES=('    subgraph Group["g"]' '    I1["rename I3 --> I2"]' '    I2["two"]' ' 
 blocked_and_ready "an arrow between two issues in a label" MM17 clean "${NODES[@]}"
 blocked_and_ready "the same with an edge" clean MM18 "${NODES[@]}" '    I3 --> I2'
 blocked_and_ready "an edge to a node with another issue in its label" clean MM18 '    I3["three"]' '    I1 --> I2["see I3"]'
+blocked_and_ready "an edge after a label over two lines" clean MM18 '    I3["one' '    two ("]; I1 --> I2[") y"]'
+blocked_and_ready "an edge after a quote mark without a pair" clean MM18 '    I3[6" pipe]; I3["x ("]; I1 --> I2[") y"]'
 table 1
 
 echo "Blanks after a class name"
