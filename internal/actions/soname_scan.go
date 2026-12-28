@@ -427,8 +427,8 @@ func isSystemSoname(platform sonameindex.Platform, soname string, systemSet map[
 // so the chain walk and the SONAME scan agree on which version of a dep
 // to pin into the emitted RPATH.
 //
-// Returns ("", false) when neither the executor's Runtime map nor a glob
-// over ctx.LibsDir/<name>-* yields a real version. Callers must NOT emit
+// Returns ("", false) when neither the executor's Runtime map nor the
+// libraries in ctx.LibsDir yield a real version. Callers must NOT emit
 // an RPATH for an unresolved entry — the historical "-latest" fallback
 // produced paths that did not exist on disk and broke binaries at
 // runtime ("cannot open shared object file").
