@@ -312,6 +312,7 @@ func runProjectInstall(cmd *cobra.Command) {
 				ReqVersion:        resolveVersion,
 				VersionConstraint: constraint,
 				IsExplicit:        true,
+				MaySwitchSource:   true,
 				TelemetryClient:   telemetryClient,
 			})
 			if installErr != nil {
@@ -338,6 +339,7 @@ func runProjectInstall(cmd *cobra.Command) {
 				ReqVersion:        resolveVersion,
 				VersionConstraint: constraint,
 				IsExplicit:        true,
+				MaySwitchSource:   true,
 				TelemetryClient:   telemetryClient,
 			})
 			if err != nil {

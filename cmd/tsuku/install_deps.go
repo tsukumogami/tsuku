@@ -14,6 +14,7 @@ import (
 	"github.com/tsukumogami/tsuku/internal/progress"
 	"github.com/tsukumogami/tsuku/internal/recipe"
 	"github.com/tsukumogami/tsuku/internal/telemetry"
+	"github.com/tsukumogami/tsuku/internal/toolsource"
 	"github.com/tsukumogami/tsuku/internal/validate"
 )
 
@@ -27,6 +28,10 @@ type planRetrievalConfig struct {
 	DownloadCacheDir  string               // Directory for download cache (enables caching during Decompose)
 	RecipeLoader      actions.RecipeLoader // Recipe loader for dependency resolution (enables self-contained plans)
 	RequireEmbedded   bool                 // Require action dependencies to resolve from embedded registry
+
+	// CachedPlanFits reports whether a stored plan still belongs to the
+	// recipe. Nil accepts every plan.
+	CachedPlanFits func(*install.Plan) bool
 }
 
 // versionResolver abstracts version resolution for testing.
@@ -102,6 +107,12 @@ func getOrGeneratePlanWith(
 		// plan is regenerated instead.
 		if cachedPlan != nil && cachedPlan.StorageVersion < install.PlanStorageVersion {
 			reporter.Status("Cached plan predates the current storage format, regenerating...")
+			cachedPlan = nil
+		}
+		// The same version number can stand for another program once the
+		// recipe's source has changed.
+		if cachedPlan != nil && cfg.CachedPlanFits != nil && !cfg.CachedPlanFits(cachedPlan) {
+			reporter.Status("Cached plan comes from another source, regenerating...")
 			cachedPlan = nil
 		}
 		if err == nil && cachedPlan != nil {
@@ -202,6 +213,18 @@ type installArgs struct {
 	// the tool the user named: the dependency walk clears it on every
 	// sub-call. Nil means no notice is collected.
 	Notices *installNotices
+
+	// MaySwitchSource allows the install to replace a tool with the program
+	// from its recipe's new source. Only 'tsuku install' sets it, for the
+	// tools it was asked to install. Without it, an installed tool whose
+	// recipe names another source now is left alone and a *toolsource.Held is
+	// returned.
+	MaySwitchSource bool
+
+	// AsDependency marks a tool that is installed for another one. If its
+	// source changed, the installed version stays and the install of the other
+	// tool goes on.
+	AsDependency bool
 }
 
 // withInstallFlags applies the install command's package-level flags to a set
@@ -282,7 +305,13 @@ func installWithDependencies(ctx context.Context, args installArgs, visited map[
 
 	// Check if already installed BEFORE checking for circular dependencies
 	// This prevents false positives when multiple tools share a dependency
-	tools, _ := mgr.List()
+	//
+	// State that can't be read ends the install. Going on would treat every
+	// installed tool as new, and nothing would be compared with it.
+	tools, err := mgr.List()
+	if err != nil {
+		return err
+	}
 	isInstalled := false
 	for _, t := range tools {
 		if t.Name == toolName {
@@ -323,6 +352,25 @@ func installWithDependencies(ctx context.Context, args installArgs, visited map[
 		fmt.Fprintf(os.Stderr, "\nAvailable ecosystems: crates.io, rubygems, pypi, npm\n")
 		return err
 	}
+
+	// An update stops here when the recipe installs from another source than
+	// the active version came from. This comes before anything that warns or
+	// installs, so a stopped update leaves no trace of its own.
+	recorded, err := mgr.GetToolState(toolName)
+	if err != nil {
+		return fmt.Errorf("failed to read the state of %s: %w", toolName, err)
+	}
+	var installedState *install.ToolState // nil if there is nothing to replace
+	if isInstalled {
+		installedState = recorded
+	}
+	if !args.MaySwitchSource {
+		if held := toolsource.Check(ctx, toolName, installedState, r, versionConstraint); held != nil {
+			return stopAtSource(held, args)
+		}
+	}
+
+	change := toolsource.CompareRecipe(toolName, installedState, r)
 
 	// Validate the recipe before attempting installation
 	// This runs the same validation as `tsuku validate` to catch issues early
@@ -396,6 +444,9 @@ func installWithDependencies(ctx context.Context, args installArgs, visited map[
 			sub.Reinstall = false
 			// A dependency's notice is not shown; only the named tool's is.
 			sub.Notices = nil
+			// Nobody asked for the dependency by name.
+			sub.MaySwitchSource = false
+			sub.AsDependency = true
 			if err := installWithDependencies(ctx, sub, visited); err != nil {
 				return fmt.Errorf("failed to install dependency '%s': %w", dep, err)
 			}
@@ -438,6 +489,8 @@ func installWithDependencies(ctx context.Context, args installArgs, visited map[
 			// Same scoping as the install-time dependency loop above.
 			sub.Reinstall = false
 			sub.Notices = nil
+			sub.MaySwitchSource = false
+			sub.AsDependency = true
 			if err := installWithDependencies(ctx, sub, visited); err != nil {
 				return fmt.Errorf("failed to install runtime dependency '%s': %w", dep, err)
 			}
@@ -536,6 +589,12 @@ func installWithDependencies(ctx context.Context, args installArgs, visited map[
 		DownloadCacheDir:  cfg.DownloadCacheDir,
 		RecipeLoader:      loader,
 		RequireEmbedded:   installRequireEmbedded,
+		CachedPlanFits: func(cached *install.Plan) bool {
+			// The active version's own plan is replayed unless its source is
+			// known to be another one.
+			own := recorded != nil && cached.Version == recorded.ActiveVersion
+			return toolsource.PlanFits(cached, r) || own && change.Verdict != toolsource.Changed
+		},
 	}
 	plan, err := getOrGeneratePlan(globalCtx, exec, mgr.GetState(), planCfg, reporter)
 	if err != nil {
@@ -543,13 +602,32 @@ func installWithDependencies(ctx context.Context, args installArgs, visited map[
 		return err
 	}
 
-	// Short-circuit: if the resolved version is already installed, skip plan
-	// execution entirely. This avoids re-downloading and re-extracting tools
-	// that are already present (e.g., during idempotent `tsuku install -y`).
 	planVersion := plan.Version
 	if planVersion == "" {
 		planVersion = "dev"
 	}
+
+	// A recipe that learns its address from the version lookup can be compared
+	// only now, with its plan.
+	if change.Verdict == toolsource.Deferred {
+		change = toolsource.ComparePlan(toolName, installedState, executor.ToStoragePlan(plan))
+	}
+	if change.Stops() && planVersion != change.Installed && !args.MaySwitchSource {
+		return stopAtSource(toolsource.Hold(ctx, change, r, toolsource.Constraint(installedState, versionConstraint)), args)
+	}
+	if change.Stops() && args.MaySwitchSource {
+		switched, again := switchSource(ctx, cfg, mgr, change, planVersion, r, args)
+		if switched {
+			setInstalledInIndex(toolName, true)
+			return nil
+		}
+		reinstall = reinstall || again
+	}
+
+	// Short-circuit: if the resolved version is already installed, skip plan
+	// execution entirely. This avoids re-downloading and re-extracting tools
+	// that are already present (e.g., during idempotent `tsuku install -y`).
+	//
 	// A hidden entry is deliberately not short-circuited on. Its payload is on
 	// disk but it has no symlinks, so reporting "already installed" would leave
 	// the user without the command they just asked for. CheckAndExposeHidden

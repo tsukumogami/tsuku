@@ -63,6 +63,17 @@ func (m *Manager) SetInstallDependencies(name string, deps []string) error {
 	})
 }
 
+// SetRequested records the constraint a version was asked for with. A version
+// the tool doesn't have is left out.
+func (m *Manager) SetRequested(name, version, requested string) error {
+	return m.state.UpdateTool(name, func(ts *ToolState) {
+		if vs, ok := ts.Versions[version]; ok {
+			vs.Requested = requested
+			ts.Versions[version] = vs
+		}
+	})
+}
+
 // SetRuntimeDependencies overwrites ts.RuntimeDependencies with deps.
 func (m *Manager) SetRuntimeDependencies(name string, deps []string) error {
 	return m.state.UpdateTool(name, func(ts *ToolState) {

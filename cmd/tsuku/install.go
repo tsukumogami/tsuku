@@ -197,6 +197,7 @@ Exit codes for project install:
 			if err := runInstall(installevents.WithSource(globalCtx, installevents.SourceManual), installArgs{
 				Tool:            toolName,
 				IsExplicit:      true,
+				MaySwitchSource: true,
 				TelemetryClient: telemetryClient,
 			}); err != nil {
 				handleInstallError(err)
@@ -305,6 +306,7 @@ Exit codes for project install:
 					ReqVersion:        resolveVersion,
 					VersionConstraint: versionConstraint,
 					IsExplicit:        true,
+					MaySwitchSource:   true,
 					TelemetryClient:   telemetryClient,
 					Notices:           notices,
 				}); err != nil {
@@ -407,6 +409,7 @@ Exit codes for project install:
 				ReqVersion:        resolveVersion,
 				VersionConstraint: versionConstraint,
 				IsExplicit:        true,
+				MaySwitchSource:   true,
 				TelemetryClient:   telemetryClient,
 				Notices:           notices,
 			}); err != nil {
@@ -551,6 +554,7 @@ func runRecipeBasedInstall(recipePath, toolName string) error {
 	if err := runInstall(installevents.WithSource(globalCtx, installevents.SourceManual), installArgs{
 		Tool:            toolName,
 		IsExplicit:      true,
+		MaySwitchSource: true,
 		TelemetryClient: telemetryClient,
 	}); err != nil {
 		return err
@@ -757,6 +761,7 @@ func tryDiscoveryFallback(toolName string) *discover.DiscoveryResult {
 	if err := runInstall(installevents.WithSource(globalCtx, installevents.SourceManual), installArgs{
 		Tool:            toolName,
 		IsExplicit:      true,
+		MaySwitchSource: true,
 		TelemetryClient: telemetryClient,
 	}); err != nil {
 		handleInstallError(err)

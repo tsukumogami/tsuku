@@ -798,7 +798,7 @@ plus the anchor the paragraph below the table explains:
 | Mode-lowering gates | `internal/autoinstall/run.go` | `lowerMode` | `lowerMode` | 1 | Writes confirm at the first entry in `modeGates` that fires |
 | Terminal check | `internal/autoinstall/run.go` | `Run` | `ModeConfirm` | 1 | Reads the mode; returns before the dispatch without reaching an install or an exec |
 | Elevation disclosure | `internal/autoinstall/run.go` | `Run` | `ModeSuggest` | 1 | Reads the mode, to skip the one dispatch that installs nothing |
-| Already-installed fast path | `internal/autoinstall/run.go` | `Run` | `execBinary` | 2 | Returns before the dispatch, having reached an exec: the declared version already installed, and the globally active one |
+| Already-installed fast path | `internal/autoinstall/run.go` | `Run` | `execBinary` | 3 | Returns before the dispatch, having reached an exec: the declared version already installed, the globally active one, and the active one kept because the recipe's source changed |
 
 **What the Anchor column is for, and why the table cannot do without one.**
 Three rows are anchored at `Run`, so file and function together do not identify
@@ -810,15 +810,32 @@ where the row sits inside `Run`. Two rows can share a function; no two share an
 anchor, which is what makes a row findable.
 
 **And Points, because an anchor cannot tell two points apart.** The fast path
-is two returns and one row — the declared version already installed, and the
-globally active one — and a row that says only "`execBinary` appears here"
-would be satisfied by a third return nobody recorded. It is the same hole one
+is three returns and one row — the declared version already installed, the
+globally active one, and the active one kept because the recipe's source
+changed — and a row that says only "`execBinary` appears here"
+would be satisfied by a fourth return nobody recorded. It is the same hole one
 step along from the last: a new branch turning on `ModeConfirm` would be
 attributed to the terminal check and vanish. So the row says how many points
 share its anchor, and a point added or removed fails rather than being absorbed.
 The count is over the points the row *accounts for*, so a row that is a whole
 function counts the calls to it and not what its body does — an edit inside
 `elevate` is not a new site.
+
+**The third exec point needs no consent, because it installs nothing.** The
+consent question is about an install. Here no program is downloaded or
+installed: `Run` starts what is already on the machine, as it does for the
+globally active version. The root guard still comes first. The path is the
+directory of active commands joined with the command's name, the same as for the
+globally active version. The version from the project's file is compared with the
+active one, and it can narrow the lookup of what the recipe offers, but it's
+never part of that path. That is the difference from the first point, where the
+declared version goes into the path, as "Security Considerations" describes. The
+point is reached only if the active version fits what the project declares, or
+was installed for the same channel, and only if the command is in that directory
+and in the active version's stored list of commands. A version stored without
+such a list can't show whose command it is, so there it's enough that the
+command exists. If the active version can't be used, the run ends and starts
+nothing.
 
 **This table is machine-read too.** `lint_derivation_test.go` at the repository
 root finds it by the bold sentence above it, reads the columns by their

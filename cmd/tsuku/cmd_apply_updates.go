@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"os"
 
 	"github.com/spf13/cobra"
@@ -9,6 +10,7 @@ import (
 	"github.com/tsukumogami/tsuku/internal/installevents"
 	"github.com/tsukumogami/tsuku/internal/notices"
 	"github.com/tsukumogami/tsuku/internal/progress"
+	"github.com/tsukumogami/tsuku/internal/toolsource"
 	"github.com/tsukumogami/tsuku/internal/updates"
 	"github.com/tsukumogami/tsuku/internal/userconfig"
 )
@@ -42,10 +44,23 @@ var applyUpdatesCmd = &cobra.Command{
 		// installevents.SourceFromContext.
 		ctx := installevents.WithSource(globalCtx, installevents.SourceAuto)
 
+		mgr := install.New(cfg)
 		installFn, flushNotices := autoApplyInstaller(
-			install.New(cfg),
+			mgr,
 			notices.NoticesDir(cfg.HomeDir),
-			func(args installArgs) error { return runInstallWithReporter(ctx, args) },
+			func(args installArgs) error {
+				// As in 'tsuku update': the recipe comes from the source the
+				// tool was installed from, not from the first one that has
+				// the name.
+				state, err := mgr.GetState().Load()
+				if err != nil {
+					return err
+				}
+				if r, err := loadRecipeForTool(ctx, args.Tool, state, cfg); err == nil && r != nil {
+					loader.CacheRecipe(args.Tool, r)
+				}
+				return runInstallWithReporter(ctx, args)
+			},
 		)
 
 		updates.MaybeAutoApply(cfg, userCfg, nil, installFn, nil)
@@ -82,9 +97,8 @@ func autoApplyInstaller(
 
 	installFn := func(toolName, version, constraint string) error {
 		reporter := progress.NewInboxReporter(toolName, noticesDir)
-		reporters = append(reporters, reporter)
 
-		return updateWithCleanup(mgr, toolName, reporter.Warn, func() error {
+		err := updateWithCleanup(mgr, toolName, reporter.Warn, func() error {
 			return runInstall(installArgs{
 				Tool:              toolName,
 				ReqVersion:        version,
@@ -92,6 +106,13 @@ func autoApplyInstaller(
 				Reporter:          reporter,
 			})
 		})
+		// MaybeAutoApply writes the notice for a tool whose source changed. A
+		// warning collected on the way there would overwrite it.
+		var held *toolsource.Held
+		if !errors.As(err, &held) {
+			reporters = append(reporters, reporter)
+		}
+		return err
 	}
 
 	// Stopping the reporters is deferred until MaybeAutoApply has written its
