@@ -1,6 +1,6 @@
 [package]
 name = "tsuku-llm"
-version = "0.16.6-dev"
+version = "0.16.7-dev"
 edition = "2021"
 description = "Local LLM inference addon for tsuku"
 license = "MIT"

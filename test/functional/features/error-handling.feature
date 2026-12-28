@@ -13,6 +13,7 @@ Feature: Error handling
     When I run "tsuku install ''"
     Then the exit code is 3
 
+  @critical
   Scenario: Install with path traversal in tool name
     When I run "tsuku install ../etc/passwd"
     Then the exit code is 3
