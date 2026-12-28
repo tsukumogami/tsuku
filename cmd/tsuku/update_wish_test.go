@@ -98,6 +98,26 @@ func TestUpdate_KeepsTheVersionAskedFor(t *testing.T) {
 	}
 }
 
+// The dry run has to name the version the update would install.
+func TestUpdateDryRun_KeepsTheVersionAskedFor(t *testing.T) {
+	origDryRun := updateDryRun
+	t.Cleanup(func() { updateDryRun = origDryRun })
+	updateDryRun = true
+	for _, all := range []bool{false, true} {
+		b := newBgUpdate(t)
+		noNetwork(t)
+		b.installedAs("0.59", "0.60")
+		loader.CacheRecipe(bgTool, bgRecipe(bgSource))
+		var args []string
+		if !all {
+			args = []string{bgTool}
+		}
+		if got := b.update(all, args...); !strings.Contains(got.stdout, "Would install: "+bgTool+"@0.60\n") {
+			t.Errorf("all %v: want version 0.60 in:\n%s%s", all, got.stdout, got.stderr)
+		}
+	}
+}
+
 func TestUpdate_WithoutAWishRecordsNone(t *testing.T) {
 	b := newBgUpdate(t)
 	loader.CacheRecipe(bgTool, bgRecipe(bgSource))

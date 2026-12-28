@@ -477,8 +477,8 @@ but forgot the request, so the next update went to the newest one. A request los
 that way doesn't come back by itself; `tsuku install fzf@0.60 --reinstall` sets it
 again.
 
-When a version can't be looked up, install and update stop with the reason and
-change nothing. Up to v0.17.0 they could install a version called `dev` instead.
+When a version can't be looked up, install and update stop with the reason, and the
+installed version stays. Up to v0.17.0 they could install a version called `dev` instead.
 `tsuku outdated` lists such a tool, and `tsuku update` replaces it, also when you
 had asked for an exact version.
 
