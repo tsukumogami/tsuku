@@ -166,6 +166,14 @@ func MaybeAutoApply(cfg *config.Config, userCfg *userconfig.Config, projectCfg *
 
 		applyErr := installFn(entry.Tool, entry.LatestWithinPin, entry.Requested)
 
+		// Before anything else the error may say: a comparison of sources that
+		// the cancellation cut short can't be trusted, and the next run makes it
+		// again.
+		if errors.Is(applyErr, ErrCanceled) {
+			reactivate(mgr, entry.Tool, previousVersion)
+			break
+		}
+
 		// The install stops before it changes the tool when the source changed
 		// since the entry was written, or when the recipe shows its source
 		// only in the plan. That's no failure, and there is nothing to roll
@@ -175,11 +183,6 @@ func MaybeAutoApply(cfg *config.Config, userCfg *userconfig.Config, projectCfg *
 			reportSourceChange(mgr, notices.NoticesDir(cfg.HomeDir), held)
 			_ = RemoveEntry(cacheDir, entry.Tool)
 			continue
-		}
-
-		if errors.Is(applyErr, ErrCanceled) {
-			reactivate(mgr, entry.Tool, previousVersion)
-			break
 		}
 
 		ar := ApplyResult{
@@ -231,7 +234,8 @@ func MaybeAutoApply(cfg *config.Config, userCfg *userconfig.Config, projectCfg *
 			}
 		}
 
-		// Remove consumed cache entry regardless of success/failure
+		// Remove consumed cache entry regardless of success/failure. A canceled
+		// run doesn't get here.
 		_ = RemoveEntry(cacheDir, entry.Tool)
 	}
 

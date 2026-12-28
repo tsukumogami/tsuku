@@ -41,10 +41,10 @@ func newEventBus(cfg *config.Config, tc *telemetry.Client) *installevents.Bus {
 // version is verified after that. A background update has no terminal to
 // correct itself on: another command run in between would tell the user that the
 // update was applied. So its success reaches the subscribers from finish, and
-// only if the installation succeeded. Everything else is passed on at once.
-//
-// Once a background run is canceled, its failures aren't passed on: they come
-// from the cancellation and not from the tool, which the next run tries again.
+// only if the installation succeeded. Everything else is passed on at once,
+// but for the failures of a canceled run: those are dropped. They are taken to
+// come from the cancellation and not from the tool, which the next run tries
+// again.
 func newInstallBus(ctx context.Context, cfg *config.Config, tc *telemetry.Client, tool string) (bus *installevents.Bus, finish func(error)) {
 	bus = newEventBus(cfg, tc)
 	if installevents.SourceFromContext(ctx) != installevents.SourceAuto {
