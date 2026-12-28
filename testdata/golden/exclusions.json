@@ -147,6 +147,12 @@
       "reason": "library recipes lack meaningful verification (no executable to run)"
     },
     {
+      "recipe": "lxc",
+      "platform": {"os": "darwin", "arch": "arm64"},
+      "issue": "https://github.com/tsukumogami/tsuku/issues/2799",
+      "reason": "stored 0.6.0 plans predate macOS support and can't be regenerated from the Homebrew recipe"
+    },
+    {
       "recipe": "zlib",
       "platform": {"os": "linux", "arch": "amd64"},
       "issue": "https://github.com/tsukumogami/tsuku/issues/518",
