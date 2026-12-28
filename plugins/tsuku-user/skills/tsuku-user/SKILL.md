@@ -138,7 +138,7 @@ installed already.
 | `tsuku verify <tool>` | Check binary integrity and deps | `--system-deps`, `--integrity` |
 | `tsuku doctor` | Environment health check | `--fix` |
 | `tsuku cache clear` | Clear download and version caches | `--downloads`, `--versions` |
-| `tsuku update-registry` | Refresh all cached recipes and rebuild the binary index | `--dry-run`, `--recipe` |
+| `tsuku update-registry` | Refresh the cached central registry recipes and each distributed registry's recipe list, and rebuild the binary index | `--dry-run`, `--recipe` |
 | `tsuku plan show <tool>` | Show the plan an installed tool was installed from | `--json` |
 | `tsuku plan export <tool>` | Write that plan to a file for `tsuku install --plan` | `-o` (`-` for stdout) |
 
