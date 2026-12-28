@@ -21,13 +21,14 @@ var retryPauses = []time.Duration{500 * time.Millisecond, time.Second}
 // variable so tests don't have to wait.
 var retryLimit = 15 * time.Second
 
-// retryTransport sends a GET again after a 5xx answer or a timeout, and returns
-// the last answer if none is better. retryLimit only cuts pauses and later
-// tries: the first try has the time it would have without this transport.
+// retryTransport sends a GET again after a 5xx answer or a timeout before the
+// answer starts, and returns the last answer if none is better. retryLimit only
+// cuts pauses and later tries: the first try has the time it would have without
+// this transport.
 //
 // Once a request has used up its tries, later requests are sent once, until one
-// gets through. A command that loads many recipes while the registry is down
-// would otherwise wait for each of them.
+// ends in anything but a 5xx answer or a timeout. A command that loads many
+// recipes while the registry is down would otherwise wait for each of them.
 type retryTransport struct {
 	next   http.RoundTripper
 	isDown atomic.Bool

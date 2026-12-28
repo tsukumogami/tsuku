@@ -1,6 +1,7 @@
 package recipe
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -71,5 +72,28 @@ func TestExpiredCopyIsUsedWhenEveryTryFails(t *testing.T) {
 	}
 	if *asked != 4 {
 		t.Errorf("asked %d times, want 1 for the file and 3 for the failure", *asked)
+	}
+}
+
+// Get takes no context, so the one given to SetContext has to end the wait
+// between two tries.
+func TestCancelingTheLoaderEndsTheWait(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	asked := make(chan struct{}, 3)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+		asked <- struct{}{}
+		cancel()
+	}))
+	t.Cleanup(srv.Close)
+	t.Setenv("TSUKU_REGISTRY_URL", srv.URL)
+	loader := NewLoader(NewCentralRegistryProvider(registry.New(t.TempDir())))
+	loader.SetContext(ctx)
+
+	if _, err := loader.Get("just", LoaderOptions{}); err == nil {
+		t.Error("Get() found a recipe, want the failed download")
+	}
+	if len(asked) != 1 {
+		t.Errorf("asked %d times, want no further try after the cancel", len(asked))
 	}
 }

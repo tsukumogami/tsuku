@@ -1,6 +1,7 @@
 package registry
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
@@ -63,6 +64,48 @@ func TestRetry_AfterATimeout(t *testing.T) {
 	}
 }
 
+// The limit isn't there for the first try, and it doesn't end with the answer's
+// header: a later try's file is still read to its end.
+func TestRetry_LimitLeavesTheFileAlone(t *testing.T) {
+	file := bytes.Repeat([]byte("0123456789abcdef"), 1<<17)
+	for _, tt := range []struct {
+		name  string
+		limit time.Duration
+		first func(w http.ResponseWriter)
+		asked int32
+	}{
+		{"a first try slower than the limit", 50 * time.Millisecond, func(w http.ResponseWriter) {
+			time.Sleep(200 * time.Millisecond)
+			_, _ = w.Write(file)
+		}, 1},
+		{"a large file on the second try", 10 * time.Second, func(w http.ResponseWriter) {
+			w.WriteHeader(http.StatusServiceUnavailable)
+		}, 2},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			setRetry(t, tt.limit, time.Millisecond)
+			url, asked := serve(t, func(n int32, w http.ResponseWriter, _ *http.Request) {
+				if n == 1 {
+					tt.first(w)
+					return
+				}
+				_, _ = w.Write(file)
+			})
+			resp, err := NewRegistryHTTPClient().Get(url)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer resp.Body.Close()
+			if data, err := io.ReadAll(resp.Body); err != nil || !bytes.Equal(data, file) {
+				t.Errorf("read %d bytes, error %v; want the whole file", len(data), err)
+			}
+			if asked.Load() != tt.asked {
+				t.Errorf("asked %d times, want %d", asked.Load(), tt.asked)
+			}
+		})
+	}
+}
+
 // The limit ends a later try that hangs, and leaves out a try that couldn't
 // start in time.
 func TestRetry_LimitOnTheWholeWait(t *testing.T) {
@@ -92,7 +135,11 @@ func TestRetry_LimitOnTheWholeWait(t *testing.T) {
 		url, asked := serve(t, func(_ int32, w http.ResponseWriter, _ *http.Request) {
 			w.WriteHeader(http.StatusServiceUnavailable)
 		})
+		start := time.Now()
 		resp, err := NewRegistryHTTPClient().Get(url)
+		if took := time.Since(start); took > 10*time.Second {
+			t.Errorf("took %v, want no pause", took)
+		}
 		if err != nil || resp.StatusCode != http.StatusServiceUnavailable || asked.Load() != 1 {
 			t.Fatalf("asked %d times, answer %v, error %v; want the first 503", asked.Load(), resp, err)
 		}

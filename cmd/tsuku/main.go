@@ -197,6 +197,7 @@ func main() {
 	// Set up cancellable context with signal handling
 	globalCtx, globalCancel = context.WithCancel(context.Background())
 	defer globalCancel()
+	loader.SetContext(globalCtx)
 
 	// Set up signal handling for graceful cancellation
 	sigChan := make(chan os.Signal, 1)
