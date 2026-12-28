@@ -32,6 +32,8 @@ type StepBackResult struct {
 	Removed bool   // whether the failed version was removed
 }
 
+var errOtherVersionActive = errors.New("another command changed the active version in the meantime")
+
 // SnapshotTool records the tool before an installation changes it. before is
 // its recorded state, nil if it has none. The caller passes it because it may
 // have written to the state itself since then.
@@ -48,6 +50,18 @@ func (m *Manager) SnapshotTool(name string, before *ToolState) *ToolSnapshot {
 		outside: make(map[string]savedPath),
 	}
 	if before == nil {
+		return s
+	}
+
+	// The links and files read below have to be those of the version that
+	// before names.
+	state, err := m.state.Load()
+	if err != nil {
+		s.err = fmt.Errorf("failed to load state: %w", err)
+		return s
+	}
+	if activeVersionOf(state.Installed[name]) != activeVersionOf(*before) {
+		s.err = errOtherVersionActive
 		return s
 	}
 
@@ -133,7 +147,7 @@ func (s *ToolSnapshot) StepBack(version string) (StepBackResult, error) {
 	}
 	now := state.Installed[s.name]
 	if active := activeVersionOf(now); active != version {
-		return StepBackResult{Active: active}, errors.New("another command changed the active version in the meantime")
+		return StepBackResult{Active: active}, errOtherVersionActive
 	}
 	if _, err := os.Stat(s.m.config.ToolDir(s.name, old)); err != nil {
 		return stays, err
@@ -162,7 +176,6 @@ func (s *ToolSnapshot) StepBack(version string) (StepBackResult, error) {
 		s.m.getReporter().Warn("could not remove %s %s: %v", s.name, version, err)
 		return result, nil
 	}
-	s.m.rebuildShellCachesForTool(s.name, shells)
 	result.Removed = true
 	return result, nil
 }

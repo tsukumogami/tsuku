@@ -10,6 +10,8 @@ import (
 
 func TestStopWhenCanceled(t *testing.T) {
 	failure := errors.New("signal: killed")
+	steppedBack := &failedVerification{err: failure}
+	stuck := &failedVerification{err: failure, stepBackErr: errors.New("disk full")}
 	for _, tc := range []struct {
 		name                  string
 		before, during        bool
@@ -20,6 +22,8 @@ func TestStopWhenCanceled(t *testing.T) {
 		{name: "failure", err: failure, wantStart: true},
 		{name: "canceled before", before: true, wantCancel: true},
 		{name: "failure of a canceled install", during: true, err: failure, wantStart: true, wantCancel: true},
+		{name: "back at the old version", during: true, err: steppedBack, wantStart: true, wantCancel: true},
+		{name: "going back failed", during: true, err: stuck, wantStart: true},
 		{name: "success all the same", during: true, wantStart: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

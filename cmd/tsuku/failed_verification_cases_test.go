@@ -10,7 +10,10 @@ import (
 
 	"github.com/tsukumogami/tsuku/internal/install"
 	"github.com/tsukumogami/tsuku/internal/installevents"
+	"github.com/tsukumogami/tsuku/internal/notices"
+	"github.com/tsukumogami/tsuku/internal/progress"
 	"github.com/tsukumogami/tsuku/internal/recipe"
+	"github.com/tsukumogami/tsuku/internal/telemetry"
 )
 
 func madeupRecipe(verify string, steps ...recipe.Step) *recipe.Recipe {
@@ -143,6 +146,21 @@ func TestFailedVerification_NothingToGoBackTo(t *testing.T) {
 	}
 }
 
+// cancelOnceThereIs cancels the run as soon as the file exists.
+func (b *bgUpdate) cancelOnceThereIs(file string) {
+	ctx, cancel := context.WithCancel(globalCtx)
+	b.t.Cleanup(cancel)
+	globalCtx = ctx
+	go func() {
+		for ctx.Err() == nil {
+			if _, err := os.Stat(file); err == nil {
+				cancel()
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}()
+}
+
 // The run is canceled while the new version is being verified. It goes back
 // all the same, and the next run tries the update again.
 func TestFailedVerification_CanceledBackgroundRun(t *testing.T) {
@@ -151,17 +169,7 @@ func TestFailedVerification_CanceledBackgroundRun(t *testing.T) {
 	started := filepath.Join(b.cfg.HomeDir, "started")
 	loader.CacheRecipe(bgTool, madeupRecipe("touch "+started+"; sleep 1; false"))
 
-	ctx, cancel := context.WithCancel(globalCtx)
-	defer cancel()
-	globalCtx = ctx
-	go func() {
-		for ctx.Err() == nil {
-			if _, err := os.Stat(started); err == nil {
-				cancel()
-			}
-			time.Sleep(10 * time.Millisecond)
-		}
-	}()
+	b.cancelOnceThereIs(started)
 	b.applyUpdates()
 	if _, err := os.Stat(started); err != nil {
 		t.Fatalf("the verification never started: %v", err)
@@ -201,5 +209,260 @@ func TestAlreadyInstalled_NamesTheActiveVersion(t *testing.T) {
 	b.wantAll("update", got.stderr, "madeup dev is installed, but 1.0.0 is active", "tsuku activate madeup dev")
 	if strings.Contains(got.stderr, "already at the latest version") {
 		t.Errorf("update calls the older version the latest:\n%s", got.stderr)
+	}
+}
+
+// If going back fails in the background, the notice names the version that is
+// active then. A canceled run reports it too: the next one has nothing to update.
+func TestFailedVerification_BackgroundStepBackFails(t *testing.T) {
+	for name, canceled := range map[string]bool{"run goes on": false, "run is canceled": true} {
+		t.Run(name, func(t *testing.T) {
+			b := newBgUpdate(t)
+			const recorded = "share/completions/bash/" + bgTool
+			file := filepath.Join(b.cfg.HomeDir, recorded)
+			if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(file, []byte("completions of 1.0.0"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			b.addPending(bgTool, goodStep)
+			b.setToolState(func(ts *install.ToolState) {
+				vs := ts.Versions["1.0.0"]
+				vs.CleanupActions = []install.CleanupAction{{Action: "delete_file", Path: recorded}}
+				ts.Versions["1.0.0"] = vs
+			})
+			// A folder with something in it can't be replaced by the old file.
+			started := filepath.Join(b.cfg.HomeDir, "started")
+			loader.CacheRecipe(bgTool, madeupRecipe(
+				"rm "+file+"; mkdir -p "+file+"/in-the-way; touch "+started+"; sleep 1; false"))
+			if canceled {
+				b.cancelOnceThereIs(started)
+			}
+			b.applyUpdates()
+
+			if got := b.active(bgTool); got != "dev" {
+				t.Fatalf("active version = %s, want dev, since going back failed", got)
+			}
+			n := b.stored()
+			b.wantAll("the notice", n.Error, "dev is active now, because going back failed")
+			if n.ActiveVersion != "dev" {
+				t.Errorf("the notice names %q as active, want dev", n.ActiveVersion)
+			}
+		})
+	}
+}
+
+// A version that is on disk but not active stops an update. A background run
+// has to say so, or the tool would stay at the old version without a word.
+func TestAlreadyInstalled_BackgroundRunSaysWhyNothingChanged(t *testing.T) {
+	b := newBgUpdate(t)
+	loader.CacheRecipe(bgTool, madeupRecipe("true"))
+	if err := b.installByHand(installArgs{}); err != nil {
+		t.Fatal(err)
+	}
+	b.setToolState(func(ts *install.ToolState) { ts.ActiveVersion = "1.0.0" })
+	if err := notices.RemoveNotice(notices.NoticesDir(b.cfg.HomeDir), bgTool); err != nil {
+		t.Fatal(err)
+	}
+
+	b.run(goodStep, "true")
+	if got := b.active(bgTool); got != "1.0.0" {
+		t.Errorf("active version = %s, want 1.0.0", got)
+	}
+	b.wantAll("the next command", b.nextCommand(), "madeup dev is installed, but 1.0.0 is active", "tsuku activate madeup dev")
+}
+
+// A project uses its own version whichever one is active.
+func TestAlreadyInstalled_SilentForAProject(t *testing.T) {
+	b := newBgUpdate(t)
+	loader.CacheRecipe(bgTool, madeupRecipe("true"))
+	if err := b.installByHand(installArgs{}); err != nil {
+		t.Fatal(err)
+	}
+	b.setToolState(func(ts *install.ToolState) { ts.ActiveVersion = "1.0.0" })
+
+	for name, tc := range map[string]struct {
+		source installevents.Source
+		args   installArgs
+		want   bool
+	}{
+		"by hand":         {source: installevents.SourceManual, want: true},
+		"project install": {source: installevents.SourceManual, args: installArgs{PinnedByProject: true}},
+		"tsuku run":       {source: installevents.SourceProjectAuto},
+		"dependency":      {source: installevents.SourceManual, args: installArgs{AsDependency: true}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			reporter := progress.NewInboxReporter(bgTool, dir)
+			tc.args.Tool, tc.args.IsExplicit, tc.args.Reporter = bgTool, true, reporter
+			if err := installWithDependencies(installevents.WithSource(globalCtx, tc.source), tc.args, map[string]bool{}); err != nil {
+				t.Fatal(err)
+			}
+			reporter.Stop()
+			n, err := notices.ReadNotice(dir, bgTool)
+			if err != nil {
+				t.Fatal(err)
+			}
+			said := n != nil && strings.Contains(strings.Join(n.Messages, "\n"), "but 1.0.0 is active")
+			if said != tc.want {
+				t.Errorf("named the active version = %v, want %v (%+v)", said, tc.want, n)
+			}
+		})
+	}
+}
+
+func TestFailedVerification_InstallOfANamedVersion(t *testing.T) {
+	b := newBgUpdate(t)
+	b.setToolState(func(ts *install.ToolState) {
+		vs := ts.Versions["1.0.0"]
+		vs.Requested = "1"
+		ts.Versions["1.0.0"] = vs
+	})
+	r := madeupRecipe("echo wrong library; false")
+	// Takes a named version as it is, without a request.
+	r.Version = recipe.VersionSection{Source: "http_json", URL: "https://unused.invalid/", VersionPath: "version"}
+	loader.CacheRecipe(bgTool, r)
+
+	err := b.installByHand(installArgs{ReqVersion: "2.0.0", VersionConstraint: "2.0.0"})
+	b.wantError(err, "madeup 2.0.0 failed its verification and was removed; 1.0.0 is active again", "wrong library")
+	if ts := b.toolState(); ts.ActiveVersion != "1.0.0" || len(ts.Versions) != 1 || ts.Versions["1.0.0"].Requested != "1" {
+		t.Errorf("state = %+v, want only 1.0.0, active and with its own pin", ts)
+	}
+}
+
+func TestFailedVerification_NewDependenciesStay(t *testing.T) {
+	b := newBgUpdate(t)
+	const dep = "madeupdep"
+	loader.CacheRecipe(dep, &recipe.Recipe{
+		Metadata: recipe.MetadataSection{Name: dep, Binaries: []string{"bin/" + dep}},
+		Steps:    []recipe.Step{{Action: "run_command", Params: map[string]any{"command": stepFor(dep)}}},
+		Verify:   &recipe.VerifySection{Command: "true"},
+	})
+	r := madeupRecipe("false")
+	r.Metadata.Dependencies = []string{dep}
+	loader.CacheRecipe(bgTool, r)
+
+	b.wantError(b.installByHand(installArgs{}), "1.0.0 is active again")
+	if ts, err := install.New(b.cfg).GetToolState(dep); err != nil || ts == nil || ts.ActiveVersion != "dev" {
+		t.Errorf("state of the dependency = %+v, %v; want it installed", ts, err)
+	}
+	if _, err := os.Stat(b.cfg.ToolDir(dep, "dev")); err != nil {
+		t.Error(err)
+	}
+}
+
+// What is reported about an install that went back: a failure and a rollback,
+// and no success.
+func TestFailedVerification_ReportsAFailure(t *testing.T) {
+	b := newBgUpdate(t)
+	loader.CacheRecipe(bgTool, madeupRecipe("false"))
+	got := runCommandOutcome(t, func() error {
+		return b.installByHand(installArgs{TelemetryClient: telemetry.NewClientWithOptions("", 0, false, true)})
+	})
+	b.wantError(got.err, "1.0.0 is active again")
+
+	var outcomes []string
+	for _, line := range strings.Split(got.stderr, "\n") {
+		if strings.HasPrefix(line, "[telemetry]") {
+			outcomes = append(outcomes, line)
+		}
+	}
+	all := strings.Join(outcomes, "\n")
+	if len(outcomes) != 2 || !strings.Contains(all, "update_outcome_failure") || !strings.Contains(all, "update_outcome_rollback") {
+		t.Errorf("telemetry = %s, want one failure and one rollback", all)
+	}
+	if n := b.stored(); n.Error == "" || n.ActiveVersion != "1.0.0" || n.AttemptedVersion != "dev" {
+		t.Errorf("stored notice = %+v, want a failure with 1.0.0 active", n)
+	}
+}
+
+func TestFailedVerification_UpdateAllGoesOn(t *testing.T) {
+	b := newBgUpdate(t)
+	const other = "zother" // comes after bgTool
+	b.addPending(other, stepFor(other))
+	loader.CacheRecipe(bgTool, madeupRecipe("echo wrong library; false"))
+
+	got := runCommandOutcome(t, func() error {
+		runUpdateAll(updateCmd)
+		return nil
+	})
+	b.wantAll("update --all", got.stderr, "failed to update madeup", "1.0.0 is active again", "wrong library")
+	if got := b.active(bgTool); got != "1.0.0" {
+		t.Errorf("active version of the first tool = %s, want 1.0.0", got)
+	}
+	if got := b.active(other); got != "dev" {
+		t.Errorf("active version of the tool after it = %s, want dev", got)
+	}
+}
+
+func TestVerifyInstalled_UnreadableStateIsAFailure(t *testing.T) {
+	b := newBgUpdate(t)
+	if err := os.WriteFile(filepath.Join(b.cfg.HomeDir, "state.json"), []byte("{"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := verifyInstalled(madeupRecipe("true"), bgTool, b.cfg, install.New(b.cfg)); err == nil {
+		t.Error("verifyInstalled() found nothing wrong without being able to read the state")
+	}
+}
+
+// The verification looks at the version just installed. Another one on disk
+// must not decide about it.
+func TestFailedVerification_Library(t *testing.T) {
+	const lib = "madeuplib"
+	for name, tc := range map[string]struct {
+		oldFile, newFile string // what the version has as lib.so, if anything
+		fails            bool
+	}{
+		"new version broken": {newFile: "not a library", fails: true},
+		"old version broken": {oldFile: "not a library"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			// Several times, because a map has no fixed order.
+			for range 8 {
+				b := newBgUpdate(t)
+				mgr := install.New(b.cfg)
+				old := filepath.Join(mgr.LibDir(lib, "1.0"), "lib")
+				if err := os.MkdirAll(old, 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if tc.oldFile != "" {
+					if err := os.WriteFile(filepath.Join(old, "lib.so"), []byte(tc.oldFile), 0o644); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if err := mgr.GetState().UpdateLibrary(lib, "1.0", func(*install.LibraryVersionState) {}); err != nil {
+					t.Fatal(err)
+				}
+				step := "mkdir -p {install_dir}/lib"
+				if tc.newFile != "" {
+					step += " && printf '" + tc.newFile + "' > {install_dir}/lib/lib.so"
+				}
+				loader.CacheRecipe(lib, &recipe.Recipe{
+					Metadata: recipe.MetadataSection{Name: lib, Type: "library"},
+					Steps:    []recipe.Step{{Action: "run_command", Params: map[string]any{"command": step}}},
+					Version:  recipe.VersionSection{Source: "http_json", URL: "https://unused.invalid/", VersionPath: "version"},
+				})
+
+				err := installWithDependencies(installevents.WithSource(globalCtx, installevents.SourceManual), installArgs{
+					Tool: lib, ReqVersion: "2.0", VersionConstraint: "2.0", IsExplicit: true, Reporter: &countingReporter{},
+				}, map[string]bool{})
+				n := b.notice(notices.LibraryNoticePrefix + lib)
+				if tc.fails {
+					b.wantError(err, "library madeuplib 2.0 failed its verification and was removed")
+					if n == nil || n.Error == "" {
+						t.Errorf("stored notice = %+v, want the failure", n)
+					}
+				} else if err != nil || n == nil || n.Error != "" {
+					t.Errorf("install = %v with notice %+v, want a success", err, n)
+				}
+				if there := mgr.IsLibraryInstalled(lib, "2.0"); there == tc.fails {
+					t.Errorf("2.0 there = %v", there)
+				}
+				if !mgr.IsLibraryInstalled(lib, "1.0") {
+					t.Error("1.0 is gone")
+				}
+			}
+		})
 	}
 }

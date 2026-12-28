@@ -105,7 +105,7 @@ func TestRunUpdateCheck_TellsASourceChangeOnce(t *testing.T) {
 	if told() {
 		t.Error("the notice stayed after the source came back")
 	}
-	check(t, cfg, userCfg, requiring("third"))
+	check(t, cfg, userCfg, requiring("new"))
 	if !told() {
 		t.Error("the change wasn't told anew after it came back")
 	}
@@ -150,9 +150,6 @@ func TestMaybeAutoApply_HeldUpdate(t *testing.T) {
 	n, _ := notices.ReadNotice(notices.NoticesDir(cfg.HomeDir), notices.SourceNoticePrefix+"moved")
 	if n == nil || n.Kind != notices.KindSourceChanged || n.Error != "" {
 		t.Errorf("notice = %+v, want one about the source", n)
-	}
-	if n, _ := notices.ReadNotice(notices.NoticesDir(cfg.HomeDir), "moved"); n != nil {
-		t.Errorf("notice = %+v, want none about a failure", n)
 	}
 	if entry, _ := ReadEntry(cacheDir, "moved"); entry != nil {
 		t.Error("the entry stayed, so every run would try again")

@@ -189,7 +189,7 @@ func installLibrary(ctx context.Context, libName, reqVersion string, reinstall b
 	// Verify library installation (Tiers 1-3, skip Tier 4 integrity)
 	reporter.Status("Verifying library...")
 
-	if err := verifyInstalledLibrary(libName, cfg, mgr); err != nil {
+	if err := verifyInstalledLibrary(libName, version, cfg, mgr); err != nil {
 		return failedLibrary(mgr, libName, version, wasThere, err)
 	}
 
@@ -203,10 +203,17 @@ func installLibrary(ctx context.Context, libName, reqVersion string, reinstall b
 	return nil
 }
 
-func verifyInstalledLibrary(libName string, cfg *config.Config, mgr *install.Manager) error {
+// verifyInstalledLibrary checks the version just installed, whatever other
+// versions of the library there are.
+func verifyInstalledLibrary(libName, version string, cfg *config.Config, mgr *install.Manager) error {
 	state, err := mgr.GetState().Load()
 	if err != nil {
 		return fmt.Errorf("failed to load state for verification: %w", err)
+	}
+
+	installed, ok := state.Libs[libName][version]
+	if !ok {
+		return fmt.Errorf("library %s %s is not recorded as installed", libName, version)
 	}
 
 	verifyOpts := LibraryVerifyOptions{
@@ -214,7 +221,8 @@ func verifyInstalledLibrary(libName string, cfg *config.Config, mgr *install.Man
 		SkipDlopen:               true,  // Skip Tier 3 dlopen testing for post-install (may conflict with system libs)
 		SkipDependencyValidation: true,  // Skip Tier 2 dependency validation for post-install (may have false positives)
 	}
-	if err := verifyLibrary(libName, state, cfg, verifyOpts); err != nil {
+	versions := map[string]install.LibraryVersionState{version: installed}
+	if err := verifyTsukuManagedLibrary(libName, versions, state, cfg, verifyOpts); err != nil {
 		return fmt.Errorf("library verification failed: %w", err)
 	}
 	return nil

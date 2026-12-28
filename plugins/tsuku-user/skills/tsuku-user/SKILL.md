@@ -117,13 +117,15 @@ verification and was removed; 1.9.0 is active again: <reason>`. It keeps the new
 version if it was installed before this run or another tool uses it, and then prints
 the `tsuku remove` command for it. With nothing to go back to (a first install, or
 `--reinstall` of the active version) the unverified version stays installed and
-active, and the message says how to remove it. The exit code is 6. If the reason
-shows that the recipe's own check is wrong, retrying doesn't help: that tool can't
-be updated until the recipe is fixed, so report it.
+active, and the message says how to remove it. If going back itself fails, tsuku
+removes nothing and says which version is active now. The exit code is 6. If the
+reason shows that the recipe's own check is wrong, retrying doesn't help: that tool
+can't be updated until the recipe is fixed, so report it.
 
 `tsuku install <tool>@<version>` for a version that is already installed doesn't
 switch to it. If another version is active, tsuku says so and names the
-`tsuku activate` command.
+`tsuku activate` command. A background update that stops there says the same in a
+notice.
 
 **Generating a recipe**: `tsuku install <tool> --from <builder>` writes a recipe to
 `$TSUKU_HOME/recipes/<tool>.toml` and installs it. Running the same command again
@@ -148,11 +150,13 @@ don't print the warning.
 
 **Switching versions**: `activate` and `rollback` both re-point everything tsuku
 owns for that tool — the `$TSUKU_HOME/bin` symlinks and the shell integration.
-Rollback is one level deep and does not change the version pin, so auto-update
-may re-apply the update on the next cycle; pin with `tsuku install <tool>@<version>`
-to make it stick. A version whose recipe has since moved to another source isn't
-re-applied (see "When a recipe's source changes" below). Neither command downloads anything: the target version has to be
-installed already.
+Rollback is one level deep and does not change the version pin. The version you
+left stays installed, so auto-update doesn't switch back to it and only leaves a
+notice that it's installed but not active. A later release is applied as usual; pin
+with `tsuku install <tool>@<version>` to prevent that. If the recipe has since moved
+to another source, a later release from there isn't applied either (see "When a
+recipe's source changes" below). Neither command downloads anything: the target
+version has to be installed already.
 
 **Install output**: In a terminal, `tsuku install` shows a single in-place status line that updates throughout the full install — including dependency resolution, action execution, and verification — then replaces with a permanent success line when done. In CI or piped output (non-TTY), it prints one line when a tool starts installing, one line per verification step, and one line on completion. A binary tool with one dependency produces 4 permanent lines; tools with no dependencies produce 3. Errors, retries, and command output also appear as permanent lines. `--quiet` hides only part of the normal output: the progress and result lines above still appear.
 

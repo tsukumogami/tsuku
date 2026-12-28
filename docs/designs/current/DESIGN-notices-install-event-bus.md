@@ -958,8 +958,11 @@ A new version that fails its verification is taken back first:
 `install.ToolSnapshot` makes the version that was active before active again, with
 its commands, its record and the files it keeps outside its folder. Only then does
 it remove the new version, and only if this run installed it and no other tool
-uses it. If going back fails, nothing is removed. Without a version to go back to,
-the new one stays. The error and the event's `ActiveAfter` name the version that
+uses it. If going back fails, nothing is removed and the new version stays active.
+`MaybeAutoApply` doesn't try again with `Manager.Activate`, which restores links
+only. A canceled background run leaves no notice, with this one exception: the next
+run would find the new version active and have nothing to update. Without a version
+to go back to, the new one stays. The error and the event's `ActiveAfter` name the version that
 is active afterwards.
 
 ### Scope: libraries

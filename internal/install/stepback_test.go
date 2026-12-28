@@ -3,6 +3,7 @@ package install
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/tsukumogami/tsuku/internal/config"
@@ -224,6 +225,80 @@ func TestStepBack_FailureRemovesNothing(t *testing.T) {
 			ts := c.state("tool")
 			if _, ok := ts.Versions["2.0"]; !ok || ts.ActiveVersion != "2.0" {
 				t.Errorf("state = %+v, want 2.0 recorded and active", ts)
+			}
+		})
+	}
+}
+
+// The snapshot belongs to the version its caller saw. If another command has
+// switched since, the files on disk are no longer that version's.
+func TestStepBack_SnapshotOfAnotherVersion(t *testing.T) {
+	c := newStepBackCase(t)
+	before := c.state("tool")
+	c.update("tool", func(ts *ToolState) {
+		ts.Versions["1.5"] = VersionState{Binaries: []string{"bin/tool"}}
+		ts.ActiveVersion = "1.5"
+	})
+	c.write(c.cfg.CurrentSymlink("tool"), "wrapper of 1.5")
+	s := c.m.SnapshotTool("tool", before)
+	c.installNew()
+
+	got, err := s.StepBack("2.0")
+	if err == nil || got != (StepBackResult{Active: "2.0"}) {
+		t.Fatalf("StepBack() = %+v, %v; want an error with 2.0 active", got, err)
+	}
+	if ts := c.state("tool"); ts.ActiveVersion != "2.0" || len(ts.Versions) != 3 {
+		t.Errorf("state = %+v, want all three versions and 2.0 active", ts)
+	}
+}
+
+func TestStepBack_AnotherCommandSwitchedAfterTheInstall(t *testing.T) {
+	c := newStepBackCase(t)
+	s := c.snapshot()
+	c.installNew()
+	c.update("tool", func(ts *ToolState) { ts.ActiveVersion = "1.0" })
+
+	got, err := s.StepBack("2.0")
+	if err == nil || got != (StepBackResult{Active: "1.0"}) {
+		t.Fatalf("StepBack() = %+v, %v; want an error with 1.0 active", got, err)
+	}
+	if _, ok := c.state("tool").Versions["2.0"]; !ok {
+		t.Error("2.0 was removed")
+	}
+}
+
+// A new shell loads the cache, not the files it is made of.
+func TestStepBack_RebuildsTheShellCache(t *testing.T) {
+	for name, inUse := range map[string]bool{"the new version is removed": false, "the new version stays": true} {
+		t.Run(name, func(t *testing.T) {
+			c := newStepBackCase(t)
+			record := func(version string) {
+				fragment := "share/shell.d/tool@" + version + ".bash"
+				c.write(filepath.Join(c.cfg.HomeDir, fragment), "export TOOL="+version+"\n")
+				c.update("tool", func(ts *ToolState) {
+					vs := ts.Versions[version]
+					vs.CleanupActions = append(vs.CleanupActions, CleanupAction{Action: "delete_file", Path: fragment})
+					ts.Versions[version] = vs
+				})
+				c.m.rebuildShellCachesForTool("tool", nil)
+			}
+			cache := filepath.Join(c.cfg.HomeDir, "share/shell.d/.init-cache.bash")
+
+			record("1.0")
+			s := c.snapshot()
+			c.installNew()
+			record("2.0")
+			if got := c.read(cache); !strings.Contains(got, "TOOL=2.0") {
+				t.Fatalf("the cache before the step back is %q", got)
+			}
+			if inUse {
+				c.write(c.cfg.CurrentSymlink("other"), "PATH="+c.cfg.ToolDir("tool", "2.0")+"/bin:$PATH")
+			}
+			if _, err := s.StepBack("2.0"); err != nil {
+				t.Fatal(err)
+			}
+			if got := c.read(cache); !strings.Contains(got, "TOOL=1.0") || strings.Contains(got, "TOOL=2.0") {
+				t.Errorf("the cache after the step back is %q, want only 1.0's part", got)
 			}
 		})
 	}

@@ -28,7 +28,7 @@ func (e *failedVerification) Error() string {
 	outcome := fmt.Sprintf("%s %s failed its verification", e.tool, e.version)
 	switch {
 	case e.stepBackErr != nil:
-		outcome += fmt.Sprintf(" and going back failed (%v); %s is active now", e.stepBackErr, e.after.Active)
+		outcome += fmt.Sprintf("; %s is active now, because going back failed (%v)", e.after.Active, e.stepBackErr)
 	case e.after.Removed:
 		outcome += fmt.Sprintf(" and was removed; %s is active again", e.after.Active)
 	case e.after.Active != e.version:

@@ -677,8 +677,11 @@ func installWithDependencies(ctx context.Context, args installArgs, visited map[
 	// suppresses security prompts, and `--fresh` only regenerates the plan.
 	if mgr.IsVersionInstalled(toolName, planVersion) && !isHiddenTool(mgr, toolName) && !reinstall {
 		reporter.Status(fmt.Sprintf("%s@%s is already installed", toolName, planVersion))
-		if active := activeVersion(mgr, toolName); active != "" && active != planVersion && !args.PinnedByProject &&
-			!args.AsDependency && installevents.SourceFromContext(ctx) == installevents.SourceManual {
+		// Not for a project, which uses its own version whichever is active, nor
+		// for a dependency. A background update does say it, in a notice: it is
+		// the reason why the update changes nothing.
+		forProject := args.PinnedByProject || installevents.SourceFromContext(ctx) == installevents.SourceProjectAuto
+		if active := activeVersion(mgr, toolName); active != "" && active != planVersion && !forProject && !args.AsDependency {
 			reporter.Warn("%s %s is installed, but %s is active. 'tsuku activate %s %s' switches to it.",
 				toolName, planVersion, active, toolName, planVersion)
 			if args.Inactive != nil {

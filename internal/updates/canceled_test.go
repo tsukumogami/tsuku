@@ -12,18 +12,22 @@ import (
 	"github.com/tsukumogami/tsuku/internal/toolsource"
 )
 
-// Whatever else the error of a canceled install says, nothing is stored, the
-// previous version is active and the entry stays.
+// Whatever else the error of a canceled install says, nothing is stored and the
+// entry stays. The active version is the one the install left: only the install
+// can bring an earlier one back with everything that belongs to it.
 func TestMaybeAutoApply_CanceledInstall(t *testing.T) {
-	for name, installFn := range map[string]func(*install.Manager) InstallFunc{
+	for name, tc := range map[string]struct {
+		install func(*install.Manager) InstallFunc
+		active  string
+	}{
 		// The recipe couldn't be fetched any more, and another one with the
 		// same name was compared.
-		"source seems changed": func(*install.Manager) InstallFunc {
+		"source seems changed": {active: "1.0.0", install: func(*install.Manager) InstallFunc {
 			return func(string, string, string) error {
 				return fmt.Errorf("%w: %w", ErrCanceled, &toolsource.Held{Comparison: toolsource.Comparison{Verdict: toolsource.Changed, Tool: "moved"}})
 			}
-		},
-		"new version already active": func(mgr *install.Manager) InstallFunc {
+		}},
+		"new version left active": {active: "2.0.0", install: func(mgr *install.Manager) InstallFunc {
 			return func(tool, version, _ string) error {
 				err := mgr.GetState().UpdateTool(tool, func(ts *install.ToolState) {
 					ts.ActiveVersion = version
@@ -34,7 +38,7 @@ func TestMaybeAutoApply_CanceledInstall(t *testing.T) {
 				}
 				return fmt.Errorf("%w: verification", ErrCanceled)
 			}
-		},
+		}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			cfg, userCfg := movedHome(t)
@@ -55,7 +59,7 @@ func TestMaybeAutoApply_CanceledInstall(t *testing.T) {
 			called := false
 			installOnce := func(tool, version, constraint string) error {
 				called = true
-				return installFn(mgr)(tool, version, constraint)
+				return tc.install(mgr)(tool, version, constraint)
 			}
 			if results := MaybeAutoApply(cfg, userCfg, nil, installOnce, bus); len(results) != 0 {
 				t.Errorf("results = %+v, want none", results)
@@ -69,8 +73,8 @@ func TestMaybeAutoApply_CanceledInstall(t *testing.T) {
 			if entry, err := ReadEntry(cacheDir, "moved"); err != nil || entry == nil {
 				t.Errorf("entry = %+v, %v, want it to stay", entry, err)
 			}
-			if ts, err := mgr.GetState().GetToolState("moved"); err != nil || ts.ActiveVersion != "1.0.0" {
-				t.Errorf("state = %+v, %v, want 1.0.0 active", ts, err)
+			if ts, err := mgr.GetState().GetToolState("moved"); err != nil || ts.ActiveVersion != tc.active {
+				t.Errorf("state = %+v, %v, want %s active", ts, err, tc.active)
 			}
 		})
 	}

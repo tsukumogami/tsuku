@@ -25,10 +25,9 @@ const (
 	KindVersionFallback = "version_fallback"
 	KindShellInitChange = "shell_init_change"
 	KindCheckFailure    = "check_failure"
-	// KindSourceChanged is the kind of a notice about a tool that wasn't updated
-	// because its recipe installs from another source now. Messages holds the
-	// whole text.
-	// The notice's Tool field starts with SourceNoticePrefix.
+	// KindSourceChanged identifies a tool that wasn't updated because its
+	// recipe installs from another source now. Messages holds the whole text.
+	// Its name starts with SourceNoticePrefix.
 	KindSourceChanged = "source_changed"
 )
 
@@ -92,8 +91,9 @@ func ReadNotice(noticesDir, toolName string) (*Notice, error) {
 // filenames. Library notices are stored as
 // $TSUKU_HOME/notices/lib--<library>.json so they do not collide with
 // tool notices when a tool and library share a name. Tool names cannot
-// contain the "--" sequence after validation in WriteNotice, so a
-// file whose stem starts with lib-- is always a library notice.
+// contain the "--" sequence after validation in WriteNotice, so the
+// prefix is unambiguous: any file whose stem starts with lib-- is a
+// library notice, and any stem that does not is a tool notice.
 const LibraryNoticePrefix = "lib--"
 
 // SourceNoticePrefix is the same kind of sentinel for a KindSourceChanged
