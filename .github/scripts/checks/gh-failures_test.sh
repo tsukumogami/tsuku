@@ -97,7 +97,7 @@ run_step() {
 
 echo "batch-generate.yml: Check for open batch PRs"
 
-if step_run "$WF/batch-generate.yml" generate "Check for open batch PRs" > "$T/guard.sh"; then
+if step_run "$WF/batch-generate.yml" prepare "Check for open batch PRs" > "$T/guard.sh"; then
   run_step "$T/guard.sh" fail
   expect "a failed gh pr list stops the run and shows gh's error" 1 "$RC" "$OUT" \
     "$STUB_ERR" "refusing to generate"
