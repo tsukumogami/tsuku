@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Cases for batch-schedule.sh, and for how batch-generate.yml uses it.
 
-The last part runs the two steps that commit batch-control.json in a local clone, while
-`enabled` changes on the clone's main. Nothing here reaches the network.
+The script, and the two steps that commit batch-control.json, run in a local clone while
+main moves on. Nothing here reaches the network.
 """
-import json, os, subprocess, sys, tempfile
+import json, os, re, subprocess, sys, tempfile
 from pathlib import Path
 
 import yaml
@@ -23,6 +23,38 @@ def report(ok, desc, detail=""):
     else:
         failed += 1
         print(f"  [FAIL] {desc} -- {detail}", file=sys.stderr)
+
+
+def git(folder, *args):
+    return subprocess.run(["git", "-C", str(folder), "-c", "user.name=t", "-c", "user.email=t@example.invalid",
+                           "-c", "commit.gpgsign=false", *args],
+                          check=True, capture_output=True, text=True).stdout
+
+
+def clones(tmp, control):
+    """A repository with one commit on main, and two clones of it."""
+    origin, checkout, other = tmp / "origin", tmp / "checkout", tmp / "other"
+    git(tmp, "init", "-q", "--bare", "-b", "main", str(origin))
+    git(tmp, "clone", "-q", str(origin), str(other))
+    git(other, "checkout", "-q", "-B", "main")
+    for name, text in (("batch-control.json", control), ("recipes/a/a.toml", "\n"),
+                       ("data/failures/x", "\n"), ("data/metrics/x", "\n")):
+        (other / name).parent.mkdir(parents=True, exist_ok=True)
+        (other / name).write_text(text)
+    git(other, "add", ".")
+    git(other, "commit", "-qm", "start")
+    git(other, "push", "-q", "origin", "main")
+    git(tmp, "clone", "-q", str(origin), str(checkout))
+    return checkout, other
+
+
+def decide(checkout, tmp, event):
+    """Run the script in the checkout, and return the process and what it wrote."""
+    output = tmp / "output"
+    output.touch()
+    done = subprocess.run([SCRIPT, event], cwd=checkout, capture_output=True, text=True,
+                          env={"PATH": os.environ["PATH"], "HOME": str(tmp), "GITHUB_OUTPUT": str(output)})
+    return done, output.read_text().strip()
 
 
 print("batch-schedule.sh")
@@ -46,19 +78,32 @@ for desc, event, content, want in (
     ("two values: a scheduled run stops", "schedule", ON + ON, (1, "")),
     ("another event counts as scheduled", "push", OFF, (0, "paused=true")),
 ):
-    with tempfile.TemporaryDirectory() as tmp:
-        control, output = Path(tmp, "control.json"), Path(tmp, "output")
-        output.touch()
-        if content is not None:
-            control.write_text(content)
-        done = subprocess.run([SCRIPT, event, control], capture_output=True, text=True,
-                              env={"PATH": os.environ["PATH"], "GITHUB_OUTPUT": str(output)})
+    with tempfile.TemporaryDirectory() as folder:
+        # The checkout is older than main and has another value, as after a long wait.
+        tmp = Path(folder)
+        checkout, other = clones(tmp, OFF if content == ON else ON + "\n")
+        if content is None:
+            git(other, "rm", "-q", "batch-control.json")
+        else:
+            (other / "batch-control.json").write_text(content)
+        git(other, "commit", "-qam", "main moves on")
+        git(other, "push", "-q", "origin", "main")
+        done, output = decide(checkout, tmp, event)
         said = ("::error::" in done.stderr) == bool(want[0])
         if want[1] == "paused=true":
             notices = [l for l in done.stdout.splitlines() if l.startswith("::notice::")]
             said = said and len(notices) == 1 and "paused" in notices[0] and notices[0].endswith("two lines")
-        report((done.returncode, output.read_text().strip()) == want and said, desc,
-               (done.returncode, output.read_text(), done.stdout, done.stderr))
+        report((done.returncode, output) == want and said, desc,
+               (done.returncode, output, done.stdout, done.stderr))
+
+for event, want in (("schedule", (1, "")), ("workflow_dispatch", (0, "paused=false"))):
+    with tempfile.TemporaryDirectory() as folder:
+        checkout, _ = clones(Path(folder), ON)
+        git(checkout, "remote", "set-url", "origin", f"{folder}/gone")
+        done, output = decide(checkout, Path(folder), event)
+        report((done.returncode, output) == want,
+               f"main can't be reached: {event} {'stops' if want[0] else 'goes on'}",
+               (done.returncode, output, done.stderr))
 
 print("batch-generate.yml")
 
@@ -80,12 +125,6 @@ report(jobs["prepare"]["outputs"]["should_skip"] == "${{ steps.check-open-prs.ou
 print("the batch's own commits")
 
 
-def git(folder, *args):
-    return subprocess.run(["git", "-C", str(folder), "-c", "user.name=t", "-c", "user.email=t@example.invalid",
-                           "-c", "commit.gpgsign=false", *args],
-                          check=True, capture_output=True, text=True).stdout
-
-
 def step_text(name):
     found = [s["run"] for s in jobs["merge"]["steps"] if s.get("name") == name]
     assert len(found) == 1, name
@@ -94,9 +133,10 @@ def step_text(name):
 
 PERSIST = step_text("Persist circuit breaker and metrics state")
 OPEN_PR = step_text("Create pull request")
-adding = [s.get("name") for j in jobs.values() for s in j["steps"] if "git add" in s.get("run", "")]
-report(adding == ["Persist circuit breaker and metrics state", "Create pull request"],
-       "only the two steps tried here commit anything", adding)
+writing = [s.get("name") for j in jobs.values() for s in j["steps"]
+           if re.search(r"git (add|commit|push)", s.get("run", ""))]
+report(writing == ["Persist circuit breaker and metrics state", "Create pull request"],
+       "only the two steps tried here commit anything", writing)
 
 
 def commit_while_main_changes(script, before, after, branch):
@@ -105,18 +145,10 @@ def commit_while_main_changes(script, before, after, branch):
         tmp = Path(folder)
         control = json.loads((ROOT / "batch-control.json").read_text())
         control["enabled"] = before
-        origin, other, checkout = tmp / "origin", tmp / "other", tmp / "checkout"
-        git(tmp, "init", "-q", "--bare", "-b", "main", str(origin))
-        git(tmp, "clone", "-q", str(origin), str(other))
-        git(other, "checkout", "-q", "-B", "main")
-        (other / "batch-control.json").write_text(json.dumps(control, indent=2) + "\n")
-        for path in ("recipes/a/a.toml", "data/failures/x", "data/metrics/x"):
-            (other / path).parent.mkdir(parents=True)
-            (other / path).write_text("\n")
-        git(other, "add", ".")
-        git(other, "commit", "-qm", "start")
-        git(other, "push", "-q", "origin", "main")
-        git(tmp, "clone", "-q", str(origin), str(checkout))
+        control["circuit_breaker"]["default"] = {
+            "state": "closed", "failures": 0, "last_failure": "", "opens_at": ""}
+        origin = tmp / "origin"
+        checkout, other = clones(tmp, json.dumps(control, indent=2) + "\n")
 
         control.update(enabled=after, reason="changed", disabled_at="2026-01-02T03:04:05Z")
         (other / "batch-control.json").write_text(json.dumps(control, indent=2) + "\n")

@@ -4,7 +4,7 @@
   "reason": "paused until a first run by hand has been looked at",
   "incident_url": "",
   "disabled_by": "",
-  "disabled_at": "2026-12-28T00:00:00Z",
+  "disabled_at": "2026-12-28T06:09:19Z",
   "expected_resume": "",
   "circuit_breaker": {
     "github": {

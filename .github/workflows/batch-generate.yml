@@ -69,8 +69,8 @@ jobs:
         with:
           persist-credentials: false
 
-      # `enabled` in batch-control.json pauses the scheduled runs. A run started by hand
-      # goes on either way.
+      # `enabled` in main's batch-control.json pauses the scheduled runs. A run started by
+      # hand goes on either way.
       - name: Check whether scheduled runs are paused
         id: schedule
         run: .github/scripts/batch-schedule.sh "$GITHUB_EVENT_NAME"
