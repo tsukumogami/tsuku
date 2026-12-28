@@ -3,7 +3,6 @@ package main
 import (
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -60,7 +59,7 @@ Examples:
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "Failed to remove %s: %v\n", toolName, err)
 			fmt.Fprintf(os.Stderr, "Nothing was removed. Try again, and check %s if the error stays; --force doesn't get past it.\n",
-				filepath.Join(cfg.HomeDir, "state.json"))
+				install.StatePath(cfg))
 			exitWithCode(ExitGeneral)
 		}
 
