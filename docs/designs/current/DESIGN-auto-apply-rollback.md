@@ -122,6 +122,8 @@ Storage is bounded (one file per tool, and a second one while its recipe's sourc
 
 ## Decision Outcome
 
+> **Changed since:** `MaybeAutoApply` no longer goes back itself. When a new version fails its verification, the install goes back, for updates by hand too: it activates the old version, restores what the update recorded, and removes the failed version (`ToolSnapshot.StepBack` in `internal/install/stepback.go`). A failure before that leaves the old version active. After a manual rollback, the version rolled back from is still installed, so the next auto-update doesn't switch to it again. It leaves a notice that names `tsuku activate`.
+
 The three decisions form a complete auto-apply lifecycle:
 
 A `MaybeAutoApply` function runs in PersistentPreRun, after the existing update check trigger. It attempts a non-blocking `TryLockExclusive` on `state.json.lock` -- if another tsuku process is running, it silently skips and the cached entries persist for the next command. When the lock is acquired, it reads all per-tool cache entries from `$TSUKU_HOME/cache/updates/`, filters for entries where `LatestWithinPin` is non-empty (an update is available) and `Error` is empty (the check succeeded), then installs each pending update via `runInstallWithTelemetry` with the tool's `Requested` constraint.

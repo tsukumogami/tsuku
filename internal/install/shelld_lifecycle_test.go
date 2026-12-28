@@ -71,8 +71,8 @@ func readCache(t *testing.T, cfg *config.Config) string {
 }
 
 // Activate had no shell.d code at all. The hook lives on Manager rather than in
-// cmd/tsuku so that `tsuku rollback` and auto-apply's failure rollback -- both
-// of which call Activate directly -- are covered by the same line.
+// cmd/tsuku so that `tsuku rollback`, which delegates to Activate, is covered by
+// the same line.
 func TestActivate_RebuildsShellCacheForTheNewActiveVersion(t *testing.T) {
 	cfg, cleanup := testutil.NewTestConfig(t)
 	defer cleanup()

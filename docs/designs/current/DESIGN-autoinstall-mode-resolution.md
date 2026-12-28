@@ -633,8 +633,7 @@ fetching, so a pinned install completes with no socket opened. The local
 `httptest` endpoint stays, and `latest` resolution is demonstrated against it
 through the production provider directly. The consequence for later units is
 that a `tsuku install` against the fixture must pin `indexfixture.SharedVersion`
-— an empty constraint silently falls back to the `dev` version and `latest`
-fails.
+— an empty constraint or `latest` fails, since the endpoint can't be reached.
 
 **Correction, from building it (Issue 2).** "AC18's prefix half needs a fixture
 provider or it is cut" is wrong, and R20 is why. R20 puts resolution of a

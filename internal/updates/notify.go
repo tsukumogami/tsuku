@@ -36,7 +36,7 @@ func DisplayNotifications(cfg *config.Config, userCfg *userconfig.Config, quiet 
 			fmt.Fprintf(os.Stderr, "Updated %s %s -> %s\n", r.Tool, r.OldVersion, r.NewVersion)
 		} else {
 			fmt.Fprintf(os.Stderr, "\nUpdate failed: %s -> %s: %s\n", r.Tool, r.NewVersion, r.Err)
-			fmt.Fprintf(os.Stderr, "  Run 'tsuku notices' for details, 'tsuku rollback %s' to revert.\n", r.Tool)
+			fmt.Fprintf(os.Stderr, "  Run 'tsuku notices' for details.\n")
 		}
 	}
 
@@ -271,12 +271,12 @@ func renderToolNotice(n notices.Notice) {
 	default: // VerbUpdate or empty (legacy)
 		fmt.Fprintf(os.Stderr, "\nUpdate failed: %s -> %s: %s\n", n.Tool, n.AttemptedVersion, n.Error)
 		if n.ActiveVersion != "" && n.ActiveVersion != n.AttemptedVersion {
-			// No rollback hint: the previous version is active, so there is
-			// nothing to revert.
 			fmt.Fprintf(os.Stderr, "  %s %s is still active. Run 'tsuku notices' for details.\n", n.Tool, n.ActiveVersion)
 			return
 		}
-		fmt.Fprintf(os.Stderr, "  Run 'tsuku notices' for details, 'tsuku rollback %s' to revert.\n", n.Tool)
+		// No rollback hint of its own: the error names 'tsuku rollback' when
+		// it can help.
+		fmt.Fprintf(os.Stderr, "  Run 'tsuku notices' for details.\n")
 	}
 }
 
