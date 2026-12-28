@@ -53,7 +53,10 @@ export TSUKU_NO_UPDATE_CHECK=1 CI=true TSUKU_AUTO_UPDATE=0
 
 # What the last tsuku command wrote to stderr
 TSUKU_ERR=$(mktemp)
-trap 'rm -f "$TSUKU_ERR"' EXIT
+# The plan that told which version an install picks, and the platform it's for
+PICKED_PLAN=$(mktemp)
+PICKED_FOR=""
+trap 'rm -f "$TSUKU_ERR" "$PICKED_PLAN"' EXIT
 
 # Parse arguments
 RECIPE=""
@@ -221,6 +224,18 @@ if [[ -z "$PLATFORMS" ]]; then
     exit 2
 fi
 
+# make_plan <os:arch:family> [<tsuku eval argument>...]: the recipe's plan for that platform
+make_plan() {
+    local os arch family
+    IFS=: read -r os arch family <<< "$1"
+    shift
+    local args=(--recipe "$RECIPE_PATH" --os "$os" --arch "$arch" --install-deps "$@")
+    if [[ -n "$family" ]]; then
+        args+=(--linux-family "$family")
+    fi
+    "$TSUKU" eval "${args[@]}" 2>"$TSUKU_ERR"
+}
+
 # Determine versions to regenerate
 if [[ -n "$FILTER_VERSION" ]]; then
     # Normalize version (add v prefix if missing for filename)
@@ -255,15 +270,24 @@ elif [[ -d "$GOLDEN_DIR" ]] && ls "$GOLDEN_DIR"/*.json >/dev/null 2>&1; then
         fi
     done | sort -u)
 else
-    # Get latest version (versions may or may not have 'v' prefix depending on source)
-    if ! LISTING=$("$TSUKU" versions "$RECIPE" 2>"$TSUKU_ERR"); then
-        echo "Could not resolve latest version for $RECIPE: tsuku versions failed" >&2
-        grep -v '^[[:space:]]*$' "$TSUKU_ERR" | sed 's/^/    /' >&2 || true
+    # Take the version an install picks. `tsuku versions` can't tell: it lists prereleases
+    # too, and the newest of them comes first. Making a plan downloads the recipe's files,
+    # so this one is kept and used below.
+    PICKED_FOR="${PLATFORMS%% *}"
+    if ! make_plan "$PICKED_FOR" > "$PICKED_PLAN"; then
+        echo "Could not resolve latest version for $RECIPE: tsuku eval failed" >&2
+        grep -v '^[[:space:]]*$' "$TSUKU_ERR" | tail -3 | sed 's/^/    /' >&2 || true
         exit 1
     fi
-    LATEST=$(grep -E '^\s+' <<< "$LISTING" | head -1 | xargs || true)
+    LATEST=$(jq -r '.version // empty' "$PICKED_PLAN" || true)
     if [[ -z "$LATEST" ]]; then
-        echo "Could not resolve latest version for $RECIPE: no versions listed" >&2
+        echo "Could not resolve latest version for $RECIPE: the plan names no version" >&2
+        exit 1
+    fi
+    # What tsuku calls the version of a recipe without a version source. A plan stored
+    # under it would never change with the program, so it would check nothing.
+    if [[ "$LATEST" == dev ]]; then
+        echo "The recipe $RECIPE names no version to store a plan for" >&2
         exit 1
     fi
     # Ensure version has v prefix for filename consistency
@@ -298,19 +322,18 @@ for VERSION in $VERSIONS; do
             OUTPUT="$GOLDEN_DIR/${VERSION}-${os}-${arch}.json"
         fi
 
-        # Build eval command arguments
-        # Use --pin-from when an existing golden file exists so dependency
-        # versions stay pinned (matches validate-golden.sh behavior).
-        eval_args=(--recipe "$RECIPE_PATH" --os "$os" --arch "$arch" --version "$VERSION_NO_V" --install-deps)
-        if [[ -f "$OUTPUT" ]]; then
-            eval_args+=(--pin-from "$OUTPUT")
-        fi
-        if [[ -n "$family" ]]; then
-            eval_args+=(--linux-family "$family")
+        if [[ "$platform_desc" == "$PICKED_FOR" ]]; then
+            plan=(cat "$PICKED_PLAN")
+        else
+            plan=(make_plan "$platform_desc" --version "$VERSION_NO_V")
+            # Use --pin-from when an existing golden file exists so dependency
+            # versions stay pinned (matches validate-golden.sh behavior).
+            if [[ -f "$OUTPUT" ]]; then
+                plan+=(--pin-from "$OUTPUT")
+            fi
         fi
 
-        if "$TSUKU" eval "${eval_args[@]}" 2>"$TSUKU_ERR" | \
-            jq 'del(.generated_at, .recipe_source)' > "$OUTPUT.tmp"; then
+        if "${plan[@]}" | jq 'del(.generated_at, .recipe_source)' > "$OUTPUT.tmp"; then
             mv "$OUTPUT.tmp" "$OUTPUT"
             echo "  Generated: $OUTPUT"
             GENERATED=$((GENERATED + 1))
