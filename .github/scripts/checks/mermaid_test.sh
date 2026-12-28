@@ -98,8 +98,8 @@ doc 'graph LR' '    I1["one"]' '    classDef done fill:#000000' '    class I1 do
 expect "a wrong class color" "MM12" --skip-status-check
 doc 'graph LR' '    I1["one"]' '    class I1 done' '    style Group fill:#000000,stroke:#111111'
 expect "wrong subgraph colors" "MM13 MM13" --skip-status-check
-doc 'graph LR' '    I2["two"]' '    Other["x"]' '    class I3 done'
-expect "a wrong name, a missing and an orphan node, no class" "MM10 MM06 MM09 MM11" --skip-status-check
+doc 'graph LR' '    I2["two"]' '    I3["three"]' '    Other["x"]' '    class I3 done'
+expect "a wrong name, a missing and an orphan node, no class" "MM10 MM06 MM09 MM09 MM11" --skip-status-check
 
 # A Linux pipe holds 65,536 characters by default and grep reads less than 100,000 at a
 # time. One argument can hold 131,071, and the check passes each node's name as one.
