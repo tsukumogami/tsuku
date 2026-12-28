@@ -190,8 +190,9 @@ description = "Cross-platform build system"
 
 # glibc Linux: Build with hermetic deps
 [[steps]]
-action = "download_file"
+action = "download"
 url = "https://github.com/Kitware/CMake/releases/download/v{version}/cmake-{version}-linux-x86_64.tar.gz"
+checksum_url = "https://github.com/Kitware/CMake/releases/download/v{version}/cmake-{version}-SHA-256.txt"
 when = { os = ["linux"], libc = ["glibc"], arch = "amd64" }
 dependencies = ["openssl", "zlib"]  # Only resolved on glibc
 
@@ -202,15 +203,17 @@ packages = ["openssl-dev"]
 when = { os = ["linux"], libc = ["musl"] }
 
 [[steps]]
-action = "download_file"
+action = "download"
 url = "https://github.com/Kitware/CMake/releases/download/v{version}/cmake-{version}-linux-x86_64.tar.gz"
+checksum_url = "https://github.com/Kitware/CMake/releases/download/v{version}/cmake-{version}-SHA-256.txt"
 when = { os = ["linux"], libc = ["musl"], arch = "amd64" }
 # No dependencies - apk already installed them
 
 # macOS: Download binary
 [[steps]]
-action = "download_file"
+action = "download"
 url = "https://github.com/Kitware/CMake/releases/download/v{version}/cmake-{version}-macos-universal.tar.gz"
+checksum_url = "https://github.com/Kitware/CMake/releases/download/v{version}/cmake-{version}-SHA-256.txt"
 when = { os = ["darwin"] }
 
 [verify]
@@ -316,12 +319,13 @@ apk search <library-name>
 
 ### Can I use hermetic versions on Alpine?
 
-Not with the hybrid approach. If you need exact version control on Alpine, use the `nix-portable` action which provides hermetic Nix packages on any Linux:
+Not with the hybrid approach. If you need exact version control on Alpine, use the `nix_install` action which provides hermetic Nix packages on any Linux. It works for packages with at least one executable, not for libraries such as zlib:
 
 ```toml
 [[steps]]
-action = "nix-portable"
-packages = ["zlib"]
+action = "nix_install"
+package = "ripgrep"
+executables = ["rg"]
 when = { os = ["linux"], libc = ["musl"] }
 ```
 
