@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -305,7 +306,7 @@ version = "1.0.0"
 	ctx := context.Background()
 
 	t.Run("project.scripts", func(t *testing.T) {
-		execs, err := builder.fetchPyprojectExecutables(ctx, server.URL+"/project-scripts")
+		execs, err := builder.fetchPyprojectExecutables(ctx, server.URL+"/project-scripts", "mypackage")
 		if err != nil {
 			t.Fatalf("fetchPyprojectExecutables() error = %v", err)
 		}
@@ -315,7 +316,7 @@ version = "1.0.0"
 	})
 
 	t.Run("tool.poetry.scripts fallback", func(t *testing.T) {
-		execs, err := builder.fetchPyprojectExecutables(ctx, server.URL+"/poetry-scripts")
+		execs, err := builder.fetchPyprojectExecutables(ctx, server.URL+"/poetry-scripts", "mypackage")
 		if err != nil {
 			t.Fatalf("fetchPyprojectExecutables() error = %v", err)
 		}
@@ -325,7 +326,7 @@ version = "1.0.0"
 	})
 
 	t.Run("no scripts returns empty", func(t *testing.T) {
-		execs, err := builder.fetchPyprojectExecutables(ctx, server.URL+"/no-scripts")
+		execs, err := builder.fetchPyprojectExecutables(ctx, server.URL+"/no-scripts", "mypackage")
 		if err != nil {
 			t.Fatalf("fetchPyprojectExecutables() error = %v", err)
 		}
@@ -335,14 +336,14 @@ version = "1.0.0"
 	})
 
 	t.Run("invalid TOML returns error", func(t *testing.T) {
-		_, err := builder.fetchPyprojectExecutables(ctx, server.URL+"/invalid-toml")
+		_, err := builder.fetchPyprojectExecutables(ctx, server.URL+"/invalid-toml", "mypackage")
 		if err == nil {
 			t.Error("expected error for invalid TOML")
 		}
 	})
 
 	t.Run("not found returns error", func(t *testing.T) {
-		_, err := builder.fetchPyprojectExecutables(ctx, server.URL+"/notfound")
+		_, err := builder.fetchPyprojectExecutables(ctx, server.URL+"/notfound", "mypackage")
 		if err == nil {
 			t.Error("expected error for not found")
 		}
@@ -623,6 +624,33 @@ func TestPyPIBuilder_buildPyprojectURL(t *testing.T) {
 			got := builder.buildPyprojectURL(tc.sourceURL)
 			if got != tc.want {
 				t.Errorf("buildPyprojectURL(%q) = %q, want %q", tc.sourceURL, got, tc.want)
+			}
+		})
+	}
+}
+
+// A TOML table has no order, but the same package has to give the same recipe.
+func TestPyPIBuilder_fetchPyprojectExecutables_SameOrderEachTime(t *testing.T) {
+	for _, section := range []string{"project.scripts", "tool.poetry.scripts"} {
+		t.Run(section, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				_, _ = w.Write([]byte("[" + section + "]\ndelta = \"d:m\"\nalpha = \"a:m\"\ncharlie = \"c:m\"\nbravo = \"b:m\"\n"))
+			}))
+			defer server.Close()
+			builder := NewPyPIBuilder(nil)
+			for range 50 {
+				for pkg, want := range map[string]string{
+					"pkg":     "alpha bravo charlie delta",
+					"charlie": "charlie alpha bravo delta", // the verify command uses the first one
+				} {
+					execs, err := builder.fetchPyprojectExecutables(context.Background(), server.URL, pkg)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if got := strings.Join(execs, " "); got != want {
+						t.Fatalf("executables of %s = %q, want %q", pkg, got, want)
+					}
+				}
 			}
 		})
 	}

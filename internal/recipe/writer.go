@@ -1,6 +1,7 @@
 package recipe
 
 import (
+	"bytes"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -37,12 +38,26 @@ func toEncodable(r *Recipe) *recipeForEncoding {
 	}
 }
 
+// EncodeRecipe returns the content WriteRecipe writes for a recipe.
+func EncodeRecipe(r *Recipe) ([]byte, error) {
+	var buf bytes.Buffer
+	if err := toml.NewEncoder(&buf).Encode(toEncodable(r)); err != nil {
+		return nil, fmt.Errorf("failed to encode recipe: %w", err)
+	}
+	return buf.Bytes(), nil
+}
+
 // WriteRecipe writes a recipe to the specified path using atomic file operations.
 // It uses a write-temp-rename pattern to prevent partial writes:
 // 1. Write to a temporary file in the same directory
 // 2. Sync the file to ensure data is on disk
 // 3. Atomically rename to the final destination
 func WriteRecipe(r *Recipe, path string) error {
+	data, err := EncodeRecipe(r)
+	if err != nil {
+		return err
+	}
+
 	// Ensure the directory exists
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0755); err != nil {
@@ -66,11 +81,8 @@ func WriteRecipe(r *Recipe, path string) error {
 		}
 	}()
 
-	// Convert to encodable structure and encode to TOML
-	encodable := toEncodable(r)
-	encoder := toml.NewEncoder(tmpFile)
-	if err := encoder.Encode(encodable); err != nil {
-		return fmt.Errorf("failed to encode recipe: %w", err)
+	if _, err := tmpFile.Write(data); err != nil {
+		return fmt.Errorf("failed to write recipe: %w", err)
 	}
 
 	// Sync to ensure data is on disk
