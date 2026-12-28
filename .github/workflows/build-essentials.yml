@@ -258,7 +258,7 @@ jobs:
   test-sandbox-cmake:
     name: "Sandbox multifamily: cmake"
     runs-on: ubuntu-latest
-    # The outer end. One family can take 43 minutes before its last limit ends it,
+    # The outer end. One family can take 45 minutes before its last limit ends it,
     # and the other four about 12, so a slow family is still named in the log.
     timeout-minutes: 75
     steps:
@@ -283,7 +283,7 @@ jobs:
   test-sandbox-ninja:
     name: "Sandbox multifamily: ninja"
     runs-on: ubuntu-latest
-    # The outer end. One family can take 43 minutes before its last limit ends it,
+    # The outer end. One family can take 45 minutes before its last limit ends it,
     # and the other four about 12, so a slow family is still named in the log.
     timeout-minutes: 75
     steps:

@@ -202,3 +202,44 @@ func TestNewSecureClient_RedirectToHTTPBlockedThroughProxy(t *testing.T) {
 		t.Errorf("client dialed %q directly, want no direct dials", direct)
 	}
 }
+
+// The uppercase variable wins when both spellings are set, and the lowercase
+// one still counts on its own. net/http reads them in this order.
+func TestProxyFromEnvironment_PrefersUppercase(t *testing.T) {
+	tests := []struct {
+		name string
+		env  map[string]string
+		url  string
+		want string // proxy host, empty for a direct connection
+	}{
+		{"https both", map[string]string{"HTTPS_PROXY": "http://upper.test:1", "https_proxy": "http://lower.test:1"}, "https://a.test/", "upper.test:1"},
+		{"https lowercase only", map[string]string{"https_proxy": "http://lower.test:1"}, "https://a.test/", "lower.test:1"},
+		{"http both", map[string]string{"HTTP_PROXY": "http://upper.test:1", "http_proxy": "http://lower.test:1"}, "http://a.test/", "upper.test:1"},
+		{"http lowercase only", map[string]string{"http_proxy": "http://lower.test:1"}, "http://a.test/", "lower.test:1"},
+		{"no_proxy both, uppercase matches", map[string]string{"HTTPS_PROXY": "http://upper.test:1", "NO_PROXY": "a.test", "no_proxy": "b.test"}, "https://a.test/", ""},
+		{"no_proxy both, lowercase matches", map[string]string{"HTTPS_PROXY": "http://upper.test:1", "NO_PROXY": "a.test", "no_proxy": "b.test"}, "https://b.test/", "upper.test:1"},
+		{"no_proxy lowercase only", map[string]string{"HTTPS_PROXY": "http://upper.test:1", "no_proxy": "b.test"}, "https://b.test/", ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			for _, k := range []string{"HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "NO_PROXY", "no_proxy", "REQUEST_METHOD"} {
+				t.Setenv(k, tt.env[k])
+			}
+			req, err := http.NewRequest(http.MethodGet, tt.url, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			proxy, err := ProxyFromEnvironment()(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := ""
+			if proxy != nil {
+				got = proxy.Host
+			}
+			if got != tt.want {
+				t.Errorf("proxy = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}

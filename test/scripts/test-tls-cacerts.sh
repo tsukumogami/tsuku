@@ -31,7 +31,12 @@ fi
 if [ -z "$TSUKU_HOME" ]; then
     export TSUKU_HOME="$(mktemp -d)"
     CLEANUP_HOME=true
-    trap "rm -rf $TSUKU_HOME" EXIT
+    # A failed clean-up is reported but never decides the result: under set -e a failing
+    # command in an EXIT trap would replace the exit status of the test itself.
+    cleanup() {
+        rm -rf -- "$TSUKU_HOME" || echo "WARNING: could not remove temporary folder $TSUKU_HOME" >&2
+    }
+    trap cleanup EXIT
 fi
 
 echo "=== TLS CA Certificates Integration Test ==="
