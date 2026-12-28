@@ -1874,6 +1874,39 @@ describe("tsuku-telemetry worker", () => {
       }
     );
 
+    // Longer spellings, in a name, a version and the index.
+    it.each([
+      "https://github.com/owner/repo/",
+      "https://github.com/owner/repo?a=b/c#d",
+      "https://user:word@github.com",
+      "https://user:word@github.com/owner/repo",
+      "https://user:word@github.com:443/owner/repo@1.2.3",
+      "https://user:w/rd@github.com/owner/repo",
+      "https://user:w%2Frd@github.com/owner/repo",
+      "https:/user:word@github.com/owner/repo",
+      "//user:word@github.com/owner/repo",
+      "user:word@github.com/owner/repo",
+      "user@github.com",
+      "@user@github.com",
+      ">=user@github.com",
+      "user:word",
+      "git@github.com:owner/repo",
+      "ssh://git@github.com/owner/repo",
+    ])("keeps no part of %j", async (spelling) => {
+      const point = await install({ recipe: spelling, version_constraint: spelling });
+      expect(point.blobs.slice(1, 3)).toEqual(["(removed)", "(removed)"]);
+      expect(point.indexes).toEqual(["(removed)"]);
+
+      const event = await stored({
+        action: "llm_generation_started",
+        provider: "claude",
+        repo: spelling,
+        tool_name: spelling,
+      });
+      expect(event.blobs[2]).toBe("(removed)");
+      expect(event.blobs[3]).toBe("(removed)");
+    });
+
     it("keeps numbers and flags", async () => {
       const { blobs } = await stored({
         action: "llm_generation_completed",
