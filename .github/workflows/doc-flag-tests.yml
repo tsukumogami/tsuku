@@ -1,6 +1,6 @@
 name: Documentation Flag Tests
 
-# Runs the one Go test that reads the documents, when only documents changed.
+# Runs the one Go test that reads the documents, when one of them changed.
 #
 # TestFlagAdviceNamesRegisteredFlags fails when a document shows a flag that its
 # tsuku command doesn't have. A pull request with Go changes runs it in test.yml's
@@ -9,8 +9,9 @@ name: Documentation Flag Tests
 # on a commit that changed only documents.
 #
 # The same test holds this file to itself: the paths below, in both lists, have to
-# be the documents it reads, and TEST has to be its name. To add a document, change
-# flagAdviceGroups in cmd/tsuku/flag_advice_test.go and both lists together.
+# be the documents it reads, TEST has to be its name, and no `if:` may skip it. To
+# add a document, change flagAdviceGroups in cmd/tsuku/flag_advice_test.go and both
+# lists together.
 
 on:
   push:
