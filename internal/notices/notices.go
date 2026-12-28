@@ -27,6 +27,7 @@ const (
 	KindCheckFailure    = "check_failure"
 	// KindSourceChanged identifies a tool that wasn't updated because its
 	// recipe installs from another source now. Messages holds the whole text.
+	// Its name starts with SourceNoticePrefix.
 	KindSourceChanged = "source_changed"
 )
 
@@ -95,6 +96,12 @@ func ReadNotice(noticesDir, toolName string) (*Notice, error) {
 // library notice, and any stem that does not is a tool notice.
 const LibraryNoticePrefix = "lib--"
 
+// SourceNoticePrefix is the same kind of sentinel for a KindSourceChanged
+// notice, stored as $TSUKU_HOME/notices/source--<tool>.json. An update that was
+// stopped because of its source and one that failed are two things to tell, so
+// neither notice may replace the other.
+const SourceNoticePrefix = "source--"
+
 // WriteNotice atomically writes a notice to the notices directory.
 // A new failure overwrites the previous notice for the same tool.
 // Creates the directory with os.MkdirAll if it does not exist.
@@ -103,7 +110,7 @@ const LibraryNoticePrefix = "lib--"
 //
 // Library notices set notice.Tool to "lib--<library>"; the validation
 // accepts the leading lib-- prefix as a single sentinel and forbids any
-// further "--" sequence inside the name.
+// further "--" sequence inside the name. The same goes for the source-- prefix.
 func WriteNotice(noticesDir string, notice *Notice) error {
 	if err := validateNoticeName(notice.Tool); err != nil {
 		return err
@@ -235,7 +242,7 @@ func RemoveNotice(noticesDir, toolName string) error {
 //   - path-separator chars and ".." are rejected (defense against
 //     directory traversal — same surface WriteNotice has always guarded)
 //   - the "--" sequence is rejected anywhere except as the leading
-//     LibraryNoticePrefix sentinel
+//     LibraryNoticePrefix or SourceNoticePrefix sentinel
 //
 // Tool names cannot contain "--" because tsuku's tool naming convention
 // is single-hyphen kebab-case ("aws-cli", "gh", "cargo-audit"); the
@@ -266,8 +273,14 @@ func validateNoticeName(name string) error {
 		}
 		return nil
 	}
+	if tool, ok := strings.CutPrefix(name, SourceNoticePrefix); ok {
+		if tool == "" || tool == ".." {
+			return fmt.Errorf("invalid notice name %q: %q must be followed by a tool name", name, SourceNoticePrefix)
+		}
+		name = tool
+	}
 	if strings.Contains(name, "--") {
-		return fmt.Errorf("invalid notice name %q: %q is reserved for the library prefix", name, "--")
+		return fmt.Errorf("invalid notice name %q: %q is reserved for the library and source prefixes", name, "--")
 	}
 	return nil
 }

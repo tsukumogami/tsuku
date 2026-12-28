@@ -14,7 +14,7 @@ import (
 const MaxErrorBytes = 512
 
 // Subscriber translates installevents into on-disk notice mutations.
-// Each Handle call touches only the file for the event's Tool —
+// Each Handle call touches only the files for the event's Tool —
 // the subscriber-locality contract documented in the design.
 type Subscriber struct {
 	dir string // notices directory ($TSUKU_HOME/notices)
@@ -30,9 +30,13 @@ func NewSubscriber(dir string) *Subscriber {
 // and a subscriber error must not block install success. The bus
 // itself logs through its own diagnostic logger; this Handle stays
 // quiet.
+//
+// A tool's notice about a changed source goes when the tool is installed,
+// updated, rolled back or removed. A failure leaves it.
 func (s *Subscriber) Handle(event installevents.Event) {
 	switch e := event.(type) {
 	case installevents.Installed:
+		_ = RemoveNotice(s.dir, SourceNoticePrefix+e.Tool)
 		_ = WriteNotice(s.dir, &Notice{
 			Tool:             e.Tool,
 			AttemptedVersion: e.Version,
@@ -42,6 +46,7 @@ func (s *Subscriber) Handle(event installevents.Event) {
 			Shown:            shownForSuccess(e.Source),
 		})
 	case installevents.Updated:
+		_ = RemoveNotice(s.dir, SourceNoticePrefix+e.Tool)
 		_ = WriteNotice(s.dir, &Notice{
 			Tool:             e.Tool,
 			AttemptedVersion: e.ToVersion,
@@ -51,6 +56,7 @@ func (s *Subscriber) Handle(event installevents.Event) {
 			Shown:            shownForSuccess(e.Source),
 		})
 	case installevents.RolledBack:
+		_ = RemoveNotice(s.dir, SourceNoticePrefix+e.Tool)
 		_ = WriteNotice(s.dir, &Notice{
 			Tool:             e.Tool,
 			AttemptedVersion: e.ToVersion,
@@ -60,6 +66,7 @@ func (s *Subscriber) Handle(event installevents.Event) {
 			Shown:            shownForSuccess(e.Source),
 		})
 	case installevents.Removed:
+		_ = RemoveNotice(s.dir, SourceNoticePrefix+e.Tool)
 		_ = RemoveNotice(s.dir, e.Tool)
 	case installevents.InstallFailed:
 		_ = s.writeFailure(e.Tool, e.AttemptedVersion, VerbInstall, "", e.Err, e.Source, e.Timestamp)

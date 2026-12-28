@@ -108,8 +108,9 @@ func autoApplyInstaller(
 				Reporter:          reporter,
 			})
 		})
-		// MaybeAutoApply writes the notice for a tool whose source changed. A
-		// warning collected on the way there would overwrite it.
+		// Nothing was installed for a tool whose source changed, and
+		// MaybeAutoApply writes the notice about that. A warning collected on
+		// the way there would end up in the notice of an earlier failure.
 		var held *toolsource.Held
 		if !errors.As(err, &held) {
 			reporters = append(reporters, reporter)
