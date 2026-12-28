@@ -110,7 +110,7 @@ gh --version
 
 ### Testing Build Essentials
 
-Build essential recipes (compilers, libraries) require additional validation beyond standard tests. Two validation scripts ensure build essentials work correctly across platforms:
+Build essential recipes (compilers, build tools) require additional validation beyond standard tests. Two validation scripts ensure build essentials work correctly across platforms:
 
 **verify-tool.sh** - Functional verification
 ```bash
@@ -132,7 +132,8 @@ Neither script can test a library recipe such as `zlib`. Libraries are installed
 
 Example workflow for testing a build essential recipe:
 ```bash
-# Build and install (pkg-config's recipe is embedded, so the build includes your edit)
+# Build and install, on Linux x86_64 or macOS
+# (pkg-config's recipe is embedded, so the build includes your edit)
 go build -o tsuku ./cmd/tsuku
 ./tsuku install pkg-config
 
@@ -454,7 +455,7 @@ CGO_ENABLED=0 go build -o tsuku ./cmd/tsuku
 
 Pass the path of your recipe file with `--recipe`, because a recipe's name doesn't lead to the file under `recipes/` in your checkout. An embedded recipe, under `internal/recipe/recipes/`, is built into tsuku, so its name gives you your edit only after you build tsuku again. `--recipe` works for it too.
 
-With `--recipe`, `--sandbox` asks for confirmation before it starts. In a script, add `--force`.
+With `--recipe`, `--sandbox` asks for confirmation before it starts. Run such commands one at a time, or add `--force` to skip the question.
 
 Supported families: `debian`, `rhel`, `arch`, `suse`, `alpine`. Alpine uses musl libc instead of glibc, so pre-built glibc binaries won't work there.
 
@@ -944,7 +945,7 @@ CGO_ENABLED=0 go build -o tsuku ./cmd/tsuku
 ./tsuku install --sandbox --recipe recipes/<first-letter>/<recipe>.toml --target-family suse
 ```
 
-Use `--recipe` here too, because a recipe's name doesn't lead to the file under `recipes/` in your checkout. For an embedded recipe, pass its path under `internal/recipe/recipes/`.
+Use `--recipe` here too, because a recipe's name doesn't lead to the file under `recipes/` in your checkout. For an embedded recipe, pass its path under `internal/recipe/recipes/`. Each command asks for confirmation, so run them one at a time or add `--force`.
 
 The sandbox has no access to a GPU, so a recipe that verifies with `nvidia-smi`, like the driver example above, can't pass there.
 
