@@ -166,8 +166,10 @@ published releases, not bare tags. It skips drafts and, when the repository
 attaches assets to its releases, releases that have none, so a tag pushed before
 its binaries are uploaded isn't chosen. A repository whose releases never carry
 assets (the recipe downloads from a vendor site) counts every published release,
-and one that only tags falls back to its tags. An exact pin (`tool@1.2.3`)
-resolves to its tag directly, whether or not a release exists.
+and one that only tags falls back to its tags. When GitHub can't deliver the list
+of releases, the lookup stops with GitHub's answer rather than using the tags. An
+exact pin (`tool@1.2.3`) resolves to its tag directly, whether or not a release
+exists.
 
 ## Platform Conditionals
 

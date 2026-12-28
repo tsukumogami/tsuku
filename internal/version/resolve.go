@@ -2,6 +2,7 @@ package version
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/tsukumogami/tsuku/internal/install"
@@ -12,7 +13,9 @@ import (
 // strategies based on the provider type and constraint:
 //
 //   - Empty requested: delegates to provider.ResolveLatest()
-//   - VersionLister provider: filters the cached version list by pin boundary
+//   - VersionLister provider: filters the cached version list by pin boundary;
+//     when the list can't be read it delegates to provider.ResolveVersion(),
+//     except for a range on a GitHub list of releases, which fails
 //   - VersionResolver-only provider: delegates to provider.ResolveVersion()
 func ResolveWithinBoundary(ctx context.Context, provider VersionResolver, requested string) (*VersionInfo, error) {
 	if err := install.ValidateRequested(requested); err != nil {
@@ -33,6 +36,12 @@ func ResolveWithinBoundary(ctx context.Context, provider VersionResolver, reques
 	if lister, ok := provider.(VersionLister); ok {
 		versions, err := lister.ListVersions(ctx)
 		if err != nil {
+			// For a range, ResolveVersion can take a tag without an installable
+			// release. An exact version names its own tag, so it goes on.
+			var unread *releaseListError
+			if errors.As(err, &unread) && install.PinLevelFromRequested(requested) != install.PinExact {
+				return nil, err
+			}
 			// Fallback to ResolveVersion if listing fails
 			return provider.ResolveVersion(ctx, requested)
 		}
