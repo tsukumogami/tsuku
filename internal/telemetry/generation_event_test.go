@@ -64,6 +64,7 @@ func TestEventToolName(t *testing.T) {
 
 		"owner/":                               removed,
 		"/repo":                                removed,
+		"github.com/owner":                     removed,
 		"owner/repo/":                          removed,
 		"owner/repo/part":                      removed,
 		"owner/repo:recipe":                    removed,
@@ -131,9 +132,13 @@ func TestEventsKeepNoPartOfLongerSpellings(t *testing.T) {
 			NewLibraryRemoveOutcomeSuccessEvent(spelling, spelling, "manual"),
 			NewLibraryRemoveOutcomeFailureEvent(spelling, spelling, ErrorTypeUnknown, "manual"),
 		} {
-			for field, value := range eventFields(t, event) {
-				if value == spelling {
-					t.Errorf("%T sends %q as its %s", event, spelling, field)
+			fields := eventFields(t, event)
+			for _, field := range []string{
+				"recipe", "library", "version", "version_constraint",
+				"version_previous", "version_resolved", "version_target",
+			} {
+				if value, ok := fields[field]; ok && value != "" && value != removed {
+					t.Errorf("%T: %q is sent as %q in %s, want %q", event, spelling, value, field, removed)
 				}
 			}
 		}

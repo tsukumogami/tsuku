@@ -137,7 +137,8 @@ interface UpdateOutcomeTelemetryEvent {
 }
 
 // The store keeps only text that looks like a tool name or a version. Any other
-// text is stored as REMOVED, which can't be a recipe's name.
+// text is stored as REMOVED, which can't be a recipe's name. The client checks
+// with the same patterns, in internal/telemetry/event.go. Change both.
 const REMOVED = "(removed)";
 const MAX_KEPT_LENGTH = 64;
 const NAME_PATTERN = /^[A-Za-z0-9._-]+$/;

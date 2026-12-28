@@ -49,9 +49,11 @@ func keep(text string, pattern *regexp.Regexp) string {
 
 // eventToolName returns what an event may say about the name given for a tool:
 // a plain name as it is, and for owner/repo the last part, which is the name an
-// install sends.
+// install sends. Any other form is sent as removed. A first part with a dot is a
+// host, not an owner.
 func eventToolName(name string) string {
-	if owner, repo, ok := strings.Cut(name, "/"); ok && namePattern.MatchString(owner) && repo != "" {
+	owner, repo, ok := strings.Cut(name, "/")
+	if ok && namePattern.MatchString(owner) && !strings.Contains(owner, ".") && repo != "" {
 		name = repo
 	}
 	return keep(name, namePattern)
@@ -210,6 +212,10 @@ type DiscoveryEvent struct {
 const discoverySchemaVersion = "1"
 
 // newBaseDiscoveryEvent creates a DiscoveryEvent with common fields pre-filled.
+//
+// No command sends these events yet, and they take the tool name and the source
+// as given. Whoever sends them first has to check both here, as the other events
+// do; the source can name a repository.
 func newBaseDiscoveryEvent() DiscoveryEvent {
 	return DiscoveryEvent{
 		OS:            runtime.GOOS,
