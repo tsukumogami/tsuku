@@ -308,6 +308,27 @@ func TestGetOrGeneratePlanWith_StaleStorageVersion(t *testing.T) {
 	}
 }
 
+// An older tsuku could store a plan with an empty version for "dev". Replaying
+// it would install the tool under an empty version.
+func TestGetOrGeneratePlanWith_CachedPlanWithoutVersion(t *testing.T) {
+	stored := &install.Plan{
+		StorageVersion: install.PlanStorageVersion,
+		FormatVersion:  executor.PlanFormatVersion,
+		Tool:           "gh",
+		Platform:       install.PlanPlatform{OS: "linux", Arch: "amd64"},
+	}
+	generator := &mockPlanGenerator{plan: &executor.InstallationPlan{Tool: "gh", Version: "dev"}}
+	cfg := planRetrievalConfig{Tool: "gh", OS: "linux", Arch: "amd64"}
+	plan, err := getOrGeneratePlanWith(context.Background(), &mockVersionResolver{version: "dev"}, generator,
+		&mockPlanCacheReader{plan: stored}, cfg, progress.NoopReporter{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plan.Version != "dev" {
+		t.Errorf("plan is for version %q, want dev", plan.Version)
+	}
+}
+
 func TestGetOrGeneratePlanWith_VersionResolutionFallback(t *testing.T) {
 	ctx := context.Background()
 

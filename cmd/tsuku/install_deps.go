@@ -113,6 +113,11 @@ func getOrGeneratePlanWith(
 			reporter.Status("Cached plan comes from another source, regenerating...")
 			cachedPlan = nil
 		}
+		// An older tsuku could store a plan without a version for "dev".
+		if cachedPlan != nil && cachedPlan.Version != resolvedVersion {
+			reporter.Status("Cached plan is for another version, regenerating...")
+			cachedPlan = nil
+		}
 		if err == nil && cachedPlan != nil {
 			// Convert storage plan to executor plan for validation
 			execPlan := executor.FromStoragePlan(cachedPlan)

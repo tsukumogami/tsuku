@@ -71,8 +71,8 @@ func (e *Executor) lookUpVersion(ctx context.Context, resolver *version.Resolver
 
 // unversioned turns the error for a missing version source into ErrUnversioned
 // when the recipe can do without a version and nobody asked for one. "latest"
-// names no version, and neither does DevVersion, which an update asks for when
-// that is what is installed.
+// names no version, and neither does DevVersion, which is what such a tool is
+// installed as.
 func (e *Executor) unversioned(constraint string, err error) error {
 	if !errors.Is(err, version.ErrNoVersionSource) {
 		return err
