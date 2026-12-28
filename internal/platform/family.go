@@ -103,14 +103,11 @@ func MapDistroToFamily(id string, idLike []string) (string, error) {
 	return "", fmt.Errorf("unknown distro: %s", id)
 }
 
-// osReleasePath is a variable so that tests can stand on another distribution.
-var osReleasePath = "/etc/os-release"
-
 // DetectFamily returns the linux_family for the current system.
 // Returns empty string and nil error if /etc/os-release is missing.
 // Returns an error if the file exists but family cannot be determined.
 func DetectFamily() (string, error) {
-	osRelease, err := ParseOSRelease(osReleasePath)
+	osRelease, err := ParseOSRelease("/etc/os-release")
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			return "", nil

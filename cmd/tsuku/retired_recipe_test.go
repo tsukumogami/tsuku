@@ -5,15 +5,12 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 
 	"github.com/tsukumogami/tsuku/internal/autoinstall"
-	"github.com/tsukumogami/tsuku/internal/executor"
 	"github.com/tsukumogami/tsuku/internal/index"
 	"github.com/tsukumogami/tsuku/internal/install"
-	"github.com/tsukumogami/tsuku/internal/platform"
 	"github.com/tsukumogami/tsuku/internal/project"
 	"github.com/tsukumogami/tsuku/internal/recipe"
 )
@@ -149,9 +146,8 @@ func parentOf(tool string, direct bool) (parent string) {
 	return "parenttool"
 }
 
-// None of the three installs the dependencies, so they look for a retired one
-// themselves.
-func TestDryRunEvalAndSandbox_RefuseARetiredRuntimeDependency(t *testing.T) {
+// Neither installs the dependencies, so they look for a retired one themselves.
+func TestEvalAndSandbox_RefuseARetiredRuntimeDependency(t *testing.T) {
 	for name, direct := range map[string]bool{"direct": true, "through another tool": false} {
 		t.Run(name, func(t *testing.T) {
 			b := newBgUpdate(t)
@@ -169,161 +165,60 @@ func TestDryRunEvalAndSandbox_RefuseARetiredRuntimeDependency(t *testing.T) {
 	}
 }
 
-// A dry run ends as the install would: with the same exit code, and with the
-// reason rather than word of a recipe that wasn't found or fetched.
-func TestDryRun_EndsAsTheInstallAtARetiredRecipe(t *testing.T) {
-	const parent = "parenttool"
-	need := func(name string, depend func(*recipe.MetadataSection)) {
+// Only what an install on that platform would install counts.
+func TestRefuseRetiredDependency_LooksAtThePlatform(t *testing.T) {
+	newBgUpdate(t)
+	retire(retiredTool, noPlatforms["empty list"])
+	need := func(change func(*recipe.MetadataSection)) *recipe.Recipe {
+		middle := bgRecipe(recipe.VersionSection{})
+		middle.Metadata.Name = "middletool"
+		change(&middle.Metadata)
+		loader.CacheRecipe("middletool", middle)
 		r := bgRecipe(recipe.VersionSection{})
-		r.Metadata.Name = name
-		depend(&r.Metadata)
-		loader.CacheRecipe(name, r)
+		r.Metadata.RuntimeDependencies = []string{"middletool"}
+		return r
 	}
-	atInstall := func(m *recipe.MetadataSection) { m.Dependencies = []string{retiredTool} }
-	atRuntime := func(m *recipe.MetadataSection) { m.RuntimeDependencies = []string{retiredTool} }
-
-	// An install of the version that is there uses the plan it was installed by.
-	storePlan := func(b *bgUpdate, version string) {
-		err := install.New(b.cfg).GetState().UpdateTool(bgTool, func(ts *install.ToolState) {
-			v := ts.Versions[version]
-			v.Plan = &install.Plan{
-				StorageVersion: install.PlanStorageVersion, FormatVersion: executor.PlanFormatVersion,
-				Tool: bgTool, Version: version,
-				Platform: install.PlanPlatform{OS: runtime.GOOS, Arch: runtime.GOARCH},
-				Steps:    []install.PlanStep{{Action: "run_command", Params: map[string]any{"command": goodStep}}},
-			}
-			ts.Versions[version] = v
-		})
-		if err != nil {
-			b.t.Fatal(err)
-		}
+	refused := func(r *recipe.Recipe, goos, family string) bool {
+		return refuseRetiredDependency(r, recipe.LoaderOptions{}, goos, "amd64", family) != nil
 	}
 
-	for name, tc := range map[string]struct {
-		tool  string
-		setup func(b *bgUpdate)
-		exit  int
-	}{
-		"the tool itself":         {retiredTool, func(*bgUpdate) {}, ExitInstallFailed},
-		"install-time dependency": {parent, func(*bgUpdate) { need(parent, atInstall) }, ExitDependencyFailed},
-		"runtime dependency":      {parent, func(*bgUpdate) { need(parent, atRuntime) }, ExitInstallFailed},
-		"dependency of a runtime dependency": {parent, func(*bgUpdate) {
-			need("middletool", atInstall)
-			need(parent, func(m *recipe.MetadataSection) { m.RuntimeDependencies = []string{"middletool"} })
-		}, ExitDependencyFailed},
-		"needed by a runtime dependency for another platform": {parent, func(*bgUpdate) {
-			need("middletool", func(m *recipe.MetadataSection) {
-				atInstall(m)
-				m.UnsupportedPlatforms = []string{runtime.GOOS + "/" + runtime.GOARCH}
-			})
-			need(parent, func(m *recipe.MetadataSection) { m.RuntimeDependencies = []string{"middletool"} })
-		}, ExitSuccess},
-		"needed by an installed, current tool that has it": {bgTool, func(b *bgUpdate) {
-			b.installedToo(retiredTool, "1.0.0")
-			need(bgTool, atInstall)
-			b.installedAs("dev", "")
-			storePlan(b, "dev")
-		}, ExitSuccess},
-		"needed by a library at runtime": {parent, func(*bgUpdate) {
-			need("middletool", func(m *recipe.MetadataSection) {
-				atRuntime(m)
-				m.Type, m.Binaries = "library", nil
-			})
-			need(parent, func(m *recipe.MetadataSection) { m.Dependencies = []string{"middletool"} })
-		}, ExitSuccess},
-		"only an installed dependency needs it": {parent, func(b *bgUpdate) {
-			b.installedToo("middletool", "1.0.0")
-			need("middletool", atRuntime)
-			need(parent, func(m *recipe.MetadataSection) { m.Dependencies = []string{"middletool"} })
-		}, ExitSuccess},
-	} {
-		t.Run(name, func(t *testing.T) {
-			orig := installDryRun
-			t.Cleanup(func() { installDryRun = orig })
-			for _, dry := range []bool{true, false} {
-				b := newBgUpdate(t)
-				noNetwork(t)
-				retire(retiredTool, noPlatforms["empty list"])
-				tc.setup(b)
-				installDryRun = dry
-				got := runCommandOutcome(t, func() error { installCmd.Run(installCmd, []string{tc.tool}); return nil })
-				if got.exit != tc.exit {
-					t.Errorf("dry run %v: exit code %d, want %d:\n%s", dry, got.exit, tc.exit, got.stderr)
-				}
-				if tc.exit == ExitSuccess {
-					continue
-				}
-				b.wantAll("the refusal", got.stderr, retiredTool, retiredReason)
-				b.wantNone("the refusal", got.stderr, "not found", "fetch")
-			}
-		})
+	musl := need(func(m *recipe.MetadataSection) {
+		m.Dependencies, m.SupportedLibc = []string{retiredTool}, []string{"musl"}
+	})
+	if !refused(musl, "linux", "alpine") || refused(musl, "linux", "debian") {
+		t.Error("a dependency for musl only must count on Alpine and nowhere else")
+	}
+	mac := need(func(m *recipe.MetadataSection) {
+		m.Dependencies, m.SupportedOS = []string{retiredTool}, []string{"darwin"}
+	})
+	if !refused(mac, "darwin", "") || refused(mac, "linux", "debian") {
+		t.Error("a dependency for macOS only must count there and nowhere else")
+	}
+	library := need(func(m *recipe.MetadataSection) {
+		m.RuntimeDependencies, m.Type, m.Binaries = []string{retiredTool}, "library", nil
+	})
+	if refused(library, "linux", "debian") {
+		t.Error("an install leaves the runtime dependencies of a library alone")
 	}
 }
 
-// The other commands with a dry run go on past such a tool, as they do without
-// --dry-run.
-func TestDryRun_GoesOnPastARetiredDependency(t *testing.T) {
-	const other = "zzz-other"
-	setup := func(t *testing.T) *bgUpdate {
+// A dry run of a retired tool ends as the install does: with the same exit code,
+// and with the reason rather than word of a recipe that wasn't found or fetched.
+func TestDryRun_EndsAsTheInstallOfARetiredTool(t *testing.T) {
+	orig := installDryRun
+	t.Cleanup(func() { installDryRun = orig })
+	for _, dry := range []bool{true, false} {
 		b := newBgUpdate(t)
 		noNetwork(t)
 		retire(retiredTool, noPlatforms["empty list"])
-		r := bgRecipe(recipe.VersionSection{})
-		r.Metadata.Dependencies = []string{retiredTool}
-		loader.CacheRecipe(bgTool, r)
-		o := bgRecipe(recipe.VersionSection{})
-		o.Metadata.Name = other
-		loader.CacheRecipe(other, o)
-		return b
-	}
-	t.Run("update --all", func(t *testing.T) {
-		b := setup(t)
-		b.installedToo(other, "1.0.0")
-		orig := updateDryRun
-		t.Cleanup(func() { updateDryRun = orig })
-		updateDryRun = true
-		got := b.update(true)
-		if got.exited && got.exit != ExitSuccess {
-			t.Errorf("exit code %d", got.exit)
+		installDryRun = dry
+		got := runCommandOutcome(t, func() error { installCmd.Run(installCmd, []string{retiredTool}); return nil })
+		if got.exit != ExitInstallFailed {
+			t.Errorf("dry run %v: exit code %d, want %d:\n%s", dry, got.exit, ExitInstallFailed, got.stderr)
 		}
-		b.wantAll("the output", got.stdout+got.stderr, retiredReason, other+"@")
-	})
-	t.Run("a project", func(t *testing.T) {
-		b := setup(t)
-		got := runCommandOutcome(t, func() error {
-			runProjectDryRun([]toolEntry{{Name: bgTool}, {Name: other}})
-			return nil
-		})
-		b.wantAll("the output", got.stdout+got.stderr, retiredReason, other+"@", "1 tool failing")
-	})
-}
-
-// A dry run needs no Linux family, so it works on a distribution tsuku doesn't
-// know.
-func TestDryRun_UnknownDistribution(t *testing.T) {
-	if runtime.GOOS != "linux" {
-		t.Skip("only Linux has distributions")
+		b.wantAll("the refusal", got.stderr, retiredTool, retiredReason)
+		b.wantNone("the refusal", got.stderr, "not found", "fetch")
 	}
-	file := filepath.Join(t.TempDir(), "os-release")
-	if err := os.WriteFile(file, []byte("ID=nosuchdistro\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(platform.SetOSReleasePathForTest(file))
-	if _, err := platform.DetectTarget(); err == nil {
-		t.Fatal("the distribution is known")
-	}
-	orig := installDryRun
-	t.Cleanup(func() { installDryRun = orig })
-	installDryRun = true
-
-	b := newBgUpdate(t)
-	noNetwork(t)
-	loader.CacheRecipe(bgTool, bgRecipe(recipe.VersionSection{}))
-	got := runCommandOutcome(t, func() error { installCmd.Run(installCmd, []string{bgTool}); return nil })
-	if got.exited && got.exit != ExitSuccess {
-		t.Errorf("exit code %d:\n%s", got.exit, got.stderr)
-	}
-	b.wantAll("the output", got.stdout, "Would install: "+bgTool+"@")
 }
 
 func TestInfo_ShowsTheReasonOfARetiredRecipe(t *testing.T) {

@@ -292,7 +292,7 @@ Exit codes for project install:
 				if installDryRun {
 					if err := runDryRun(qualifiedName, resolveVersion); err != nil {
 						printError(err)
-						exitWithCode(dryRunExitCode(err))
+						exitWithCode(ExitInstallFailed)
 					}
 					continue
 				}
@@ -353,7 +353,7 @@ Exit codes for project install:
 			if installDryRun {
 				if err := runDryRun(toolName, resolveVersion); err != nil {
 					printError(err)
-					exitWithCode(dryRunExitCode(err))
+					exitWithCode(ExitInstallFailed)
 				}
 				continue
 			}
@@ -522,9 +522,6 @@ func runDryRun(toolName, reqVersion string) error {
 	// Check platform support before installation
 	if !r.SupportsPlatformRuntime() {
 		return r.NewUnsupportedPlatformError()
-	}
-	if err := refuseMissingRetiredDependency(r); err != nil {
-		return err
 	}
 
 	// Create executor
