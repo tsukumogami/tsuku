@@ -904,7 +904,8 @@ asserting it matches the event payload.
 
 A subscriber may only mutate the on-disk record for the **tool named in
 the event it is handling**. The notices subscriber writes/removes
-`notices/<event.Tool>.json` and no other file. This contract preserves
+`notices/<event.Tool>.json`. It also removes `notices/source--<event.Tool>.json`,
+the tool's notice about a changed source, and touches no other file. This contract preserves
 per-tool atomicity for future subscribers; a "summary" subscriber that
 rewrote multiple notice files at once would open a lost-update window
 between foreground rendering and background re-writes. The contract is

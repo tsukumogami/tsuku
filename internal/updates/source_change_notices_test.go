@@ -49,3 +49,22 @@ func TestRunUpdateCheck_SourceChangeKeepsAFailedUpdate(t *testing.T) {
 		t.Errorf("notices = %+v, want only the failed update", left)
 	}
 }
+
+// The notice names the version the new source offers. That must not make it
+// read as an update to this version.
+func TestDisplayNotifications_StoppedUpdateWithAnOfferedVersion(t *testing.T) {
+	cfg, userCfg := movedHome(t)
+	const text = "moved now comes from a different source and wasn't updated."
+	if err := notices.WriteNotice(notices.NoticesDir(cfg.HomeDir), &notices.Notice{
+		Tool: notices.SourceNoticePrefix + "moved", AttemptedVersion: "6.0.0",
+		Kind: notices.KindSourceChanged, Messages: []string{text}, Timestamp: time.Now(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	clearSuppressEnv(t)
+	mockTTY(t, true)
+	output := string(captureStderr(t, func() { DisplayNotifications(cfg, userCfg, false, nil) }))
+	if strings.TrimSpace(output) != text {
+		t.Errorf("output = %q, want only %q", output, text)
+	}
+}
