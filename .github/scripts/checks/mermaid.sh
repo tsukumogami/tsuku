@@ -145,12 +145,70 @@ if [[ "$MERMAID_COUNT" -eq 0 ]]; then
     exit $EXIT_PASS
 fi
 
-# Extract each mermaid block separately and find the one with I<number> or M<number> nodes
-# This is the issue dependency diagram - other diagrams are ignored for validation
+# node_names : prints the I<number> and M<number> nodes of the diagram text on stdin, one per line and
+# in the order they stand. MM06 to MM09, MM11, MM15 to MM19 and the first half of MM21 use its answer.
+#
+# A name counts only where a node may stand: at the start of a line, or after ";", "&", "|", a link,
+# "}" (the end of a directive or an accDescr), "end", or "style" (Mermaid draws a node for that).
+# Names elsewhere are in a label, an edge's text, or a class or click line. Labels aren't cut out
+# first: a stray quote mark or bracket would take real nodes with them. So a name that follows one of
+# these inside a label, or starts a line there, still counts.
+#
+# A link counts only with its last character, so that the "--" or "==" in front of an edge's text
+# doesn't make a node of the text's first word. The end of a name is looked for by hand, since awk has
+# no portable word edge: \b is a backspace in GNU awk and mawk, and this has to work in both.
+#
+# Whatever isn't printable ASCII counts as a blank before a name, since a no-break space is one to
+# Mermaid. So a letter outside ASCII right before a name is dropped too, and the name counts. A
+# carriage return ends a line, as Mermaid has it. Comment lines hold no nodes. A subgraph's name isn't
+# a node; one with more words behind it is a title, and names nothing.
+node_names() {
+    tr '\r' '\n' | LC_ALL=C awk '
+        /^[ \t]*%%/ && !/^[ \t]*%%[{]/ { next }
+        /^[ \t]*subgraph[ \t]+[IM][0-9]+[ \t]*(\[|;|$)/ {
+            name = $2
+            sub(/[^A-Z0-9].*/, "", name)
+            subgraphs[name] = 1
+        }
+        {
+            parts = split($0, part, /;|&|[|]|[}]%*|--+[->xo]|==+[=>xo]|[.]-[>xo]?|~~~+/)
+            for (i = 1; i <= parts; i++) {
+                sub(/^[^!-~]+/, "", part[i])
+                sub(/^((end|style)[^!-~]+)+/, "", part[i])
+                if (match(part[i], /^[IM][0-9]+/) && substr(part[i], RLENGTH + 1, 1) !~ /[A-Za-z0-9_]/) {
+                    names[++count] = substr(part[i], 1, RLENGTH)
+                }
+            }
+        }
+        END {
+            for (i = 1; i <= count; i++) if (!(names[i] in subgraphs)) print names[i]
+        }
+    '
+}
+
+# other_kind : succeeds when the first line of the diagram text on stdin is the name of another kind of
+# diagram than a graph, and nothing else. A gantt chart may have a milestone M1, a sequence diagram a
+# participant M1. Blank lines, comments, directives and front matter may come before. With any other
+# first line the diagram is read, so that no node is lost. awk reads all of the text: if it stopped
+# early, pipefail could report a match as a miss (#2901).
+other_kind() {
+    tr '\r' '\n' | awk '
+        first || /^[ \t]*(%%.*)?$/ { next }
+        /^---[ \t]*$/ { front = !front; next }
+        front { next }
+        {
+            first = 1
+            found = /^[ \t]*(sequenceDiagram|(state|class)Diagram(-v2)?|erDiagram|gantt|timeline|mindmap|journey|quadrantChart)[ \t]*$/
+        }
+        END { exit !found }
+    '
+}
+
+# Go through every mermaid block. The first one with I<number> or M<number> nodes is the issue
+# dependency diagram, which is validated; further ones are counted, and all other diagrams ignored.
 DEPENDENCY_DIAGRAM_CONTENT=""
 ALL_DEPENDENCY_NODES=""
 ISSUE_NODES=""
-MILESTONE_NODES=""
 
 # Use a unique separator that won't appear in mermaid diagrams
 BLOCK_SEP="__MERMAID_BLOCK_SEP_$$__"
@@ -169,36 +227,24 @@ ALL_BLOCKS=$(awk -v sep="$BLOCK_SEP" '
 
 # Process each block
 DIAGRAM_END=0  # The line the dependency diagram closes on
+ISSUE_DIAGRAM_COUNT=0
 current_block=""
 while IFS= read -r line; do
     if [[ "$line" == "$BLOCK_SEP "* ]]; then
         # End of block, process it
-        if [[ -n "$current_block" ]]; then
-            # Check if this block contains I<number> nodes
-            block_issue_nodes=$(echo "$current_block" | grep -oE '\bI[0-9]+\b' | sort -u || true)
+        if [[ -n "$current_block" ]] && ! other_kind <<< "$current_block"; then
+            block_nodes=$(node_names <<< "$current_block" | sort -u)
 
-            # Check for M<number> nodes (excluding subgraph names)
-            block_subgraph_ids=$(echo "$current_block" | grep -E '^\s*subgraph\s+' | \
-                sed 's/^\s*subgraph\s*//' | sed 's/\[.*$//' | tr -d ' ' || true)
-            block_milestone_nodes_raw=$(echo "$current_block" | grep -oE '\bM[0-9]+\b' | sort -u || true)
-            block_milestone_nodes=""
-            if [[ -n "$block_milestone_nodes_raw" ]]; then
-                while IFS= read -r mnode; do
-                    [[ -z "$mnode" ]] && continue
-                    if [[ -z "$block_subgraph_ids" ]] || ! grep -qE "^${mnode}$" <<< "$block_subgraph_ids"; then
-                        block_milestone_nodes=$(printf '%s\n%s' "$block_milestone_nodes" "$mnode")
-                    fi
-                done <<< "$block_milestone_nodes_raw"
-                block_milestone_nodes=$(echo "$block_milestone_nodes" | grep -v '^$' | sort -u || true)
-            fi
-
-            # If this block has I<number> or M<number> nodes, it's the dependency diagram
-            if [[ -n "$block_issue_nodes" || -n "$block_milestone_nodes" ]]; then
-                DEPENDENCY_DIAGRAM_CONTENT="$current_block"
-                ISSUE_NODES="$block_issue_nodes"
-                MILESTONE_NODES="$block_milestone_nodes"
-                DIAGRAM_END="${line##* }"
-                break  # Only validate the first dependency diagram found
+            # If this block has I<number> or M<number> nodes, it's an issue dependency diagram. Only
+            # the first is validated; the others are counted, for MM08.
+            if [[ -n "$block_nodes" ]]; then
+                ISSUE_DIAGRAM_COUNT=$((ISSUE_DIAGRAM_COUNT + 1))
+                if [[ "$ISSUE_DIAGRAM_COUNT" -eq 1 ]]; then
+                    DEPENDENCY_DIAGRAM_CONTENT="$current_block"
+                    ALL_DEPENDENCY_NODES="$block_nodes"
+                    ISSUE_NODES=$(grep '^I' <<< "$block_nodes" || true)
+                    DIAGRAM_END="${line##* }"
+                fi
             fi
         fi
         current_block=""
@@ -212,7 +258,6 @@ while IFS= read -r line; do
     fi
 done <<< "$ALL_BLOCKS"
 
-ALL_DEPENDENCY_NODES=$(printf '%s\n%s' "$ISSUE_NODES" "$MILESTONE_NODES" | grep -v '^$' | sort -u || true)
 HAS_ISSUE_DIAGRAM=0
 if [[ -n "$ALL_DEPENDENCY_NODES" ]]; then
     HAS_ISSUE_DIAGRAM=1
@@ -241,40 +286,6 @@ fi
 # Continue with detailed validation
 
 # MM08: Only one issue dependency diagram per doc
-# Count mermaid blocks that contain I<number> or M<number> nodes (not just any diagram)
-# Each line is split into words, so that a name can be compared with the subgraph names and no
-# word edge is needed: awk has no portable one, and \b is a backspace in GNU awk and mawk.
-ISSUE_DIAGRAM_COUNT=$(awk '
-    /^```mermaid/ { in_mermaid = 1; split("", nodes); split("", subgraphs); next }
-    /^```/ && in_mermaid {
-        in_mermaid = 0
-        # Check if block contains I<number> or M<number> nodes (not as subgraph names)
-        for (node in nodes) {
-            if (!(node in subgraphs)) { count++; break }
-        }
-        next
-    }
-    in_mermaid && /^[ \t]*subgraph[ \t]/ {
-        sub(/^[ \t]*subgraph[ \t]+/, "")
-        sub(/[^A-Za-z0-9_].*/, "")
-        subgraphs[$0] = 1
-        next
-    }
-    in_mermaid {
-        # An M<number> counts only where its label starts, so "[" stays on the word before it
-        gsub(/\[/, "[ ")
-        gsub(/[^A-Za-z0-9_[]+/, " ")
-        words = split($0, word, " ")
-        for (i = 1; i <= words; i++) {
-            if (word[i] ~ /^(I[0-9]+\[?|M[0-9]+\[)$/) {
-                sub(/\[/, "", word[i])
-                nodes[word[i]] = 1
-            }
-        }
-    }
-    END { print count+0 }
-' "$DOC_PATH")
-
 if [[ "$ISSUE_DIAGRAM_COUNT" -gt 1 ]]; then
     emit_fail "MM08: Only one issue dependency diagram allowed per document, found $ISSUE_DIAGRAM_COUNT. See: .github/scripts/docs/MM08.md"
     exit $EXIT_FAIL
@@ -385,8 +396,7 @@ while IFS= read -r line; do
     fi
 done <<< "$MERMAID_CONTENT"
 
-# Extract all node definitions (I<number>["..."] or M<number>["..."])
-# Use the already extracted dependency nodes (issues + milestones)
+# The issue and milestone nodes node_names found
 DIAGRAM_NODES="$ALL_DEPENDENCY_NODES"
 
 # MM10: Validate node naming convention
@@ -510,9 +520,11 @@ if [[ "$SKIP_STATUS_CHECK" -eq 0 ]] && { [[ -n "$GITHUB_STATE_FILE" ]] || comman
     while IFS= read -r line; do
         # Match edges: I/M nodes connected by --> or ---
         if grep -qE -- '[IM][0-9]+\s*(-->|---)\s*[IM][0-9]+' <<< "$line"; then
-            # Extract source and target
-            SOURCE=$(echo "$line" | grep -oE '[IM][0-9]+' | head -1 || true)
-            TARGET=$(echo "$line" | grep -oE '[IM][0-9]+' | tail -1)
+            # Extract source and target: the first and the last node on the line. One line doesn't
+            # show the diagram's subgraphs, so the name of one counts here.
+            LINE_NODES=$(node_names <<< "$line")
+            SOURCE=$(sed -n '1p' <<< "$LINE_NODES")
+            TARGET=$(sed -n '$p' <<< "$LINE_NODES")
             if [[ -n "$SOURCE" && -n "$TARGET" && "$SOURCE" != "$TARGET" ]]; then
                 # Add source as a blocker of target
                 BLOCKERS[$TARGET]="${BLOCKERS[$TARGET]:-} $SOURCE"
@@ -917,7 +929,7 @@ if [[ -n "$DIAGRAM_NODES" ]] && grep -q "^## Implementation Issues" "$DOC_PATH";
         NODE_ID="I${issue_num}"
         ACTUAL="${ACTUAL_CLASS[$NODE_ID]:-}"
 
-        # Skip if node not in diagram
+        # Skip if no class line names the node
         [[ -z "$ACTUAL" ]] && continue
 
         # Check if cross-repo reference (absolute URL or path outside repo)
@@ -1031,7 +1043,7 @@ if [[ -n "$DIAGRAM_NODES" ]] && grep -q "^## Implementation Issues" "$DOC_PATH";
         ACTUAL="${ACTUAL_CLASS[$NODE_ID]:-}"
         IS_STRUCK="${CHILD_REF_STRUCK[$issue_num]}"
 
-        # Skip if node not in diagram
+        # Skip if no class line names the node
         [[ -z "$ACTUAL" ]] && continue
 
         if [[ "$ACTUAL" == "tracksDesign" || "$ACTUAL" == "tracksPlan" ]]; then
