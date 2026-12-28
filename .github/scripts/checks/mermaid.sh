@@ -280,9 +280,9 @@ if [[ "$ISSUE_DIAGRAM_COUNT" -gt 1 ]]; then
     exit $EXIT_FAIL
 fi
 
-# Use only the dependency diagram content for validation. Blanks at the end of a class line are
-# cut here, once: the rules below take the class name off the end to get at the nodes.
-MERMAID_CONTENT=$(sed -E '/^\s*class\s+\S/s/[[:blank:]]+$//' <<< "$DEPENDENCY_DIAGRAM_CONTENT")
+# Use only the dependency diagram content for validation. Spaces and tabs at the end of a class
+# line are cut here, once: the rules below take the class name off the end to get at the nodes.
+MERMAID_CONTENT=$(sed -E '/^\s*class\s+\S/s/[ \t]+$//' <<< "$DEPENDENCY_DIAGRAM_CONTENT")
 
 FAILED=0
 
@@ -303,11 +303,12 @@ fi
 
 # empty_labels - Print stdin with the text of quoted node labels taken out, so that an arrow in
 # one isn't read as an edge. Only quotes directly inside their own brackets count, with no such
-# bracket in the text: in I1["one] --> I2[two"] the arrow stays. An arrow in any other label is
-# still refused, on purpose: where such a label ends can't be told from an edge. One pattern
-# takes all three brackets, so that a bracket in one label's text can't pair with the next label's.
+# bracket in the text: in I1["one] --> I2[two"] the arrow stays. An arrow in any other label
+# stays too, since where such a label ends can't be told from an edge: MM03 and MM04 refuse it.
+# The last part of the pattern steps over every other quoted text and keeps it (\1), so that a
+# bracket at the end of one can't pair with a bracket at the start of the next.
 empty_labels() {
-    sed -E 's/\["[^]["]*"\]|\("[^()"]*"\)|\{"[^{}"]*"\}/""/g'
+    sed -E 's/\["[^]["]*"\]|\("[^()"]*"\)|\{"[^{}"]*"\}|("[^"]*")/""\1/g'
 }
 
 # MM03: Check for edges inside subgraph blocks
