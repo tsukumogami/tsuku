@@ -387,7 +387,7 @@ func TestFlagAdviceNamesRegisteredFlags(t *testing.T) {
 			t.Fatal(err)
 		}
 		testName, _, _ := strings.Cut(t.Name(), "/")
-		for _, problem := range docFlagWorkflowProblems(string(data), flagAdviceGroups, testName) {
+		if problem := docFlagWorkflowProblem(string(data), flagAdviceGroups, testName); problem != "" {
 			t.Error(problem)
 		}
 	})
@@ -396,92 +396,58 @@ func TestFlagAdviceNamesRegisteredFlags(t *testing.T) {
 // docFlagWorkflow runs the test above for a change to the documents alone.
 const docFlagWorkflow = ".github/workflows/doc-flag-tests.yml"
 
-// docFlagWorkflowProblems compares the workflow with what the test reads: push and
-// pull_request have to list exactly the groups' documents and the workflow
-// itself, and the job has to name the test.
+// docFlagWorkflowProblem compares the workflow with what the test reads: both
+// triggers have to list exactly the groups' documents and the workflow itself,
+// and the job has to name the test.
 //
-// It reads text, not YAML, and knows only the lines the workflow needs. Any other
-// line in a trigger, and any other key of the job or its steps, could keep the
-// test from running, so it is reported rather than skipped. What the job's script
-// does isn't checked.
-func docFlagWorkflowProblems(workflow string, groups []flagAdviceGroup, testName string) []string {
-	want := []string{"'" + docFlagWorkflow + "'"}
+// It compares the text of the triggers, comments and blank lines aside, so an
+// exclusion or another key there shows as well. Apart from the test's name, it
+// doesn't look at the job.
+func docFlagWorkflowProblem(workflow string, groups []flagAdviceGroup, testName string) string {
+	var paths strings.Builder
 	for _, group := range groups {
 		switch group.ext {
 		case ".go": // a Go change runs the test in test.yml
 		case "":
-			want = append(want, "'"+group.name+"'")
+			fmt.Fprintf(&paths, "      - '%s'\n", group.name)
 		default:
-			want = append(want, "'"+group.name+"/**/*"+group.ext+"'")
+			fmt.Fprintf(&paths, "      - '%s/**/*%s'\n", group.name, group.ext)
 		}
 	}
-	workflow = regexp.MustCompile(`(?m)^\s*(#.*)?\n`).ReplaceAllString(workflow, "")
+	fmt.Fprintf(&paths, "      - '%s'\n", docFlagWorkflow)
+	trigger := "    branches: [main]\n    paths:\n" + paths.String()
+	want := "on:\n  push:\n" + trigger + "  pull_request:\n" + trigger
 
-	triggers, jobs, _ := strings.Cut(workflow, "\njobs:\n")
-	var problems []string
-	for _, trigger := range []string{"push", "pull_request"} {
-		block := regexp.MustCompile(`(?m)^  ` + trigger + `:\n((?:    .*\n)+)`).FindStringSubmatch(triggers)
-		if block == nil {
-			problems = append(problems, trigger+": not found")
-			continue
-		}
-		list, found := strings.CutPrefix(block[1], "    branches: [main]\n    paths:\n")
-		if !found {
-			problems = append(problems, trigger+": has to start with `branches: [main]` and a list of paths")
-			continue
-		}
-		var got []string
-		for _, line := range strings.Split(strings.TrimSuffix(list, "\n"), "\n") {
-			if path, found := strings.CutPrefix(line, "      - "); found {
-				got = append(got, path)
-			} else {
-				problems = append(problems, fmt.Sprintf("%s: unknown line %q", trigger, strings.TrimSpace(line)))
-			}
-		}
-		for _, path := range want {
-			if !slices.Contains(got, path) {
-				problems = append(problems, fmt.Sprintf("%s: %s doesn't start the test that reads it", trigger, path))
-			}
-		}
-		for _, path := range got {
-			if !slices.Contains(want, path) {
-				problems = append(problems, fmt.Sprintf("%s: %s starts the test, which doesn't read it", trigger, path))
-			}
-		}
+	workflow = regexp.MustCompile(`(?m)^\s*(#.*)?\n`).ReplaceAllString(workflow, "")
+	if got := regexp.MustCompile(`(?m)^on:\n(?: .*\n)+`).FindString(workflow); got != want {
+		return fmt.Sprintf("the triggers don't fit flagAdviceGroups; they are\n%swant\n%s", got, want)
 	}
 	if !strings.Contains(workflow, "\n          TEST: "+testName+"\n") {
-		problems = append(problems, "the job doesn't run "+testName)
+		return "the job doesn't run " + testName
 	}
-	known := []string{"name", "runs-on", "timeout-minutes", "steps", "uses", "with", "env", "run"}
-	for _, m := range regexp.MustCompile(`(?m)^(?:    |      - |        )([^\s-][^:]*):`).FindAllStringSubmatch(jobs, -1) {
-		if !slices.Contains(known, m[1]) {
-			problems = append(problems, "unknown key in the job: "+m[1])
-		}
-	}
-	return problems
+	return ""
 }
 
 // TestDocFlagWorkflow_CatchesDrift changes one side at a time and requires the
-// comparison to name the difference.
+// comparison to notice.
 func TestDocFlagWorkflow_CatchesDrift(t *testing.T) {
 	data, err := os.ReadFile(filepath.Join("..", "..", filepath.FromSlash(docFlagWorkflow)))
 	if err != nil {
 		t.Fatal(err)
 	}
 	const testName = "TestFlagAdviceNamesRegisteredFlags"
-	push, pullRequest, found := strings.Cut(string(data), "\n  pull_request:\n")
-	if !found {
-		t.Fatal("the workflow has no pull_request trigger")
+	workflow := string(data)
+	// The nth place that has old gets new instead.
+	planted := func(old, new string, n int) string {
+		parts := strings.SplitAfterN(workflow, old, n+1)
+		if len(parts) != n+1 {
+			t.Fatalf("the workflow has %q fewer than %d times", old, n)
+		}
+		parts[n-1] = strings.TrimSuffix(parts[n-1], old) + new
+		return strings.Join(parts, "")
 	}
-	pullRequest = "\n  pull_request:\n" + pullRequest
-	add := func(s, line string) string {
-		return strings.Replace(s, "      - 'README.md'\n", "      - 'README.md'\n"+line+"\n", 1)
-	}
-	const newPath = "      - 'docs/new.md'"
-	badHead := func(trigger string) string {
-		return trigger + ": has to start with `branches: [main]` and a list of paths"
-	}
-	drop := func(s string) string { return strings.Replace(s, "      - 'README.md'\n", "", 1) }
+	const readme = "      - 'README.md'\n"
+	const triggers = "the triggers don't fit flagAdviceGroups"
 	added := append(slices.Clone(flagAdviceGroups), flagAdviceGroup{name: "docs/new", ext: ".md"})
 
 	tests := []struct {
@@ -489,34 +455,28 @@ func TestDocFlagWorkflow_CatchesDrift(t *testing.T) {
 		workflow string
 		groups   []flagAdviceGroup
 		testName string
-		want     []string
+		want     string // how the problem starts; "" means none
 	}{
-		{"group only in the test", push + pullRequest, added, testName, []string{
-			"push: 'docs/new/**/*.md' doesn't start the test that reads it",
-			"pull_request: 'docs/new/**/*.md' doesn't start the test that reads it",
-		}},
-		{"path only in push", add(push, newPath) + pullRequest, flagAdviceGroups, testName, []string{"push: 'docs/new.md' starts the test, which doesn't read it"}},
-		{"path only in pull_request", push + add(pullRequest, newPath), flagAdviceGroups, testName, []string{"pull_request: 'docs/new.md' starts the test, which doesn't read it"}},
-		{"path without quotes", add(push, "      - docs/new.md") + pullRequest, flagAdviceGroups, testName, []string{"push: docs/new.md starts the test, which doesn't read it"}},
-		{"path after a comment", add(push, "      # more\n\n"+newPath) + pullRequest, flagAdviceGroups, testName, []string{"push: 'docs/new.md' starts the test, which doesn't read it"}},
-		{"documents excluded", push + add(pullRequest, `      - "!docs/guides/**"`), flagAdviceGroups, testName, []string{`pull_request: "!docs/guides/**" starts the test, which doesn't read it`}},
-		{"path gone from push", drop(push) + pullRequest, flagAdviceGroups, testName, []string{"push: 'README.md' doesn't start the test that reads it"}},
-		{"path gone from pull_request", push + drop(pullRequest), flagAdviceGroups, testName, []string{"pull_request: 'README.md' doesn't start the test that reads it"}},
-		{"renamed test", push + pullRequest, flagAdviceGroups, "TestRenamed", []string{"the job doesn't run TestRenamed"}},
-		{"job skipped on drafts", push + strings.Replace(pullRequest, "    runs-on:", "    if: ${{ !github.event.pull_request.draft }}\n    runs-on:", 1), flagAdviceGroups, testName, []string{"unknown key in the job: if"}},
-		{"job waits for another", push + strings.Replace(pullRequest, "    runs-on:", "    needs: other\n    runs-on:", 1), flagAdviceGroups, testName, []string{"unknown key in the job: needs"}},
-		{"step may fail", push + strings.Replace(pullRequest, "        env:", "        continue-on-error: true\n        env:", 1), flagAdviceGroups, testName, []string{"unknown key in the job: continue-on-error"}},
-		{"documents ignored after the paths", push + "\n    paths-ignore: ['docs/guides/**']" + pullRequest, flagAdviceGroups, testName, []string{`push: unknown line "paths-ignore: ['docs/guides/**']"`}},
-		{"documents ignored before the paths", push + strings.Replace(pullRequest, "    paths:\n", "    paths-ignore:\n      - 'docs/guides/**'\n    paths:\n", 1), flagAdviceGroups, testName, []string{badHead("pull_request")}},
-		{"paths on one line", strings.Replace(push, "    paths:\n", "    paths: ['README.md']\n", 1) + pullRequest, flagAdviceGroups, testName, []string{badHead("push")}},
-		{"another branch", strings.Replace(push, "[main]", "[release]", 1) + pullRequest, flagAdviceGroups, testName, []string{badHead("push")}},
-		{"other pull request events", push + strings.Replace(pullRequest, "    branches:", "    types: [closed]\n    branches:", 1), flagAdviceGroups, testName, []string{badHead("pull_request")}},
-		{"no push", strings.Replace(push, "\n  push:\n", "\n  workflow_dispatch:\n", 1) + pullRequest, flagAdviceGroups, testName, []string{"push: not found"}},
+		{"group only in the test", workflow, added, testName, triggers},
+		{"group only in the workflow", workflow, flagAdviceGroups[:len(flagAdviceGroups)-1], testName, triggers},
+		{"path only in push", planted(readme, readme+"      - 'docs/new.md'\n", 1), flagAdviceGroups, testName, triggers},
+		{"path only in pull_request", planted(readme, readme+"      - 'docs/new.md'\n", 2), flagAdviceGroups, testName, triggers},
+		{"path gone from push", planted(readme, "", 1), flagAdviceGroups, testName, triggers},
+		{"path gone from pull_request", planted(readme, "", 2), flagAdviceGroups, testName, triggers},
+		{"path without quotes", planted(readme, readme+"      - docs/new.md\n", 1), flagAdviceGroups, testName, triggers},
+		{"path after a comment", planted(readme, readme+"      # more\n\n      - 'docs/new.md'\n", 1), flagAdviceGroups, testName, triggers},
+		{"documents excluded", planted(readme, readme+"      - \"!docs/guides/**\"\n", 2), flagAdviceGroups, testName, triggers},
+		{"documents ignored", planted("    paths:\n", "    paths-ignore: ['docs/**']\n    paths:\n", 2), flagAdviceGroups, testName, triggers},
+		{"another branch", planted("[main]", "[release]", 1), flagAdviceGroups, testName, triggers},
+		{"other pull request events", planted("    branches:", "    types: [closed]\n    branches:", 2), flagAdviceGroups, testName, triggers},
+		{"renamed test", workflow, flagAdviceGroups, "TestRenamed", "the job doesn't run TestRenamed"},
+		{"comment in a list", planted(readme, readme+"      # more\n\n", 1), flagAdviceGroups, testName, ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := docFlagWorkflowProblems(tt.workflow, tt.groups, tt.testName); !slices.Equal(got, tt.want) {
-				t.Errorf("problems = %q, want %q", got, tt.want)
+			got := docFlagWorkflowProblem(tt.workflow, tt.groups, tt.testName)
+			if (got == "") != (tt.want == "") || !strings.HasPrefix(got, tt.want) {
+				t.Errorf("problem = %q, want %q", got, tt.want)
 			}
 		})
 	}

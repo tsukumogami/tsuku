@@ -8,11 +8,9 @@ name: Documentation Flag Tests
 # start its matrix job as well, and leave the checks a release requires as skipped
 # on a commit that changed only documents.
 #
-# The same test holds this file to itself: the paths below, in both lists, have to
-# be the documents it reads, and TEST has to be its name. It also reports trigger
-# lines and job keys it doesn't know, an `if:` for example, since they could keep it
-# from running. To add a document, change flagAdviceGroups in
-# cmd/tsuku/flag_advice_test.go and both lists together.
+# The same test holds this file to itself: the triggers below have to list exactly
+# the documents it reads, and TEST has to be its name. To add a document, change
+# flagAdviceGroups in cmd/tsuku/flag_advice_test.go and both lists together.
 
 on:
   push:
