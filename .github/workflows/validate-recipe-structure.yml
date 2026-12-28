@@ -162,6 +162,9 @@ jobs:
 
       # Copied into .claude/shirabe-extensions/verification-map.json (the /work-on verification map), with any deliberate differences noted in work-on.md beside it; change all three together.
       - name: Check libc coverage for embedded recipes
+        env:
+          # Look up dependencies in this checkout's recipes, not in main's over the network.
+          TSUKU_REGISTRY_URL: ${{ github.workspace }}
         run: |
           echo "Checking libc coverage for embedded library recipes..."
           echo ""
