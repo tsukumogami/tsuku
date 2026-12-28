@@ -182,7 +182,7 @@ while IFS= read -r line; do
             if [[ -n "$block_milestone_nodes_raw" ]]; then
                 while IFS= read -r mnode; do
                     [[ -z "$mnode" ]] && continue
-                    if [[ -z "$block_subgraph_ids" ]] || ! echo "$block_subgraph_ids" | grep -qE "^${mnode}$"; then
+                    if [[ -z "$block_subgraph_ids" ]] || ! grep -qE "^${mnode}$" <<< "$block_subgraph_ids"; then
                         block_milestone_nodes=$(printf '%s\n%s' "$block_milestone_nodes" "$mnode")
                     fi
                 done <<< "$block_milestone_nodes_raw"
@@ -263,7 +263,7 @@ MERMAID_CONTENT="$DEPENDENCY_DIAGRAM_CONTENT"
 FAILED=0
 
 # MM01: Check for flowchart keyword
-if echo "$MERMAID_CONTENT" | grep -qE '^flowchart\b'; then
+if grep -qE '^flowchart\b' <<< "$MERMAID_CONTENT"; then
     emit_fail "MM01: Mermaid diagram should use 'graph', not 'flowchart'. See: .github/scripts/docs/MM01.md"
     FAILED=1
 fi
@@ -271,7 +271,7 @@ fi
 # MM02: Check for direction (LR or TD)
 GRAPH_LINE=$(echo "$MERMAID_CONTENT" | grep -E '^graph\b' | head -1 || true)
 if [[ -n "$GRAPH_LINE" ]]; then
-    if ! echo "$GRAPH_LINE" | grep -qE '^graph\s+(LR|TD)\b'; then
+    if ! grep -qE '^graph\s+(LR|TD)\b' <<< "$GRAPH_LINE"; then
         emit_fail "MM02: Mermaid diagram missing direction (LR or TD). See: .github/scripts/docs/MM02.md"
         FAILED=1
     fi
@@ -287,16 +287,16 @@ while IFS= read -r line; do
     [[ -z "$line" || "$line" =~ ^[[:space:]]*%% ]] && continue
 
     # Track subgraph entry/exit
-    if echo "$line" | grep -qE '^\s*subgraph\b'; then
+    if grep -qE '^\s*subgraph\b' <<< "$line"; then
         IN_SUBGRAPH=$((IN_SUBGRAPH + 1))
-    elif echo "$line" | grep -qE '^\s*end\b'; then
+    elif grep -qE '^\s*end\b' <<< "$line"; then
         IN_SUBGRAPH=$((IN_SUBGRAPH - 1))
         [[ $IN_SUBGRAPH -lt 0 ]] && IN_SUBGRAPH=0
     fi
 
     # Check for edge while inside subgraph
     if [[ $IN_SUBGRAPH -gt 0 ]]; then
-        if echo "$line" | grep -qE -- '-->|---'; then
+        if grep -qE -- '-->|---' <<< "$line"; then
             # Extract the edge for error message
             EDGE=$(echo "$line" | grep -oE -- '[A-Za-z0-9_]+\s*(-->|---)\s*[A-Za-z0-9_]+' | head -1)
             emit_fail "MM03: Mermaid edge inside subgraph will not render: '$EDGE'. See: .github/scripts/docs/MM03.md"
@@ -312,10 +312,10 @@ FIRST_CLASS_LINE=0
 LINE_NUM=0
 while IFS= read -r line; do
     LINE_NUM=$((LINE_NUM + 1))
-    if echo "$line" | grep -qE -- '-->|---'; then
+    if grep -qE -- '-->|---' <<< "$line"; then
         LAST_EDGE_LINE=$LINE_NUM
     fi
-    if echo "$line" | grep -qE '^\s*(class|classDef)\b'; then
+    if grep -qE '^\s*(class|classDef)\b' <<< "$line"; then
         if [[ $FIRST_CLASS_LINE -eq 0 ]]; then
             FIRST_CLASS_LINE=$LINE_NUM
         fi
@@ -330,7 +330,7 @@ fi
 # MM05: Validate class names are valid
 # Extract class assignments: class NodeA,NodeB classname
 while IFS= read -r line; do
-    if echo "$line" | grep -qE '^\s*class\s+'; then
+    if grep -qE '^\s*class\s+' <<< "$line"; then
         # Extract class name (last word on the line)
         CLASS_NAME=$(echo "$line" | awk '{print $NF}')
         if [[ ! "${VALID_CLASS_COLORS[$CLASS_NAME]+isset}" ]]; then
@@ -342,7 +342,7 @@ done <<< "$MERMAID_CONTENT"
 
 # MM12: If classDef present, validate colors are standardized
 while IFS= read -r line; do
-    if echo "$line" | grep -qE '^\s*classDef\s+'; then
+    if grep -qE '^\s*classDef\s+' <<< "$line"; then
         # Extract class name and color
         CLASS_NAME=$(echo "$line" | awk '{print $2}')
         COLOR=$(echo "$line" | grep -oE 'fill:#[a-fA-F0-9]{6}' | sed 's/fill://' || true)
@@ -375,7 +375,7 @@ if [[ -n "$OTHER_NODES" ]]; then
         # Skip known keywords
         [[ "$node" == "subgraph" || "$node" == "graph" || "$node" == "end" ]] && continue
         # Skip subgraph names (they're allowed to be non-I/M<number>)
-        if [[ -n "$SUBGRAPH_NAMES" ]] && echo "$SUBGRAPH_NAMES" | grep -qE "^${node}$"; then
+        if [[ -n "$SUBGRAPH_NAMES" ]] && grep -qE "^${node}$" <<< "$SUBGRAPH_NAMES"; then
             continue
         fi
         emit_fail "MM10: Node '$node' doesn't follow naming convention I<number> or M<number>. See: .github/scripts/docs/MM10.md"
@@ -395,7 +395,7 @@ if [[ -n "$TABLE_ISSUES" ]]; then
     while IFS= read -r issue_num; do
         [[ -z "$issue_num" ]] && continue
         NODE_ID="I${issue_num}"
-        if ! echo "$DIAGRAM_NODES" | grep -qE "^${NODE_ID}$"; then
+        if ! grep -qE "^${NODE_ID}$" <<< "$DIAGRAM_NODES"; then
             emit_fail "MM06: Issue #$issue_num in table but not in diagram. See: .github/scripts/docs/MM06.md"
             FAILED=1
         fi
@@ -410,7 +410,7 @@ if [[ -n "$ISSUE_NODES" ]]; then
         # Extract issue number from node ID (I123 -> 123)
         ISSUE_NUM=$(echo "$node" | sed 's/^I//')
         if [[ -n "$TABLE_ISSUES" ]]; then
-            if ! echo "$TABLE_ISSUES" | grep -qE "^${ISSUE_NUM}$"; then
+            if ! grep -qE "^${ISSUE_NUM}$" <<< "$TABLE_ISSUES"; then
                 emit_fail "MM09: Node $node in diagram but issue #$ISSUE_NUM not in table. See: .github/scripts/docs/MM09.md"
                 FAILED=1
             fi
@@ -426,7 +426,7 @@ CLASSED_NODES=$(echo "$MERMAID_CONTENT" | grep -E '^\s*class\s+' | \
 if [[ -n "$DIAGRAM_NODES" ]]; then
     while IFS= read -r node; do
         [[ -z "$node" ]] && continue
-        if ! echo "$CLASSED_NODES" | grep -qE "^${node}$"; then
+        if ! grep -qE "^${node}$" <<< "$CLASSED_NODES"; then
             emit_fail "MM11: Node '$node' has no class assigned. See: .github/scripts/docs/MM11.md"
             FAILED=1
         fi
@@ -436,7 +436,7 @@ fi
 # MM13: If subgraph styling present, validate colors are standardized
 # Standard: fill:#f5f5f5,stroke:#e0e0e0
 while IFS= read -r line; do
-    if echo "$line" | grep -qE '^\s*style\s+[A-Za-z]'; then
+    if grep -qE '^\s*style\s+[A-Za-z]' <<< "$line"; then
         # Extract fill color if present
         FILL_COLOR=$(echo "$line" | grep -oE 'fill:#[a-fA-F0-9]{6}' | sed 's/fill://' || true)
         STROKE_COLOR=$(echo "$line" | grep -oE 'stroke:#[a-fA-F0-9]{6}' | sed 's/stroke://' || true)
@@ -481,7 +481,7 @@ if [[ "$SKIP_STATUS_CHECK" -eq 0 ]] && { [[ -n "$GITHUB_STATE_FILE" ]] || comman
     declare -A BLOCKERS
     while IFS= read -r line; do
         # Match edges: I/M nodes connected by --> or ---
-        if echo "$line" | grep -qE -- '[IM][0-9]+\s*(-->|---)\s*[IM][0-9]+'; then
+        if grep -qE -- '[IM][0-9]+\s*(-->|---)\s*[IM][0-9]+' <<< "$line"; then
             # Extract source and target
             SOURCE=$(echo "$line" | grep -oE '[IM][0-9]+' | head -1)
             TARGET=$(echo "$line" | grep -oE '[IM][0-9]+' | tail -1)
@@ -495,7 +495,7 @@ if [[ "$SKIP_STATUS_CHECK" -eq 0 ]] && { [[ -n "$GITHUB_STATE_FILE" ]] || comman
     # Get actual class assignments from diagram
     declare -A ACTUAL_CLASS
     while IFS= read -r line; do
-        if echo "$line" | grep -qE '^\s*class\s+'; then
+        if grep -qE '^\s*class\s+' <<< "$line"; then
             # Format: class I123,I456 done
             CLASS_NAME=$(echo "$line" | awk '{print $NF}')
             NODES_STR=$(echo "$line" | sed 's/^\s*class\s*//' | sed "s/\s*${CLASS_NAME}$//" | tr -d ' ')
@@ -546,7 +546,7 @@ if [[ "$SKIP_STATUS_CHECK" -eq 0 ]] && { [[ -n "$GITHUB_STATE_FILE" ]] || comman
             NODE_IS_CLOSING[$node]="false"
             if [[ "$node" =~ ^I[0-9]+$ && -n "$CLOSING_ISSUES" ]]; then
                 ISSUE_NUM="${node#I}"
-                if echo "$CLOSING_ISSUES" | grep -qE "^${ISSUE_NUM}$"; then
+                if grep -qE "^${ISSUE_NUM}$" <<< "$CLOSING_ISSUES"; then
                     NODE_IS_CLOSING[$node]="true"
                 fi
             fi
@@ -587,19 +587,21 @@ if [[ "$SKIP_STATUS_CHECK" -eq 0 ]] && { [[ -n "$GITHUB_STATE_FILE" ]] || comman
                     continue
                 fi
                 NODE_GITHUB_STATE[$node]=$(echo "$ISSUE_DATA" | jq -r '.state')
-                NODE_NEEDS_DESIGN[$node]=$(echo "$ISSUE_DATA" | jq -r '.labels[]?.name' 2>/dev/null | grep -qE '^needs-design$' && echo "true" || echo "false")
-                NODE_NEEDS_PRD[$node]=$(echo "$ISSUE_DATA" | jq -r '.labels[]?.name' 2>/dev/null | grep -qE '^needs-prd$' && echo "true" || echo "false")
-                NODE_NEEDS_SPIKE[$node]=$(echo "$ISSUE_DATA" | jq -r '.labels[]?.name' 2>/dev/null | grep -qE '^needs-spike$' && echo "true" || echo "false")
-                NODE_NEEDS_DECISION[$node]=$(echo "$ISSUE_DATA" | jq -r '.labels[]?.name' 2>/dev/null | grep -qE '^needs-decision$' && echo "true" || echo "false")
-                NODE_TRACKS_DESIGN[$node]=$(echo "$ISSUE_DATA" | jq -r '.labels[]?.name' 2>/dev/null | grep -qE '^tracks-design$' && echo "true" || echo "false")
-                NODE_TRACKS_PLAN[$node]=$(echo "$ISSUE_DATA" | jq -r '.labels[]?.name' 2>/dev/null | grep -qE '^tracks-plan$' && echo "true" || echo "false")
+                # One read of the names. Labels jq fails on count as none.
+                ISSUE_LABELS=$(jq -r '.labels[]?.name' <<< "$ISSUE_DATA" 2>/dev/null) || ISSUE_LABELS=""
+                NODE_NEEDS_DESIGN[$node]=$(grep -qE '^needs-design$' <<< "$ISSUE_LABELS" && echo "true" || echo "false")
+                NODE_NEEDS_PRD[$node]=$(grep -qE '^needs-prd$' <<< "$ISSUE_LABELS" && echo "true" || echo "false")
+                NODE_NEEDS_SPIKE[$node]=$(grep -qE '^needs-spike$' <<< "$ISSUE_LABELS" && echo "true" || echo "false")
+                NODE_NEEDS_DECISION[$node]=$(grep -qE '^needs-decision$' <<< "$ISSUE_LABELS" && echo "true" || echo "false")
+                NODE_TRACKS_DESIGN[$node]=$(grep -qE '^tracks-design$' <<< "$ISSUE_LABELS" && echo "true" || echo "false")
+                NODE_TRACKS_PLAN[$node]=$(grep -qE '^tracks-plan$' <<< "$ISSUE_LABELS" && echo "true" || echo "false")
                 NODE_LABELS[$node]="issue #$ISSUE_NUM"
             fi
 
             NODE_IS_CLOSING[$node]="false"
             if [[ "$node" =~ ^I[0-9]+$ && -n "$CLOSING_ISSUES" ]]; then
                 ISSUE_NUM="${node#I}"
-                if echo "$CLOSING_ISSUES" | grep -qE "^${ISSUE_NUM}$"; then
+                if grep -qE "^${ISSUE_NUM}$" <<< "$CLOSING_ISSUES"; then
                     NODE_IS_CLOSING[$node]="true"
                 fi
             fi
@@ -864,7 +866,7 @@ if [[ -n "$DIAGRAM_NODES" ]] && grep -q "^## Implementation Issues" "$DOC_PATH";
     if [[ -z "${ACTUAL_CLASS+x}" ]]; then
         declare -A ACTUAL_CLASS
         while IFS= read -r line; do
-            if echo "$line" | grep -qE '^\s*class\s+'; then
+            if grep -qE '^\s*class\s+' <<< "$line"; then
                 CLASS_NAME=$(echo "$line" | awk '{print $NF}')
                 NODES_STR=$(echo "$line" | sed 's/^\s*class\s*//' | sed "s/\s*${CLASS_NAME}$//" | tr -d ' ')
                 IFS=',' read -ra NODE_LIST <<< "$NODES_STR"

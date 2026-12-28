@@ -42,7 +42,7 @@ run_case() {
   out=$(python3 "$CHECK" --workflows "$sandbox/wf" 2>&1); rc=$?
   if [ "$rc" -ne "$want_exit" ]; then
     report FAIL "$name" "exit $rc, wanted $want_exit"
-  elif [ -n "$want_text" ] && ! printf '%s' "$out" | grep -qF -- "$want_text"; then
+  elif [ -n "$want_text" ] && ! grep -qF -- "$want_text" <<< "$out"; then
     report FAIL "$name" "output lacked: $want_text"
   else
     report PASS "$name"
@@ -77,7 +77,7 @@ run_case "continue-on-error on the delivery job" 1 "contains an issue-filing ste
 echo "Assertion 1: and it must find the steps at all"
 empty_dir=$(mktemp -d); mkdir -p "$empty_dir/wf"; cp "$WORKFLOWS/lint-workflows.yml" "$empty_dir/wf/"
 out=$(python3 "$CHECK" --workflows "$empty_dir/wf" 2>&1); rc=$?
-if [ $rc -eq 1 ] && printf '%s' "$out" | grep -qF "found no issue-filing steps at all"; then
+if [ $rc -eq 1 ] && grep -qF "found no issue-filing steps at all" <<< "$out"; then
   report PASS "a directory with no delivery steps fails the zero floor"
 else
   report FAIL "a directory with no delivery steps fails the zero floor" "exit $rc"
