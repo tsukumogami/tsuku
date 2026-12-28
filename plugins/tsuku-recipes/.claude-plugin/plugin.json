@@ -1,6 +1,6 @@
 {
   "name": "tsuku-recipes",
-  "version": "0.16.6-dev",
+  "version": "0.16.6",
   "description": "Recipe authoring and testing skills",
   "author": {
     "name": "tsukumogami"
