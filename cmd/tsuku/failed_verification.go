@@ -29,10 +29,16 @@ func (e *failedVerification) Error() string {
 	switch {
 	case e.stepBackErr != nil && e.after.Active == "":
 		outcome += fmt.Sprintf("; no version is active now (tsuku couldn't go back: %v)", e.stepBackErr)
+	case e.stepBackErr != nil && e.after.Active == e.version:
+		outcome += fmt.Sprintf("; %s is active now, and 'tsuku rollback %s' tries again (tsuku couldn't go back: %v)",
+			e.after.Active, e.tool, e.stepBackErr)
 	case e.stepBackErr != nil:
 		outcome += fmt.Sprintf("; %s is active now (tsuku couldn't go back: %v)", e.after.Active, e.stepBackErr)
 	case e.after.Removed:
 		outcome += fmt.Sprintf(" and was removed; %s is active again", e.after.Active)
+	case e.after.InUse:
+		outcome += fmt.Sprintf("; %s is active again and %s stays installed, because another tool seems to use it",
+			e.after.Active, e.version)
 	case e.after.Active != e.version:
 		outcome += fmt.Sprintf("; %s is active again and %s is still installed (%s)", e.after.Active, e.version, remove)
 	default:

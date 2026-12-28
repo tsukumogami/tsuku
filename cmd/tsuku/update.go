@@ -128,7 +128,7 @@ Examples:
 		// the outcome appearing on a separate stdout line. See #2280/#2359.
 		reporter := progress.NewTTYReporter(os.Stderr)
 
-		var inactive string // a newer version that is installed but not active
+		var inactive string // the version asked for, if it is installed but not active
 		newVersion, err := updateInstalledTool(mgr, toolName, reporter.Warn, func() error {
 			return runInstallWithReporter(installevents.WithSource(globalCtx, installevents.SourceManual), installArgs{
 				Tool:            toolName,
@@ -148,8 +148,9 @@ Examples:
 		if err != nil {
 			reporter.Log("failed to update %s: %v", toolName, err)
 			reporter.Stop()
-			// The install published UpdateFailed on the bus, and the telemetry
-			// subscriber emitted the UpdateOutcomeFailure event.
+			// If the new version was installed or failed to be, the install
+			// published UpdateFailed. An earlier failure, such as a recipe that
+			// can't be loaded, publishes nothing.
 			exitWithCode(ExitInstallFailed)
 		}
 
@@ -363,7 +364,7 @@ func runUpdateAll(cmd *cobra.Command) {
 		// outcome line, consistent with the single-tool path.
 		toolReporter := progress.NewTTYReporter(os.Stderr)
 
-		var inactive string // a newer version that is installed but not active
+		var inactive string // the version asked for, if it is installed but not active
 		newVersion, err := updateInstalledTool(mgr, tool.Name, toolReporter.Warn, func() error {
 			return runInstallWithReporter(installevents.WithSource(globalCtx, installevents.SourceManual), installArgs{
 				Tool:            tool.Name,
@@ -385,8 +386,7 @@ func runUpdateAll(cmd *cobra.Command) {
 		if err != nil {
 			toolReporter.Log("failed to update %s: %v", tool.Name, err)
 			toolReporter.Stop()
-			// The install published UpdateFailed, and the telemetry
-			// subscriber emitted the outcome event.
+			// Which failures the install published: see the single update above.
 			failed++
 			continue
 		}

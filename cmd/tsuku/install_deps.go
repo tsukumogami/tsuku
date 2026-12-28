@@ -383,7 +383,9 @@ func installWithDependencies(ctx context.Context, args installArgs, visited map[
 	if isInstalled {
 		installedState = recorded
 	} else {
-		before = recorded // a hidden tool has a state too
+		// A hidden tool counts as not installed here, but it has a version to
+		// go back to.
+		before = recorded
 	}
 	if !args.MaySwitchSource {
 		if held := toolsource.Check(ctx, toolName, installedState, r, versionConstraint); held != nil {

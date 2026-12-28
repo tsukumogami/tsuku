@@ -20,7 +20,7 @@ import (
 // Libraries are installed to $TSUKU_HOME/libs/{name}-{version}/ and track used_by
 // Note: used_by tracking is handled by the caller after tool installation completes.
 // The manager publishes the library's success, and the bus holds it until the
-// tool's installation has ended (see newInstallBus).
+// library's own installation has ended (see newInstallBus).
 //
 // reinstall re-runs the install for a version that is already present. Both
 // reuse checks below are skipped when it is set: `tsuku verify` tells the user
@@ -242,6 +242,6 @@ func failedLibrary(mgr *install.Manager, libName, version string, wasThere bool,
 	}
 	// No command removes a library, so the message names the folder and the
 	// command that repairs it.
-	return fmt.Errorf("library %s %s failed its verification and is still installed in %s ('tsuku install %s --reinstall' installs it again): %w",
-		libName, version, mgr.LibDir(libName, version), libName, err)
+	return fmt.Errorf("library %s %s failed its verification and is still installed in %s ('tsuku install %s@%s --reinstall' installs it again): %w",
+		libName, version, mgr.LibDir(libName, version), libName, version, err)
 }

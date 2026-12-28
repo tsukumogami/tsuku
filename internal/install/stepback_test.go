@@ -174,7 +174,7 @@ func TestStepBack_VersionInUseStays(t *testing.T) {
 			use(c)
 
 			got, err := s.StepBack("2.0")
-			if err != nil || got != (StepBackResult{Active: "1.0"}) {
+			if err != nil || got != (StepBackResult{Active: "1.0", InUse: true}) {
 				t.Fatalf("StepBack() = %+v, %v", got, err)
 			}
 			c.wantOldInPlace()
@@ -284,6 +284,23 @@ func TestStepBack_AnotherCommandSwitchesDuringTheStepBack(t *testing.T) {
 	}
 	if got := c.read(c.cfg.CurrentSymlink("tool")); got != "two" {
 		t.Errorf("the command is %q, want it as it was found", got)
+	}
+}
+
+// The failed version isn't removed if another command activated it again.
+func TestStepBack_ActiveVersionIsNotRemoved(t *testing.T) {
+	c := newStepBackCase(t)
+	s := c.snapshot()
+	c.installNew()
+
+	if err := s.remove("2.0", c.state("tool").Versions["2.0"]); !errors.Is(err, errOtherVersionActive) {
+		t.Fatalf("remove() = %v, want %v", err, errOtherVersionActive)
+	}
+	if _, ok := c.state("tool").Versions["2.0"]; !ok {
+		t.Error("the active version is no longer recorded")
+	}
+	if got := c.read(filepath.Join(c.cfg.ToolDir("tool", "2.0"), "bin", "tool")); got != "two" {
+		t.Errorf("the active version's program is %q", got)
 	}
 }
 

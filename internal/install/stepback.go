@@ -36,6 +36,7 @@ type ToolSnapshot struct {
 type StepBackResult struct {
 	Active  string // the version that is active now
 	Removed bool   // whether the failed version was removed
+	InUse   bool   // it wasn't, because another tool seems to use it
 }
 
 var errOtherVersionActive = errors.New("another command changed the active version in the meantime")
@@ -127,8 +128,8 @@ func (m *Manager) outsideFiles(vs VersionState) []string {
 // tool uses it. Without an earlier version there is nothing to go back to, and
 // version stays installed and active.
 //
-// If going back fails, nothing is removed, version stays active and the error
-// says why.
+// If going back fails, nothing is removed and the error says why. The result
+// names the active version: still version, unless another command changed it.
 //
 // StepBack takes no context: a canceled installation has to go back as well.
 func (s *ToolSnapshot) StepBack(version string) (StepBackResult, error) {
@@ -178,7 +179,11 @@ func (s *ToolSnapshot) StepBack(version string) (StepBackResult, error) {
 
 	result := StepBackResult{Active: old}
 	_, recorded := s.before.Versions[version]
-	if recorded || s.onDisk[version] || s.usedByAnotherTool(version, state) {
+	if recorded || s.onDisk[version] {
+		return result, nil
+	}
+	if s.usedByAnotherTool(version, state) {
+		result.InUse = true
 		return result, nil
 	}
 	if err := s.remove(version, failed); err != nil {
@@ -327,29 +332,25 @@ func planNeeds(deps []PlanDependency, tool, version string) bool {
 // remove deletes a version that is no longer active, with its record and the
 // files only it wrote.
 //
-// The folder is first renamed, so that there is never a record without a
-// folder: with one, the next installation would stop at "already installed".
+// The record goes first, so that there is never one without a folder: the next
+// installation would stop at "already installed".
 func (s *ToolSnapshot) remove(version string, failed VersionState) error {
-	toolDir := s.m.config.ToolDir(s.name, version)
-	aside := s.m.stagingDir(s.name, version)
-	if err := os.RemoveAll(aside); err != nil {
-		return err
-	}
-	if err := os.Rename(toolDir, aside); err != nil && !os.IsNotExist(err) {
-		return err
-	}
+	active := false
 	err := s.m.state.UpdateTool(s.name, func(ts *ToolState) {
-		delete(ts.Versions, version)
+		// Another command can have activated it after goBack.
+		if active = activeVersionOf(*ts) == version; !active {
+			delete(ts.Versions, version)
+		}
 	})
 	if err != nil {
-		if undoErr := os.Rename(aside, toolDir); undoErr != nil {
-			return fmt.Errorf("%w; its folder could not be put back either: %v", err, undoErr)
-		}
 		return err
+	}
+	if active {
+		return errOtherVersionActive
 	}
 	// From here on the version is gone. What can't be deleted is left over but
 	// does no harm.
-	_ = os.RemoveAll(aside)
+	_ = os.RemoveAll(s.m.config.ToolDir(s.name, version))
 
 	retained := s.m.recordedPaths()
 	for _, ca := range failed.CleanupActions {
@@ -413,8 +414,9 @@ func (m *Manager) RemoveFailedLibrary(name, version string) (bool, error) {
 		return false, nil
 	}
 
-	// Renamed first for the same reason as in remove. Scans of the folder skip
-	// names that begin with a dot.
+	// The folder goes first, by renaming it: a library counts as installed if
+	// its folder is there. Scans of the parent folder skip names that begin
+	// with a dot.
 	libDir := m.config.LibDir(name, version)
 	aside := m.libStagingDir(name, version)
 	if err := os.RemoveAll(aside); err != nil {
@@ -481,22 +483,5 @@ func (p savedPath) restore() error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(dir, ".tsuku-restore-*")
-	if err != nil {
-		return err
-	}
-	_, err = tmp.Write(p.content)
-	if chmodErr := tmp.Chmod(p.mode); err == nil {
-		err = chmodErr
-	}
-	if closeErr := tmp.Close(); err == nil {
-		err = closeErr
-	}
-	if err == nil {
-		err = os.Rename(tmp.Name(), p.path)
-	}
-	if err != nil {
-		_ = os.Remove(tmp.Name())
-	}
-	return err
+	return writeFileByRename(p.path, string(p.content), p.mode)
 }

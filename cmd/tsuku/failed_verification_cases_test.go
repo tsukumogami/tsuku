@@ -143,6 +143,14 @@ func TestFailedVerification_NothingToGoBackTo(t *testing.T) {
 			if n := b.notice(bgTool); n == nil || n.Error == "" {
 				t.Errorf("stored notice = %+v, want the failure", n)
 			}
+			got := runCommandOutcome(t, func() error {
+				noticesCmd.Run(noticesCmd, nil)
+				return nil
+			})
+			b.wantAll("tsuku notices", got.stdout, "is still installed and active", "1 failure(s).")
+			if strings.Contains(got.stdout, "rolled back") {
+				t.Errorf("tsuku notices reports a rollback that didn't happen:\n%s", got.stdout)
+			}
 		})
 	}
 }
@@ -246,7 +254,7 @@ func TestFailedVerification_BackgroundStepBackFails(t *testing.T) {
 				t.Fatalf("active version = %s, want dev, since going back failed", got)
 			}
 			n := b.stored()
-			b.wantAll("the notice", n.Error, "dev is active now (tsuku couldn't go back: ")
+			b.wantAll("the notice", n.Error, "dev is active now, and 'tsuku rollback madeup' tries again (tsuku couldn't go back: ")
 			if n.ActiveVersion != "dev" {
 				t.Errorf("the notice names %q as active, want dev", n.ActiveVersion)
 			}
@@ -414,12 +422,34 @@ func TestVerifyInstalled_MissingRecordIsAFailure(t *testing.T) {
 	}
 }
 
-// Another command can remove the tool while it is being verified.
-func TestFailedVerification_ToolRemovedMeanwhile(t *testing.T) {
-	err := &failedVerification{tool: "madeup", version: "2.0.0", stepBackErr: errors.New("switched"), err: errors.New("wrong library")}
-	want := "madeup 2.0.0 failed its verification; no version is active now (tsuku couldn't go back: switched): wrong library"
-	if err.Error() != want {
-		t.Errorf("message = %q, want %q", err, want)
+func TestFailedVerification_Messages(t *testing.T) {
+	switched := errors.New("switched")
+	for name, tc := range map[string]struct {
+		after       install.StepBackResult
+		stepBackErr error
+		want        string
+	}{
+		"another command removed the tool": {
+			install.StepBackResult{}, switched,
+			"; no version is active now (tsuku couldn't go back: switched)",
+		},
+		"another command switched": {
+			install.StepBackResult{Active: "1.5.0"}, switched,
+			"; 1.5.0 is active now (tsuku couldn't go back: switched)",
+		},
+		"another tool uses the version": {
+			install.StepBackResult{Active: "1.0.0", InUse: true}, nil,
+			"; 1.0.0 is active again and 2.0.0 stays installed, because another tool seems to use it",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			err := &failedVerification{
+				tool: "madeup", version: "2.0.0", after: tc.after, stepBackErr: tc.stepBackErr, err: errors.New("wrong library"),
+			}
+			if want := "madeup 2.0.0 failed its verification" + tc.want + ": wrong library"; err.Error() != want {
+				t.Errorf("message = %q, want %q", err, want)
+			}
+		})
 	}
 }
 
