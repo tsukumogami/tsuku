@@ -223,7 +223,7 @@ Disable update checks and update notifications.
 - **Default:** (unset)
 - **Example:** `export TSUKU_NO_UPDATE_CHECK=1`
 
-When set to `1`, tsuku won't check for updates in the background or show update notifications, whatever `updates.enabled` says. It doesn't stop tsuku from installing updates that an earlier check already found; to stop that, run `tsuku config set updates.auto_apply false`. If `TSUKU_AUTO_UPDATE=1` is set too, notifications are shown, but the checks stay off.
+When set to `1`, tsuku won't check for updates in the background or show update notifications, whatever `updates.enabled` says. It doesn't stop tsuku from installing updates that an earlier check already found; to stop that, run `tsuku config set updates.auto_apply false`. If `TSUKU_AUTO_UPDATE=1` is set too, notifications are shown, except the summary of available updates, but the checks stay off.
 
 ### TSUKU_AUTO_UPDATE
 
@@ -234,7 +234,7 @@ Force update behavior in environments where it's normally suppressed.
 
 When set to `1`:
 
-- tsuku shows update notifications even in CI, without a terminal, with `--quiet`, or with `TSUKU_NO_UPDATE_CHECK=1`.
+- tsuku shows update notifications even in CI, without a terminal, with `--quiet`, or with `TSUKU_NO_UPDATE_CHECK=1`. The summary of available updates (`N updates available`) isn't among them: tsuku shows it only when it doesn't install updates by itself, and this variable makes it install them.
 - tsuku installs the updates it has found without asking, even in CI and even when `updates.auto_apply` is `false`.
 
 It has no effect on update checks. They run in CI, without a terminal and with `--quiet` anyway, and `TSUKU_NO_UPDATE_CHECK=1` or `updates.enabled = false` still turns them off.

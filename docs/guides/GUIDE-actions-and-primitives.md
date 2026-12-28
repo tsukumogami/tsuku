@@ -42,10 +42,10 @@ The `require_system` action validates that a system dependency exists and option
 ```toml
 [[steps]]
 action = "require_system"
-command = "docker"
+command = "nvcc"
 version_flag = "--version"
-version_regex = "Docker version ([0-9.]+)"
-min_version = "20.0"  # Optional minimum version
+version_regex = "release ([0-9.]+)"
+min_version = "11.0"  # Optional minimum version
 ```
 
 Parameters:

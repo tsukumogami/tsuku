@@ -168,7 +168,7 @@ tsuku install acme/my-tool
 # Second install: uses cached recipe (1-hour TTL)
 tsuku install acme/my-tool
 
-# Force refresh
+# Refresh the directory listing only; the cached recipe stays in use until its hour is up
 tsuku update-registry
 ```
 
@@ -197,8 +197,9 @@ $TSUKU_HOME/cache/distributed/{owner}/{repo}/
 
 1. Edit the TOML file in `.tsuku-recipes/`
 2. Push to main/master
-3. Users pick up changes after the cache TTL expires or after running
-   `tsuku update-registry`
+3. Users who have the recipe cached pick up the change once their copy is an
+   hour old. `tsuku update-registry` doesn't shorten that: it refreshes only
+   the directory listing, so it makes a newly added recipe visible at once
 
 ### Rate Limiting
 

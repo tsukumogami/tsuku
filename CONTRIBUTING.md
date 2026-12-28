@@ -93,15 +93,20 @@ To run integration tests locally:
 
 ```bash
 # Build tsuku first
-go build -o tsuku ./cmd/tsuku
+make build
 
-# Add tsuku bin directory to PATH
-export PATH="$HOME/.tsuku/bin:$PATH"
+# Keep its data apart from your own installation. Use an absolute path.
+export TSUKU_HOME="$(mktemp -d)"
+
+# Put the tools this build installs on PATH
+eval "$(./tsuku shellenv)"
 
 # Test a specific tool installation
 ./tsuku install gh
 gh --version
 ```
+
+`TSUKU_HOME` stays set in this shell. Open a new shell before you use your own tsuku again.
 
 ### Testing Build Essentials
 
@@ -443,8 +448,8 @@ Local testing catches most recipe issues without waiting for CI. Always test rec
 The `--sandbox` flag runs the install inside an isolated Docker container:
 
 ```bash
-# Build tsuku
-go build -o tsuku ./cmd/tsuku
+# Build tsuku as a static binary, so it also runs in the Alpine container
+CGO_ENABLED=0 go build -o tsuku ./cmd/tsuku
 
 # Test in default container (Debian)
 ./tsuku install <tool-name> --sandbox
@@ -454,6 +459,8 @@ go build -o tsuku ./cmd/tsuku
 ```
 
 Supported families: `debian`, `rhel`, `arch`, `suse`, `alpine`. Alpine uses musl libc instead of glibc, so pre-built glibc binaries won't work there.
+
+**On macOS:** `--sandbox` runs the tsuku you built inside a Linux container, so it needs a tsuku built for Linux and doesn't work with one built for macOS. Run these commands on a Linux machine or in a Linux virtual machine, or open a pull request and let CI test the recipe on the Linux families.
 
 #### JSON output
 
@@ -585,7 +592,7 @@ cat /tmp/tsuku-recipe-test/results/diskus-alpine.json    # Structured result
 #### What CI tests additionally
 
 - **arm64**: Both x86_64 and arm64 runners. Local testing covers your native architecture only.
-- **macOS**: arm64 and x86_64 macOS. Sandbox testing on macOS uses lima VMs.
+- **macOS**: arm64 once the pull request is ready for review, and x86_64 after it's merged. CI installs the recipe directly on a macOS runner, without `--sandbox`.
 - **Golden files**: CI validates installation plans match expected golden files. Run `./scripts/validate-golden.sh <recipe>` locally if you change recipe structure.
 
 ### Submitting Recipes
@@ -596,9 +603,10 @@ cat /tmp/tsuku-recipe-test/results/diskus-alpine.json    # Structured result
    - Embedded recipes: `internal/recipe/recipes/<tool-name>.toml` (only if listed in EMBEDDED_RECIPES.md)
 3. Test locally:
    ```bash
-   go build -o tsuku ./cmd/tsuku
+   make build
+   export TSUKU_HOME="$(mktemp -d)"  # Keeps it apart from your own installation
    ./tsuku install <tool-name>
-   ./tsuku install <tool-name> --sandbox  # Test in isolated container
+   ./tsuku install <tool-name> --sandbox  # Test in isolated container (on macOS, see Testing Recipes)
    ```
 4. Submit a PR to this repository
 
@@ -778,7 +786,7 @@ Some recipes require packages from the system's package manager (apt, brew, dnf,
 ### When to Use System Dependency Actions
 
 Use system dependency actions when:
-- A tool requires external binaries that cannot be provisioned by tsuku (e.g., CUDA drivers, Docker)
+- A tool requires external binaries that cannot be provisioned by tsuku (e.g., GPU drivers, the CUDA toolkit)
 - A tool needs libraries or packages only available via system package managers
 - You want to provide platform-specific installation instructions
 
@@ -810,7 +818,7 @@ Package manager actions have **implicit platform constraints** that are automati
 # No need for when = { linux_family = "debian" }
 [[steps]]
 action = "apt_install"
-packages = ["docker.io"]
+packages = ["nvidia-driver"]
 ```
 
 The implicit constraints are:
@@ -843,10 +851,10 @@ key_sha256 = "abc123..."                 # Required: SHA256 of GPG key
 ```toml
 [[steps]]
 action = "require_command"
-command = "docker"                       # Required: command to check
+command = "nvcc"                         # Required: command to check
 version_flag = "--version"               # Optional: flag to get version
-version_regex = "version ([0-9.]+)"      # Optional: regex to extract version
-min_version = "20.10.0"                  # Optional: minimum required version
+version_regex = "release ([0-9.]+)"      # Optional: regex to extract version
+min_version = "11.0"                     # Optional: minimum required version
 ```
 
 **Manual instructions** (`manual`):
@@ -881,35 +889,43 @@ command = "nvcc --version"
 pattern = "release {version}"
 ```
 
-**Multi-platform: Different package managers**
+**Several Linux families: Different package managers**
 ```toml
 [metadata]
-name = "docker"
-description = "Docker container runtime"
-
-# macOS via Homebrew Cask
-[[steps]]
-action = "brew_cask"
-packages = ["docker"]
+name = "nvidia-driver"
+description = "NVIDIA GPU kernel driver"
+supported_os = ["linux"]
 
 # Debian/Ubuntu
 [[steps]]
 action = "apt_install"
-packages = ["docker.io"]
+packages = ["nvidia-driver"]
 
-# Fedora/RHEL
+# Fedora/RHEL (needs the RPM Fusion nonfree repository)
 [[steps]]
 action = "dnf_install"
-packages = ["docker-ce"]
+packages = ["akmod-nvidia"]
 
-# Verify on all platforms
+# Arch
+[[steps]]
+action = "pacman_install"
+packages = ["nvidia"]
+
+# openSUSE
+[[steps]]
+action = "zypper_install"
+packages = ["nvidia-driver-G06-kmp-default"]
+
+# Verify on every family
 [[steps]]
 action = "require_command"
-command = "docker"
+command = "nvidia-smi"
 
 [verify]
-command = "docker --version"
-pattern = "{version}"
+command = "nvidia-smi --query-gpu=driver_version --format=csv,noheader"
+mode = "output"
+pattern = "."
+reason = "The system package manager decides the driver version"
 ```
 
 ### Testing System Dependency Recipes
@@ -917,8 +933,8 @@ pattern = "{version}"
 Test recipes with system dependencies using the `--sandbox` flag with family specification:
 
 ```bash
-# Build tsuku
-go build -o tsuku ./cmd/tsuku
+# Build tsuku as a static binary, so it also runs in the Alpine container
+CGO_ENABLED=0 go build -o tsuku ./cmd/tsuku
 
 # Test on different Linux families
 ./tsuku install <recipe> --sandbox --target-family debian
@@ -926,9 +942,14 @@ go build -o tsuku ./cmd/tsuku
 ./tsuku install <recipe> --sandbox --target-family arch
 ./tsuku install <recipe> --sandbox --target-family alpine
 ./tsuku install <recipe> --sandbox --target-family suse
+```
 
-# Test macOS actions (on macOS only)
-./tsuku install <recipe> --sandbox
+The sandbox has no access to a GPU, so a recipe that verifies with `nvidia-smi`, like the driver example above, can't pass there.
+
+The sandbox is always a Linux container, so it can't test `brew_install` or `brew_cask`. To check those, run the recipe on macOS without `--sandbox`. tsuku prints the Homebrew commands and doesn't run them:
+
+```bash
+./tsuku install <recipe>
 ```
 
 **Verification commands:**
