@@ -2,6 +2,7 @@ package actions
 
 import (
 	"context"
+	"strings"
 	"testing"
 )
 
@@ -225,5 +226,29 @@ func TestNpmInstallAction_Execute_MissingParams(t *testing.T) {
 				t.Error("Execute() should fail with missing required params")
 			}
 		})
+	}
+}
+
+// npm takes a tag or a range as well, and installs whatever it stands for.
+func TestNpmInstall_WantsAFullVersion(t *testing.T) {
+	for v, want := range map[string]bool{
+		"1.2.3": true, "0.0.0": true, "1.2.3-beta.1": true, "1.2.3+build.5": true,
+		"dev": false, "latest": false, "": false, "1": false, "1.2": false, "v1.2.3": false,
+		"^1.2.3": false, "1.2.3 || 2.0.0": false, "1.2.3\n": false, "1.2.3-" + strings.Repeat("a", 300): false,
+	} {
+		if got := isValidNpmVersion(v); got != want {
+			t.Errorf("isValidNpmVersion(%q) = %v, want %v", v, got, want)
+		}
+	}
+
+	params := map[string]any{"package": "madeup", "executables": []any{"madeup"}}
+	action := &NpmInstallAction{}
+	err := action.Execute(&ExecutionContext{Context: context.Background(), Version: "dev", InstallDir: t.TempDir()}, params)
+	if err == nil || !strings.Contains(err.Error(), "invalid version format 'dev'") {
+		t.Errorf("Execute() error = %v, want the version refused", err)
+	}
+	_, err = action.Decompose(&EvalContext{Context: context.Background(), Version: "dev"}, params)
+	if err == nil || !strings.Contains(err.Error(), "invalid version format 'dev'") {
+		t.Errorf("Decompose() error = %v, want the version refused", err)
 	}
 }

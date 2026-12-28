@@ -807,3 +807,22 @@ func TestTapSourceStrategy_Create_ShortForm(t *testing.T) {
 		}
 	})
 }
+
+// A server that is down says nothing about whether the tap has the formula.
+func TestTapProvider_FailureIsNotAMissingFormula(t *testing.T) {
+	asked := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		asked++
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer srv.Close()
+	r := New()
+	r.httpClient = &http.Client{Transport: &testTransport{server: srv}}
+	_, err := NewTapProvider(r, "hashicorp/tap", "terraform").ResolveLatest(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "503") || strings.Contains(err.Error(), "not found") {
+		t.Errorf("error = %v, want one that names the status 503", err)
+	}
+	if asked != 1 {
+		t.Errorf("asked for %d files, want 1", asked)
+	}
+}
