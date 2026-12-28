@@ -5,6 +5,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"time"
 
 	"golang.org/x/net/http/httpproxy"
@@ -124,8 +125,23 @@ func NewSecureClient(opts ClientOptions) *http.Client {
 // Unlike http.ProxyFromEnvironment, which reads the environment once per
 // process, this reads it when called, so each client sees the environment as
 // it was when the client was built.
+//
+// When both spellings of a variable are set, the uppercase one wins, as it does
+// in net/http. httpproxy.FromEnvironment prefers the lowercase one since
+// x/net v0.58, which would send downloads through a different proxy than the
+// requests that use http.DefaultClient.
 func ProxyFromEnvironment() func(*http.Request) (*url.URL, error) {
-	proxyFunc := httpproxy.FromEnvironment().ProxyFunc()
+	cfg := httpproxy.FromEnvironment()
+	for name, field := range map[string]*string{
+		"HTTP_PROXY":  &cfg.HTTPProxy,
+		"HTTPS_PROXY": &cfg.HTTPSProxy,
+		"NO_PROXY":    &cfg.NoProxy,
+	} {
+		if v := os.Getenv(name); v != "" {
+			*field = v
+		}
+	}
+	proxyFunc := cfg.ProxyFunc()
 	return func(req *http.Request) (*url.URL, error) {
 		return proxyFunc(req.URL)
 	}
