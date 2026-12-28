@@ -285,63 +285,63 @@ func (m *Manager) GetInstalledLibraryVersion(name string) string {
 //
 // A folder is called <name>-<version>, and that can't be taken apart again:
 // zlib-ng-compat-2.3.2 is version 2.3.2 of zlib-ng-compat, but it also begins
-// with "zlib-". So the state decides:
+// with "zlib-". So every folder that begins with the name counts, except one
+// that the state gives to a library with a longer name. The state does that with
+// the library's own record, or with the stored plan of a tool that needs it:
+// libraries that are installed along with a tool are only in its plan.
 //
-//   - If it records versions of this library that have a folder, those are the
-//     answer.
-//   - Otherwise every folder that begins with the name counts, except one that
-//     the state records for a library with a longer name. This keeps a library
-//     that was installed before the state recorded it.
-//
-// Older versions of tsuku could record such a folder for the library with the
-// shorter name as well. If two records claim a folder, the longer name wins.
-//
-// So a folder that begins with another library's name and has no record at all
-// is still taken for this library. Without a readable state the folder names are
-// all there is.
+// A folder without either counts, whatever else is recorded. That keeps a
+// library that was installed before the state recorded it, and one that the
+// running installation has just put there. It also means that a folder of a
+// library with a longer name is taken for this one while nothing in the state
+// names it, or if the state can't be read.
 func InstalledLibraryVersions(libsDir string, sm *StateManager, name string) ([]string, error) {
 	entries, err := os.ReadDir(libsDir)
 	if err != nil {
 		return nil, err
 	}
 
-	recordedFor := make(map[string]string) // folder name -> library
-	if state, err := sm.Load(); err == nil {
+	othersFolders := make(map[string]bool)
+	// An older tsuku could also record such a folder for the shorter name, so
+	// that record doesn't settle it.
+	claim := func(lib, version string) {
+		if strings.HasPrefix(lib, name+"-") {
+			othersFolders[lib+"-"+version] = true
+		}
+	}
+	if state, err := sm.loadWithoutLock(); err == nil {
 		for lib, versions := range state.Libs {
 			for version := range versions {
-				if folder := lib + "-" + version; len(lib) > len(recordedFor[folder]) {
-					recordedFor[folder] = lib
+				claim(lib, version)
+			}
+		}
+		for _, ts := range state.Installed {
+			for _, vs := range ts.Versions {
+				if vs.Plan != nil {
+					eachPlannedLibrary(vs.Plan.Dependencies, claim)
 				}
 			}
 		}
 	}
 
-	var recorded, unrecorded []string
+	var versions []string
 	for _, entry := range entries {
 		version, ok := strings.CutPrefix(entry.Name(), name+"-")
-		if !ok || version == "" || !entry.IsDir() {
-			continue
-		}
-		switch owner := recordedFor[entry.Name()]; {
-		case owner == name:
-			recorded = append(recorded, version)
-		case len(owner) < len(name):
-			unrecorded = append(unrecorded, version)
+		if ok && version != "" && entry.IsDir() && !othersFolders[entry.Name()] {
+			versions = append(versions, version)
 		}
 	}
-	if len(recorded) > 0 {
-		return recorded, nil
-	}
-	return unrecorded, nil
+	return versions, nil
 }
 
-// EnsureLibraryRecorded records a library version whose folder is there, unless
-// the state has it already.
-func (m *Manager) EnsureLibraryRecorded(name, version string) error {
-	if !m.IsLibraryInstalled(name, version) {
-		return nil
+// eachPlannedLibrary calls f for every library among a plan's dependencies.
+func eachPlannedLibrary(deps []PlanDependency, f func(name, version string)) {
+	for _, d := range deps {
+		if d.RecipeType == "library" {
+			f(d.Tool, d.Version)
+		}
+		eachPlannedLibrary(d.Dependencies, f)
 	}
-	return m.state.UpdateLibrary(name, version, func(*LibraryVersionState) {})
 }
 
 // AddLibraryUsedBy adds a tool to the used_by list for an installed library

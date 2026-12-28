@@ -2,6 +2,7 @@ package install
 
 import (
 	"os"
+	"slices"
 	"testing"
 
 	"github.com/tsukumogami/tsuku/internal/testutil"
@@ -14,21 +15,24 @@ var collidingLibraries = []struct{ short, shortVersion, long, longVersion string
 	{"libcurl", "8.17.0", "libcurl-source", "8.17.0"},
 }
 
-func TestManager_GetInstalledLibraryVersion_NameBeginsWithAnother(t *testing.T) {
+func TestInstalledLibraryVersions_NameBeginsWithAnother(t *testing.T) {
 	const (
-		none = iota
-		folder
-		recorded
+		none     = iota
+		folder   // no record
+		recorded // in state.Libs
+		planned  // only in the stored plan of a tool
 	)
 	tests := []struct {
-		name                string
-		short, long         int
-		wantShort, wantLong bool
+		name        string
+		short, long int
+		wrongRecord bool // the longer one's folder is also recorded for the shorter name
 	}{
-		{"only the longer one", none, recorded, false, true},
-		{"both recorded", recorded, recorded, true, true},
-		{"the shorter one without a record", folder, recorded, true, true},
-		{"the longer one without a record", recorded, folder, true, true},
+		{"only the longer one", none, recorded, false},
+		{"only the longer one, from a tool's plan", none, planned, false},
+		{"only the longer one, with a wrong record", none, recorded, true},
+		{"both recorded", recorded, recorded, false},
+		{"the shorter one without a record", folder, recorded, false},
+		{"the shorter one without a record, with a wrong record", folder, planned, true},
 	}
 	for _, lib := range collidingLibraries {
 		for _, tt := range tests {
@@ -41,113 +45,81 @@ func TestManager_GetInstalledLibraryVersion_NameBeginsWithAnother(t *testing.T) 
 					if how == none {
 						return
 					}
-					if err := os.MkdirAll(cfg.LibDir(name, version), 0755); err != nil {
-						t.Fatal(err)
+					mkLib(t, cfg.LibDir(name, version))
+					var err error
+					switch how {
+					case recorded:
+						err = mgr.AddLibraryUsedBy(name, version, "git-2.50.0")
+					case planned:
+						// One level down, as a dependency's dependency.
+						err = mgr.GetState().UpdateTool("git", func(ts *ToolState) {
+							ts.Versions = map[string]VersionState{"2.50.0": {Plan: &Plan{
+								Dependencies: []PlanDependency{{Tool: "curl", Version: "8.17.0", Dependencies: []PlanDependency{
+									{Tool: name, Version: version, RecipeType: "library"},
+								}}},
+							}}}
+						})
 					}
-					if how == recorded {
-						if err := mgr.EnsureLibraryRecorded(name, version); err != nil {
-							t.Fatal(err)
-						}
+					if err != nil {
+						t.Fatal(err)
 					}
 				}
 				put(lib.short, lib.shortVersion, tt.short)
 				put(lib.long, lib.longVersion, tt.long)
-
-				check := func(name, version string, there bool) {
-					want := ""
-					if there {
-						want = version
-					}
-					if got := mgr.GetInstalledLibraryVersion(name); got != want {
-						t.Errorf("GetInstalledLibraryVersion(%q) = %q, want %q", name, got, want)
+				if tt.wrongRecord {
+					wrong := lib.long[len(lib.short)+1:] + "-" + lib.longVersion
+					if err := mgr.AddLibraryUsedBy(lib.short, wrong, "git-2.50.0"); err != nil {
+						t.Fatal(err)
 					}
 				}
-				check(lib.short, lib.shortVersion, tt.wantShort)
-				check(lib.long, lib.longVersion, tt.wantLong)
+
+				want := ""
+				if tt.short != none {
+					want = lib.shortVersion
+				}
+				if got := mgr.GetInstalledLibraryVersion(lib.short); got != want {
+					t.Errorf("GetInstalledLibraryVersion(%q) = %q, want %q", lib.short, got, want)
+				}
+				if got := mgr.GetInstalledLibraryVersion(lib.long); got != lib.longVersion {
+					t.Errorf("GetInstalledLibraryVersion(%q) = %q, want %q", lib.long, got, lib.longVersion)
+				}
 			})
 		}
 	}
 }
 
-// Before #2481 was fixed, a tool that needed zlib recorded zlib-ng-compat's
-// folder as version "ng-compat-2.3.2" of zlib.
-func TestManager_GetInstalledLibraryVersion_WrongRecord(t *testing.T) {
-	for _, lib := range collidingLibraries {
-		for _, longRecorded := range []bool{true, false} {
-			cfg, cleanup := testutil.NewTestConfig(t)
-			defer cleanup()
-			mgr := New(cfg)
+// A version without a record counts beside a recorded one: the running
+// installation can just have put it there. Plain files and records without a
+// folder don't count.
+func TestInstalledLibraryVersions_OnlySomeRecorded(t *testing.T) {
+	cfg, cleanup := testutil.NewTestConfig(t)
+	defer cleanup()
+	mgr := New(cfg)
 
-			if err := os.MkdirAll(cfg.LibDir(lib.long, lib.longVersion), 0755); err != nil {
-				t.Fatal(err)
-			}
-			wrong := lib.long[len(lib.short)+1:] + "-" + lib.longVersion
-			if err := mgr.AddLibraryUsedBy(lib.short, wrong, "git-2.50.0"); err != nil {
-				t.Fatal(err)
-			}
-			if longRecorded {
-				if err := mgr.EnsureLibraryRecorded(lib.long, lib.longVersion); err != nil {
-					t.Fatal(err)
-				}
-				if got := mgr.GetInstalledLibraryVersion(lib.short); got != "" {
-					t.Errorf("%s = %q, want none", lib.short, got)
-				}
-			}
-			// The library that is really there must not count as missing.
-			if got := mgr.GetInstalledLibraryVersion(lib.long); got != lib.longVersion {
-				t.Errorf("%s = %q, want %q (recorded: %v)", lib.long, got, lib.longVersion, longRecorded)
-			}
+	mkLib(t, cfg.LibDir("zlib", "1.2.13"))
+	mkLib(t, cfg.LibDir("zlib", "1.3.1"))
+	mkLib(t, cfg.LibDir("zlib", "1.4"))
+	if err := os.WriteFile(cfg.LibDir("zlib", "1.0"), nil, 0644); err != nil {
+		t.Fatal(err)
+	}
+	for _, v := range []string{"1.3.1", "1.1"} {
+		if err := mgr.AddLibraryUsedBy("zlib", v, "git-2.50.0"); err != nil {
+			t.Fatal(err)
 		}
 	}
-}
 
-// A record whose folder is gone isn't an installed library, and it mustn't hide
-// an older version that is there without a record.
-func TestManager_GetInstalledLibraryVersion_RecordWithoutFolder(t *testing.T) {
-	cfg, cleanup := testutil.NewTestConfig(t)
-	defer cleanup()
-	mgr := New(cfg)
-
-	if err := mgr.AddLibraryUsedBy("zlib", "1.3.1", "git-2.50.0"); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(cfg.LibsDir, 0755); err != nil {
-		t.Fatal(err)
-	}
-	if got := mgr.GetInstalledLibraryVersion("zlib"); got != "" {
-		t.Errorf("with only a record: got %q, want none", got)
-	}
-	if err := os.MkdirAll(cfg.LibDir("zlib", "1.2.13"), 0755); err != nil {
-		t.Fatal(err)
+	got, err := InstalledLibraryVersions(cfg.LibsDir, mgr.GetState(), "zlib")
+	if want := []string{"1.2.13", "1.3.1", "1.4"}; err != nil || !slices.Equal(got, want) {
+		t.Errorf("InstalledLibraryVersions = %v, %v, want %v", got, err, want)
 	}
 	if got := mgr.GetInstalledLibraryVersion("zlib"); got != "1.2.13" {
-		t.Errorf("with an older folder: got %q, want 1.2.13", got)
+		t.Errorf("GetInstalledLibraryVersion = %q, want the first, 1.2.13", got)
 	}
 }
 
-func TestManager_EnsureLibraryRecorded(t *testing.T) {
-	cfg, cleanup := testutil.NewTestConfig(t)
-	defer cleanup()
-	mgr := New(cfg)
-
-	if err := mgr.EnsureLibraryRecorded("zlib", "1.3.1"); err != nil {
+func mkLib(t *testing.T, dir string) {
+	t.Helper()
+	if err := os.MkdirAll(dir, 0755); err != nil {
 		t.Fatal(err)
-	}
-	if ls, err := mgr.GetState().GetLibraryState("zlib", "1.3.1"); err != nil || ls != nil {
-		t.Errorf("a library without a folder was recorded: %v, %v", ls, err)
-	}
-
-	if err := os.MkdirAll(cfg.LibDir("zlib", "1.3.1"), 0755); err != nil {
-		t.Fatal(err)
-	}
-	if err := mgr.AddLibraryUsedBy("zlib", "1.3.1", "git-2.50.0"); err != nil {
-		t.Fatal(err)
-	}
-	if err := mgr.EnsureLibraryRecorded("zlib", "1.3.1"); err != nil {
-		t.Fatal(err)
-	}
-	ls, err := mgr.GetState().GetLibraryState("zlib", "1.3.1")
-	if err != nil || ls == nil || len(ls.UsedBy) != 1 {
-		t.Errorf("the existing record didn't stay as it was: %+v, %v", ls, err)
 	}
 }

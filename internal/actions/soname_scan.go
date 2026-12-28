@@ -143,8 +143,8 @@ func runSonameCompletenessScan(ctx *ExecutionContext, reporter progress.Reporter
 	// Resolve each auto-included recipe to (name, version) for the chain
 	// walk. Version comes from ctx.Dependencies.Runtime if available
 	// (the dep is already resolved as a transitive runtime dep of the
-	// declared graph), otherwise we glob $LibsDir/<name>-* for the highest
-	// installed version. An auto-included entry that resolves to neither
+	// declared graph), otherwise it is the highest version
+	// installed in $LibsDir. An auto-included entry that resolves to neither
 	// is skipped with a warning rather than emitted as a known-bad
 	// "-latest" path that does not exist on disk.
 	names := make([]string, 0, len(autoNames))

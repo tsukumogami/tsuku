@@ -876,8 +876,8 @@ func resolveRuntimeDepVersion(ctx *ExecutionContext, name string) (string, bool)
 // for).
 //
 // Each declared entry's version is resolved via resolveRuntimeDepVersion:
-// the executor's resolved Runtime map takes precedence, then a glob over
-// ctx.LibsDir/<name>-* picks the highest-installed sibling. A declared dep
+// the executor's resolved Runtime map takes precedence, then the highest
+// version installed in ctx.LibsDir. A declared dep
 // that resolves to neither (no executor pin, no on-disk install) is
 // skipped with a warning rather than emitted as a known-bad "-latest"
 // path. Author-supplied extra entries are trusted: they already carry a

@@ -89,11 +89,6 @@ func recordDependencyInstalls(
 ) {
 	for _, dep := range deps {
 		if dep.RecipeType == "library" {
-			// Without a record only the folder's name would say which library
-			// this is, and that isn't always clear.
-			if err := mgr.EnsureLibraryRecorded(dep.Tool, dep.Version); err != nil {
-				warnf("failed to record library %s@%s: %v", dep.Tool, dep.Version, err)
-			}
 			// Libraries live under $TSUKU_HOME/libs and are tracked in
 			// state.Libs, which has no cleanup-action field. Nothing in the
 			// registry ships a library recipe that writes outside its own
