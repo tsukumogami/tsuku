@@ -74,13 +74,19 @@ func validateIP(ip net.IP, host string) error {
 // If github_token is available (via env var or config file), it will be used for authenticated requests.
 // Options can be used to override default registry URLs for testing.
 func New(opts ...Option) *Resolver {
+	// GitHub's client brings no time limit of its own.
 	githubHTTPClient := &http.Client{}
+	if transport, ok := http.DefaultTransport.(*http.Transport); ok {
+		transport = transport.Clone()
+		transport.ResponseHeaderTimeout = githubAnswerTimeout
+		githubHTTPClient.Transport = transport
+	}
 	authenticated := false
 
 	// Check for GitHub token via secrets package (env var, then config file)
 	if token, err := secrets.Get("github_token"); err == nil && token != "" {
 		ts := oauth2.StaticTokenSource(&oauth2.Token{AccessToken: token})
-		githubHTTPClient = oauth2.NewClient(context.Background(), ts)
+		githubHTTPClient = oauth2.NewClient(context.WithValue(context.Background(), oauth2.HTTPClient, githubHTTPClient), ts)
 		authenticated = true
 	}
 

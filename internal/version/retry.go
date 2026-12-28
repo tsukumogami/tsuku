@@ -12,9 +12,14 @@ import (
 // variable so tests don't have to wait.
 var lookupRetryDelay = time.Second
 
+// githubAnswerTimeout is how long GitHub may take to start its answer, the same
+// as for the other sources. A variable so tests don't have to wait.
+var githubAnswerTimeout = 10 * time.Second
+
 // retryTransport sends a GET once more after a 5xx answer or a timeout, the two
 // failures that are often gone a second later. Every other answer is final. The
-// client's timeout and the request's context cover both tries together.
+// client's timeout and the request's context cover both tries together, so there's
+// no second try once one of them has run out.
 type retryTransport struct {
 	next http.RoundTripper
 }
