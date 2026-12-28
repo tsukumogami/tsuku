@@ -474,7 +474,9 @@ jobs = wf["jobs"]
 READ = {"contents": "read"}
 report(wf["permissions"] == READ, "the workflow's default is read access", wf["permissions"])
 report({n: j["permissions"] for n, j in jobs.items() if "permissions" in j}
-       == {"prepare": {"contents": "read", "pull-requests": "read"}},
+       == {"prepare": {"contents": "read", "pull-requests": "read"},
+           "merge-pull-request": {"actions": "read", "checks": "read", "contents": "read",
+                                  "pull-requests": "read", "statuses": "read"}},
        "no job raises its access to write")
 
 
@@ -488,11 +490,12 @@ report(not re.search(r"(secrets|github)\s*\[|toJSON\(\s*(secrets|github)", WORKF
 APP = ["TSUKU_BATCH_GENERATOR_APP_ID", "TSUKU_BATCH_GENERATOR_APP_PRIVATE_KEY"]
 report(secrets == {"prepare": [], "generate": [], "validate-linux-x86_64": ["GITHUB_TOKEN"],
                    "validate-linux-arm64": ["GITHUB_TOKEN"], "validate-darwin-arm64": [],
-                   "validate-darwin-x86_64": [], "merge": APP},
-       "only merge names the app's secrets", secrets)
-report([n for n, j in jobs.items() if "app-token" in text_of(j)] == ["merge"], "only merge creates the app's token")
-report([n for n, j in jobs.items() if "github.token" in text_of(j)] == ["prepare"],
-       "only the look for open pull requests is given the workflow's token by name")
+                   "validate-darwin-x86_64": [], "merge": APP, "merge-pull-request": APP},
+       "only the two merging jobs name the app's secrets", secrets)
+report([n for n, j in jobs.items() if "app-token" in text_of(j)] == ["merge", "merge-pull-request"],
+       "only the two merging jobs create the app's token")
+report([n for n, j in jobs.items() if "github.token" in text_of(j)] == ["prepare", "merge-pull-request"],
+       "only the looks at pull requests are given the workflow's token by name")
 report("secrets." not in text_of({k: v for k, v in wf.items() if k != "jobs"}),
        "no secret is set for the whole workflow")
 
@@ -560,58 +563,68 @@ for desc, run_command, want in (("a recipe without every result is counted", "",
 
 print("the merge of the pull request")
 
-step = [s for s in jobs["merge"]["steps"] if "gh pr merge" in s.get("run", "")]
-report(len(step) == 1 and WORKFLOW.read_text().count("gh pr merge") == step[0]["run"].count("gh pr merge"),
-       "one step holds every merge")
+report(not re.search(r"gh pr merge|/merge\b", WORKFLOW.read_text()), "the workflow itself merges nothing")
 report(wf[True]["workflow_dispatch"]["inputs"]["auto_merge"]
        == {"description": "Merge the pull request once its checks pass", "required": False,
            "type": "boolean", "default": False}, "a manual start doesn't merge unless that's chosen")
-expression = step[0]["env"].get("AUTO_MERGE")
+step = [s for s in jobs["merge"]["steps"] if s.get("id") == "hand-over"][0]
+expression = step["env"].get("AUTO_MERGE")
 report(expression == "${{ github.event_name == 'schedule' || inputs.auto_merge }}",
        "the hourly run or the choice turns the merge on", expression)
 
 
-def merge_step(auto_merge, excluded=0, incomplete=0, auto_works=True, checks_pass=True):
-    """Run the step with a stand-in for gh, and return what gh was asked to do."""
+def hand_over(auto_merge, excluded=0, incomplete=0, results=("pass", "pass")):
+    """Run the step with a stand-in for gh. Return what gh was asked for and what was handed over."""
     with Case() as c:
-        c.put("bin/gh", "#!/bin/bash\n"
-              'auto=; for a in "$@"; do if [ "$a" = --auto ]; then auto=" auto"; fi; done\n'
-              'echo "$1 $2$auto" >> "$CALLS"\n'
-              f'if [ -n "$auto" ]; then exit {0 if auto_works else 1}; fi\n'
-              f'if [ "$2" = checks ]; then exit {0 if checks_pass else 1}; fi\n', c.tmp).chmod(0o755)
-        done = subprocess.run(["bash", "-e", "-c", step[0]["run"]], capture_output=True, text=True, env={
+        c.put("bin/gh", '#!/bin/bash\necho "$1 $2 $3" >> "$CALLS"\n', c.tmp).chmod(0o755)
+        c.put("bin/git", "#!/bin/bash\necho 0123abcd\n", c.tmp).chmod(0o755)
+        c.put("all-results.json", json.dumps(
+            [{"recipe": "one", "platform": str(n), "status": s} for n, s in enumerate(results)]
+            + [{"recipe": "two", "platform": "0", "status": "pass"},
+               {"recipe": "left-out", "platform": "0", "status": "fail"}]), c.checkout)
+        for name in ("calls", "output"):
+            c.put(name, "", c.tmp)
+        done = subprocess.run(["bash", "-e", "-c", step["run"]], cwd=c.checkout, capture_output=True, text=True, env={
             "PATH": f"{c.tmp / 'bin'}:{os.environ['PATH']}", "CALLS": str(c.tmp / "calls"),
-            "AUTO_MERGE": auto_merge, "PR_URL": "https://example.invalid/pull/7",
+            "AUTO_MERGE": auto_merge, "PR_URL": "https://example.invalid/pull/7", "INCLUDED_RECIPES": "one two",
+            "GITHUB_OUTPUT": str(c.tmp / "output"),
             "EXCLUDED_COUNT": str(excluded), "INCOMPLETE_COUNT": str(incomplete), "INCLUDED_COUNT": "2"})
-        return done.returncode, c.lines("calls")
+        return done.returncode, c.lines("calls"), c.lines("output")
 
 
-# What the expression gives for each kind of start.
-hourly, by_hand, chosen = "true", "false", "true"
-comment, auto, checks, merge = "pr comment", "pr merge auto", "pr checks", "pr merge"
-for desc, given, want in (
-    ("the hourly run turns on auto-merge", dict(auto_merge=hourly), (0, [auto])),
-    ("the hourly run merges after the checks if auto-merge isn't available",
-     dict(auto_merge=hourly, auto_works=False), (0, [auto, checks, merge])),
-    ("the hourly run doesn't merge if a check fails",
-     dict(auto_merge=hourly, auto_works=False, checks_pass=False), (1, [auto, checks, comment])),
-    ("the hourly run leaves a batch with excluded recipes to a person",
-     dict(auto_merge=hourly, excluded=1), (0, [comment])),
-    ("the hourly run leaves a batch with missing results to a person",
-     dict(auto_merge=hourly, incomplete=1), (0, [comment])),
-    ("missing results don't reach the second merge either",
-     dict(auto_merge=hourly, incomplete=1, auto_works=False), (0, [comment])),
-    ("a manual start with auto_merge leaves missing results to a person",
-     dict(auto_merge=chosen, incomplete=1), (0, [comment])),
-    ("a manual start leaves the merge to a person", dict(auto_merge=by_hand), (0, [comment])),
-    ("a manual start doesn't reach the second merge either",
-     dict(auto_merge=by_hand, auto_works=False), (0, [comment])),
-    ("a manual start with auto_merge turns on auto-merge", dict(auto_merge=chosen), (0, [auto])),
-    ("a manual start with auto_merge leaves excluded recipes to a person",
-     dict(auto_merge=chosen, excluded=1), (0, [comment])),
-):
-    got = merge_step(**given)
-    report(got == want, desc, got)
+person = (0, ["pr comment 7"], [])
+goes_on = (0, [], ["pr_number=7", "head_sha=0123abcd", "included=2"])
+for start, auto_merge in (("the hourly run", "true"), ("a manual start with auto_merge", "true")):
+    for desc, given, want in (
+        ("hands over a batch that passed everywhere", {}, goes_on),
+        ("leaves excluded recipes to a person", dict(excluded=1), person),
+        ("leaves missing results to a person", dict(incomplete=1), person),
+        ("leaves a recipe that failed somewhere to a person", dict(results=("pass", "fail")), person),
+        ("leaves a recipe that was skipped somewhere to a person", dict(results=("pass", "skipped")), person),
+        ("leaves a recipe without any result to a person", dict(results=()), person),
+    ):
+        got = hand_over(auto_merge, **given)
+        report(got == want, f"{start} {desc}", got)
+got = hand_over("false")
+report(got == person, "a manual start leaves the merge to a person", got)
+
+job = jobs["merge-pull-request"]
+report(job["needs"] == "merge" and "needs.merge.result == 'success'" in job["if"]
+       and "needs.merge.outputs.pr_number != ''" in job["if"],
+       "the job that merges runs only after a hand-over")
+report(jobs["merge"]["outputs"] == {
+    "pr_number": "${{ steps.hand-over.outputs.pr_number }}", "head_sha": "${{ steps.hand-over.outputs.head_sha }}",
+    "included": "${{ steps.hand-over.outputs.included }}"}, "the hand-over names the commit")
+looks = [s for s in job["steps"] if "batch-merge.py" in s.get("run", "")]
+report([s["run"] for s in looks] == [f"python3 -I .github/scripts/batch-merge.py {w}" for w in ("look", "finish")]
+       and looks[0]["env"] == {"GH_TOKEN": "${{ github.token }}"} and "continue-on-error" not in text_of(job),
+       "it looks with the workflow's token before it merges")
+report(looks[1]["env"] == {
+    "GH_TOKEN": "${{ steps.app-token.outputs.token }}", "READY": "${{ steps.look.outputs.ready }}",
+    "REASON": "${{ steps.look.outputs.reason }}", "INCLUDED_COUNT": "${{ needs.merge.outputs.included }}"}
+       and looks[1]["if"] == "${{ !cancelled() }}", "the last step gets the look's answer, also if the look failed")
+report(120 < looks[0]["timeout-minutes"] < job["timeout-minutes"] - 12,
+       "a look that hangs leaves time for the last step")
 
 print()
 print(f"batch-import: {passed} passed, {failed} failed")

@@ -46,9 +46,9 @@ concurrency:
   group: queue-operations
   cancel-in-progress: false
 
-# Every job can read. Only `merge` can write, with the app's token it creates. The other
-# jobs check out without storing a token and hand over artifacts, which `merge` reads
-# through .github/scripts/batch-import.py.
+# Every job can read. Only `merge` and `merge-pull-request` can write, each with the app's
+# token it creates. The other jobs check out without storing a token and hand over
+# artifacts, which `merge` reads through .github/scripts/batch-import.py.
 # .github/scripts/checks/batch-import_test.py holds this file to that.
 permissions:
   contents: read
@@ -545,12 +545,16 @@ jobs:
           path: validation-results-darwin-x86_64.json
           retention-days: 1
 
-  # The one job that can write. It installs nothing, builds nothing, and runs only what its
+  # Writes with the app's token. It installs nothing, builds nothing, and runs only what its
   # own checkout holds.
   merge:
     needs: [generate, validate-linux-x86_64, validate-linux-arm64, validate-darwin-arm64, validate-darwin-x86_64]
     if: always() && needs.generate.outputs.has_recipes == 'true' && needs.generate.result == 'success'
     runs-on: ubuntu-latest
+    outputs:
+      pr_number: ${{ steps.hand-over.outputs.pr_number }}
+      head_sha: ${{ steps.hand-over.outputs.head_sha }}
+      included: ${{ steps.hand-over.outputs.included }}
     steps:
       # The app's token pushes the batch's commit and opens the pull request.
       - name: Generate GitHub App token
@@ -1006,36 +1010,86 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
 
-      - name: Enable auto-merge or post review notice
+      # The next job merges only a batch whose recipes all passed on every platform.
+      - name: Hand over the merge or post review notice
+        id: hand-over
         if: steps.check.outputs.changes == 'true'
         run: |
           PR_NUMBER=$(echo "$PR_URL" | grep -o '[0-9]*$')
-          if [ "$AUTO_MERGE" != "true" ]; then
-            echo "Started by hand without auto_merge — leaving the merge to a person"
-            gh pr comment "$PR_NUMBER" --body "Auto-merge was not enabled because this batch was started by hand without it. Please review and merge manually."
-          elif [ "$INCOMPLETE_COUNT" != 0 ]; then
-            echo "$INCOMPLETE_COUNT recipe(s) lack a result from some platform — leaving the merge to a person"
-            gh pr comment "$PR_NUMBER" --body "Auto-merge was not enabled because ${INCOMPLETE_COUNT} recipe(s) have no result on one or more platforms. Please review the missing results and merge manually."
-          elif [ "$EXCLUDED_COUNT" -eq 0 ]; then
-            echo "All recipes passed validation — enabling auto-merge"
-            MERGE_ARGS=(--squash
-              --subject "feat(recipes): add batch recipes (${INCLUDED_COUNT} recipes)"
-              --body "Batch generation of ${INCLUDED_COUNT} packages. All recipes passed validation across platform environments.")
-            if ! gh pr merge "$PR_NUMBER" --auto "${MERGE_ARGS[@]}" 2>&1; then
-              echo "Auto-merge unavailable — waiting for CI checks to complete"
-              if gh pr checks "$PR_NUMBER" --watch --fail-fast; then
-                echo "All CI checks passed — merging"
-                gh pr merge "$PR_NUMBER" "${MERGE_ARGS[@]}"
-              else
-                echo "::error::CI checks failed — not merging automatically"
-                gh pr comment "$PR_NUMBER" --body "Auto-merge was skipped because CI checks failed. Please review the failures and merge manually after fixing."
-                exit 1
-              fi
+          leave() {
+            echo "$1, so a person merges"
+            gh pr comment "$PR_NUMBER" --body "This pull request won't be merged automatically: $1. Please review and merge manually."
+          }
+          PASSED_EVERYWHERE=$(jq -r 'group_by(.recipe)[] | select(all(.status == "pass")) | .[0].recipe' all-results.json)
+          PARTIAL_COUNT=0
+          for recipe in $INCLUDED_RECIPES; do
+            if ! grep -Fxq -- "$recipe" <<< "$PASSED_EVERYWHERE"; then
+              PARTIAL_COUNT=$((PARTIAL_COUNT + 1))
             fi
+          done
+          if [ "$AUTO_MERGE" != "true" ]; then
+            leave "this batch was started by hand without auto_merge"
+          elif [ "$INCOMPLETE_COUNT" != 0 ]; then
+            leave "${INCOMPLETE_COUNT} recipe(s) have no result on one or more platforms"
+          elif [ "$EXCLUDED_COUNT" != 0 ]; then
+            leave "${EXCLUDED_COUNT} recipe(s) were excluded during validation"
+          elif [ "$PARTIAL_COUNT" != 0 ]; then
+            leave "${PARTIAL_COUNT} recipe(s) didn't pass on every platform"
           else
-            echo "Some recipes were excluded — skipping auto-merge"
-            gh pr comment "$PR_NUMBER" --body "Auto-merge was not enabled because ${EXCLUDED_COUNT} recipe(s) were excluded during validation. Please review the excluded recipes and merge manually."
+            echo "All recipes passed on every platform, so the next job merges after the checks"
+            {
+              echo "pr_number=$PR_NUMBER"
+              echo "head_sha=$(git rev-parse HEAD)"
+              echo "included=$INCLUDED_COUNT"
+            } >> "$GITHUB_OUTPUT"
           fi
         env:
           AUTO_MERGE: ${{ github.event_name == 'schedule' || inputs.auto_merge }}
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
+
+  # Waits for all checks of the pull request, for two hours at most. It reads them with the
+  # workflow's own token. The app's token is created only afterwards, for the merge or a
+  # comment, because it's valid for an hour.
+  merge-pull-request:
+    needs: merge
+    if: ${{ !cancelled() && needs.merge.result == 'success' && needs.merge.outputs.pr_number != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    permissions:
+      actions: read
+      checks: read
+      contents: read
+      pull-requests: read
+      statuses: read
+    env:
+      REPO: ${{ github.repository }}
+      PR_NUMBER: ${{ needs.merge.outputs.pr_number }}
+      HEAD_SHA: ${{ needs.merge.outputs.head_sha }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Wait for the pull request's checks
+        id: look
+        timeout-minutes: 135
+        run: python3 -I .github/scripts/batch-merge.py look
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+      - name: Generate GitHub App token
+        id: app-token
+        if: ${{ !cancelled() }}
+        uses: actions/create-github-app-token@1b10c78c7865c340bc4f6099eb2f838309f1e8c3  # v2
+        with:
+          app-id: ${{ secrets.TSUKU_BATCH_GENERATOR_APP_ID }}
+          private-key: ${{ secrets.TSUKU_BATCH_GENERATOR_APP_PRIVATE_KEY }}
+
+      - name: Merge, or leave it to a person
+        if: ${{ !cancelled() }}
+        run: python3 -I .github/scripts/batch-merge.py finish
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          READY: ${{ steps.look.outputs.ready }}
+          REASON: ${{ steps.look.outputs.reason }}
+          INCLUDED_COUNT: ${{ needs.merge.outputs.included }}
