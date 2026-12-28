@@ -35,6 +35,7 @@ still takes precedence if set.
 To configure your shell for the dev binary (so installed tools are on PATH):
 
 ```bash
+export TSUKU_HOME="$PWD/.tsuku-dev"
 eval "$(./tsuku shellenv)"
 ```
 
@@ -313,7 +314,7 @@ strip_dirs = 1
 binaries = ["tool-name"]
 
 [verify]
-command = "{binary} --version"
+command = "tool-name --version"
 pattern = "{version}"
 ```
 
@@ -641,7 +642,7 @@ go build -o tsuku ./cmd/tsuku
 git diff testdata/golden/plans/
 
 # Test execution locally (current platform only)
-./tsuku install --plan testdata/golden/plans/embedded/<recipe>/<version>-<os>[-<family>]-<arch>.json --sandbox
+./tsuku install --plan testdata/golden/plans/embedded/<recipe>/<version>-<os>[-<family>]-<arch>.json --sandbox [--target-family <family>]
 
 # Commit both recipe and golden file changes
 git add internal/recipe/recipes/<recipe>.toml testdata/golden/plans/embedded/<recipe>/
@@ -996,8 +997,7 @@ Both commands take a recipe's name and have no `--recipe` option, so by default 
 **Solutions**:
 1. Check internet connectivity
 2. Run `tsuku update-registry` to refresh cache
-3. Use `tsuku install --fresh <tool>` to bypass cache
-4. For offline use, pre-cache recipes or use local overrides in `$TSUKU_HOME/recipes/`
+3. For offline use, pre-cache recipes or use local overrides in `$TSUKU_HOME/recipes/`
 
 ### Linter Failures
 
