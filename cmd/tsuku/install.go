@@ -386,6 +386,13 @@ Exit codes for project install:
 					}
 					toolName = chosen
 				}
+
+				// The recipe the alias stands for can fail to load as well.
+				if len(satisfiers) > 0 {
+					if _, err := loader.Get(toolName, recipe.LoaderOptions{}); err != nil && !recipe.IsNotFound(err) {
+						failInstall(newRecipeLoadError(toolName, err))
+					}
+				}
 			}
 
 			if err := runInstall(installevents.WithSource(globalCtx, installevents.SourceManual), installArgs{

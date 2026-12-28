@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -54,6 +55,17 @@ func registryAnswering(t *testing.T, status int) recipe.RecipeProvider {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(status)
+	}))
+	t.Cleanup(srv.Close)
+	return httpRegistry(t, srv.URL)
+}
+
+// truncatingRegistry is a registry whose answers break off half way.
+func truncatingRegistry(t *testing.T) recipe.RecipeProvider {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Length", "1000")
+		_, _ = w.Write([]byte("[metadata]"))
 	}))
 	t.Cleanup(srv.Close)
 	return httpRegistry(t, srv.URL)
@@ -149,6 +161,17 @@ func TestInstall_RecipeFetchFailureStops(t *testing.T) {
 		{"unreachable", []recipe.RecipeProvider{unreachableRegistry(t)}, ExitNetwork, "connection refused"},
 		{"server error", []recipe.RecipeProvider{registryAnswering(t, http.StatusServiceUnavailable)}, ExitNetwork, "HTTP 503"},
 		{"rate limited", []recipe.RecipeProvider{registryAnswering(t, http.StatusTooManyRequests)}, ExitInstallFailed, "HTTP 429"},
+		{"status that is no failure", []recipe.RecipeProvider{registryAnswering(t, http.StatusNotModified)}, ExitInstallFailed, "HTTP 304"},
+		{"connection lost while reading", []recipe.RecipeProvider{truncatingRegistry(t)}, ExitNetwork, "unexpected EOF"},
+		{
+			"timeout while reading",
+			[]recipe.RecipeProvider{&failingProvider{
+				source: recipe.SourceRegistry,
+				err:    fmt.Errorf("reading response: %w", context.DeadlineExceeded),
+			}},
+			ExitNetwork, "deadline exceeded",
+		},
+		{"request that could not be made", []recipe.RecipeProvider{httpRegistry(t, "http://registry.invalid:port")}, ExitInstallFailed, "invalid port"},
 		{"refused by the server", []recipe.RecipeProvider{registryAnswering(t, http.StatusForbidden)}, ExitInstallFailed, "HTTP 403"},
 		{"missing in one source, unreachable in the next", []recipe.RecipeProvider{missing, unreachableRegistry(t)}, ExitNetwork, "connection refused"},
 		{
@@ -185,12 +208,23 @@ func TestInstall_RecipeFetchFailureStops(t *testing.T) {
 }
 
 func TestInstall_RecipeFetchFailureNamesMissingSource(t *testing.T) {
-	run := runInstallCommand(t, []string{"sometool"}, &failingProvider{
-		source: "owner/repo",
-		err:    &distributed.ErrNoRecipeDir{Owner: "owner", Repo: "repo"},
-	})
-	run.assertStopped(t, ExitInstallFailed,
-		`recipe "sometool" could not be fetched: `, "owner/repo", "ry again", "tsuku registry remove owner/repo")
+	origJSON := installJSON
+	t.Cleanup(func() { installJSON = origJSON })
+
+	for _, asJSON := range []bool{false, true} {
+		installJSON = asJSON
+		run := runInstallCommand(t, []string{"sometool"}, &failingProvider{
+			source: "owner/repo",
+			err:    fmt.Errorf("listing recipes from owner/repo: %w", &distributed.ErrNoRecipeDir{Owner: "owner", Repo: "repo"}),
+		})
+		run.assertStopped(t, ExitInstallFailed)
+		output := run.stdout + run.stderr
+		for _, want := range []string{"could not be fetched: ", "in owner/repo", "Try again", "tsuku registry remove owner/repo"} {
+			if !strings.Contains(output, want) {
+				t.Errorf("json = %v: output = %q, want it to contain %q", asJSON, output, want)
+			}
+		}
+	}
 }
 
 func TestInstall_RecipeFetchFailureJSON(t *testing.T) {
@@ -265,6 +299,36 @@ func TestInstall_AliasAndRecipeFetch(t *testing.T) {
 		if !run.installed(t, "satisfier") {
 			t.Error("satisfier was not installed")
 		}
+	})
+
+	// The registry has no recipe of the typed name and fails for the one the
+	// alias stands for.
+	targetFails := func(t *testing.T) recipe.RecipeProvider {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if strings.HasSuffix(r.URL.Path, "/somealias.toml") {
+				w.WriteHeader(http.StatusNotFound)
+				return
+			}
+			w.WriteHeader(http.StatusServiceUnavailable)
+		}))
+		t.Cleanup(srv.Close)
+		return httpRegistry(t, srv.URL)
+	}
+
+	t.Run("one match, its fetch failed", func(t *testing.T) {
+		run := runInstallCommand(t, []string{"somealias"}, aliasFor("target"), targetFails(t))
+		run.assertStopped(t, ExitNetwork, `recipe "target" could not be fetched: HTTP 503`)
+		if strings.Contains(run.stderr, "To create a recipe") {
+			t.Errorf("stderr = %q, want no hint to create a recipe", run.stderr)
+		}
+	})
+
+	t.Run("chosen match, its fetch failed", func(t *testing.T) {
+		origPick := installPick
+		t.Cleanup(func() { installPick = origPick })
+		installPick = "target"
+		run := runInstallCommand(t, []string{"somealias"}, aliasFor("other", "target"), targetFails(t))
+		run.assertStopped(t, ExitNetwork, `recipe "target" could not be fetched: HTTP 503`)
 	})
 
 	t.Run("several matches, not found", func(t *testing.T) {

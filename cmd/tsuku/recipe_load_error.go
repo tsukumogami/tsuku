@@ -18,17 +18,13 @@ import (
 // recipeLoadError is a loader error other than "not found", worded for the
 // person who asked for the recipe.
 type recipeLoadError struct {
-	message    string
-	suggestion string
-	err        error
+	message string
+	err     error
 }
 
 func (e *recipeLoadError) Error() string { return e.message }
 
 func (e *recipeLoadError) Unwrap() error { return e.err }
-
-// Suggestion implements errmsg.Suggester.
-func (e *recipeLoadError) Suggestion() string { return e.suggestion }
 
 // newRecipeLoadError describes why the recipe name could not be loaded. A
 // failed request gets the registry error type of its cause, which is what
@@ -39,23 +35,19 @@ func newRecipeLoadError(name string, err error) error {
 	if isUnreadableRecipe(err) {
 		verb = "read"
 	}
-	loadErr := &recipeLoadError{
-		message: fmt.Sprintf("recipe %q could not be %s: %v", name, verb, err),
-		err:     err,
-	}
+	message := fmt.Sprintf("recipe %q could not be %s: %v", name, verb, err)
 
+	// Part of the message rather than a Suggestion, which --json leaves out
 	var noDir *distributed.ErrNoRecipeDir
 	if errors.As(err, &noDir) {
-		loadErr.suggestion = fmt.Sprintf(
-			"Try again, or run 'tsuku registry remove %s/%s' if you no longer need this source",
+		message += fmt.Sprintf(". Try again, or run 'tsuku registry remove %s/%s' if you no longer need this source",
 			noDir.Owner, noDir.Repo)
-		return loadErr
 	}
 
 	if regErr := fetchFailure(name, err); regErr != nil {
-		loadErr.err = regErr
+		err = regErr
 	}
-	return loadErr
+	return &recipeLoadError{message: message, err: err}
 }
 
 // isUnreadableRecipe reports whether the recipe is there but could not be
@@ -66,7 +58,7 @@ func isUnreadableRecipe(err error) bool {
 		return true
 	}
 	var pathErr *fs.PathError
-	return errors.As(err, &pathErr) && !isTransportFault(err)
+	return errors.As(err, &pathErr) && !requestGotNoAnswer(err)
 }
 
 // fetchFailure gives a failed request its registry error type, or returns nil
@@ -76,17 +68,21 @@ func fetchFailure(name string, err error) *registry.RegistryError {
 		return nil
 	}
 	const message = "failed to fetch recipe"
-	if status, ok := httpStatus(err); ok {
-		errType := registry.ErrTypeNetwork
-		switch {
-		case status == http.StatusTooManyRequests:
-			errType = registry.ErrTypeRateLimit
-		case status >= 400 && status < 500:
-			errType = registry.ErrTypeValidation
-		}
+	typed := func(errType registry.ErrorType) *registry.RegistryError {
 		return &registry.RegistryError{Type: errType, Recipe: name, Message: message, Err: err}
 	}
-	if isTransportFault(err) {
+	if status, ok := httpStatus(err); ok {
+		switch {
+		case status == http.StatusTooManyRequests:
+			return typed(registry.ErrTypeRateLimit)
+		case status >= 400 && status < 500:
+			return typed(registry.ErrTypeValidation)
+		case status >= 500:
+			return typed(registry.ErrTypeNetwork)
+		}
+		return nil
+	}
+	if requestGotNoAnswer(err) {
 		return registry.WrapNetworkError(err, name, message)
 	}
 	return nil
@@ -105,12 +101,16 @@ func httpStatus(err error) (int, bool) {
 	return 0, false
 }
 
-// isTransportFault reports whether a request got no answer, or lost the
-// connection while reading it.
-func isTransportFault(err error) bool {
+// requestGotNoAnswer reports whether a request was sent and got no complete
+// answer. The loader's own transport check is narrower: it only has to know
+// the types whose text could read like a missing recipe.
+func requestGotNoAnswer(err error) bool {
 	var urlErr *url.Error
+	if errors.As(err, &urlErr) {
+		return urlErr.Op != "parse" // a URL that didn't parse was never requested
+	}
 	var opErr *net.OpError
 	var distErr *distributed.ErrNetwork
-	return errors.As(err, &urlErr) || errors.As(err, &opErr) || errors.As(err, &distErr) ||
+	return errors.As(err, &opErr) || errors.As(err, &distErr) ||
 		errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, context.DeadlineExceeded)
 }
