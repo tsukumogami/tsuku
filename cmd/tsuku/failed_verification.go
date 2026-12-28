@@ -1,0 +1,42 @@
+package main
+
+import (
+	"fmt"
+
+	"github.com/tsukumogami/tsuku/internal/install"
+)
+
+// failedVerification is the error of an installation whose new version failed
+// its verification. The text begins with what became of the version, because a
+// stored notice may cut off the end of a long verification error.
+type failedVerification struct {
+	tool, version string
+	after         install.StepBackResult
+	stepBackErr   error // why going back failed
+	err           error
+}
+
+// stepBackFrom goes back to the version before the one that failed its
+// verification, and returns the error to report.
+func stepBackFrom(snapshot *install.ToolSnapshot, tool, version string, err error) error {
+	after, stepBackErr := snapshot.StepBack(version)
+	return &failedVerification{tool: tool, version: version, after: after, stepBackErr: stepBackErr, err: err}
+}
+
+func (e *failedVerification) Error() string {
+	remove := fmt.Sprintf("'tsuku remove %s@%s' removes it", e.tool, e.version)
+	outcome := fmt.Sprintf("%s %s failed its verification", e.tool, e.version)
+	switch {
+	case e.stepBackErr != nil:
+		outcome += fmt.Sprintf(" and going back failed (%v); %s is active now", e.stepBackErr, e.after.Active)
+	case e.after.Removed:
+		outcome += fmt.Sprintf(" and was removed; %s is active again", e.after.Active)
+	case e.after.Active != e.version:
+		outcome += fmt.Sprintf("; %s is active again and %s is still installed (%s)", e.after.Active, e.version, remove)
+	default:
+		outcome += fmt.Sprintf(" and is still installed and active (%s)", remove)
+	}
+	return outcome + ": " + e.err.Error()
+}
+
+func (e *failedVerification) Unwrap() error { return e.err }

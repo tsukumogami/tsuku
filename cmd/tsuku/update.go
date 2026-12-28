@@ -128,6 +128,7 @@ Examples:
 		// the outcome appearing on a separate stdout line. See #2280/#2359.
 		reporter := progress.NewTTYReporter(os.Stderr)
 
+		var inactive string // a newer version that is installed but not active
 		newVersion, err := updateInstalledTool(mgr, toolName, reporter.Warn, func() error {
 			return runInstallWithReporter(installevents.WithSource(globalCtx, installevents.SourceManual), installArgs{
 				Tool:            toolName,
@@ -135,6 +136,7 @@ Examples:
 				IsExplicit:      true,
 				TelemetryClient: telemetryClient,
 				Reporter:        reporter,
+				Inactive:        &inactive,
 			})
 		})
 		var held *toolsource.Held
@@ -144,17 +146,17 @@ Examples:
 			exitWithCode(ExitSourceChanged)
 		}
 		if err != nil {
+			reporter.Log("failed to update %s: %v", toolName, err)
 			reporter.Stop()
-			// UpdateFailed event was already published from Manager.Install
-			// via the bus; the telemetry subscriber emitted the
-			// UpdateOutcomeFailure event. No direct telemetry call needed.
+			// The install published UpdateFailed on the bus, and the telemetry
+			// subscriber emitted the UpdateOutcomeFailure event.
 			exitWithCode(ExitInstallFailed)
 		}
 
 		// Emit the no-op outcome via the reporter so the TTY spinner is
 		// replaced in-place. The update outcome (new version) is already
 		// handled by the install reporter's "✅ <name>@<version>" line.
-		if msg := updateOutcomeMessage(toolName, previousVersion, newVersion); msg != "" && !quietFlag {
+		if msg := updateOutcomeMessage(toolName, previousVersion, newVersion); msg != "" && inactive == "" && !quietFlag {
 			reporter.Log("%s", msg)
 		}
 		reporter.Stop()
@@ -361,6 +363,7 @@ func runUpdateAll(cmd *cobra.Command) {
 		// outcome line, consistent with the single-tool path.
 		toolReporter := progress.NewTTYReporter(os.Stderr)
 
+		var inactive string // a newer version that is installed but not active
 		newVersion, err := updateInstalledTool(mgr, tool.Name, toolReporter.Warn, func() error {
 			return runInstallWithReporter(installevents.WithSource(globalCtx, installevents.SourceManual), installArgs{
 				Tool:            tool.Name,
@@ -368,6 +371,7 @@ func runUpdateAll(cmd *cobra.Command) {
 				IsExplicit:      true,
 				TelemetryClient: telemetryClient,
 				Reporter:        toolReporter,
+				Inactive:        &inactive,
 			})
 		})
 		// A tool whose source changed waits for its owner. The others go on.
@@ -381,8 +385,8 @@ func runUpdateAll(cmd *cobra.Command) {
 		if err != nil {
 			toolReporter.Log("failed to update %s: %v", tool.Name, err)
 			toolReporter.Stop()
-			// UpdateFailed was published from Manager.Install; the
-			// telemetry subscriber emitted the outcome event.
+			// The install published UpdateFailed, and the telemetry
+			// subscriber emitted the outcome event.
 			failed++
 			continue
 		}
@@ -404,7 +408,7 @@ func runUpdateAll(cmd *cobra.Command) {
 		// replaced in-place. Real updates already get a permanent
 		// "✅ <name>@<version>" line from the install reporter (#2280).
 		if newVersion == previousVersion {
-			if !quietFlag {
+			if inactive == "" && !quietFlag {
 				toolReporter.Log("%s is already at the latest version (%s).", tool.Name, newVersion)
 			}
 			upToDate++

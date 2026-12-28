@@ -170,6 +170,7 @@ func installLibrary(ctx context.Context, libName, reqVersion string, reinstall b
 	// Note: used_by tracking is handled by the caller (installWithDependencies) after
 	// tool installation completes, since we need the tool's version for proper tracking
 	opts := install.LibraryInstallOptions{}
+	wasThere := mgr.IsLibraryInstalled(libName, version)
 
 	if err := mgr.InstallLibrary(ctx, libName, version, exec.WorkDir(), opts); err != nil {
 		return fmt.Errorf("failed to install library to permanent location: %w", err)
@@ -190,6 +191,21 @@ func installLibrary(ctx context.Context, libName, reqVersion string, reinstall b
 	// Verify library installation (Tiers 1-3, skip Tier 4 integrity)
 	reporter.Status("Verifying library...")
 
+	if err := verifyInstalledLibrary(libName, cfg, mgr); err != nil {
+		return failedLibrary(mgr, libName, version, wasThere, err)
+	}
+
+	// Send telemetry event
+	if telemetryClient != nil {
+		event := telemetry.NewInstallEvent(libName, "", version, true) // Libraries are always dependencies
+		telemetryClient.Send(event)
+	}
+
+	reporter.Log("✅ %s@%s", libName, version)
+	return nil
+}
+
+func verifyInstalledLibrary(libName string, cfg *config.Config, mgr *install.Manager) error {
 	state, err := mgr.GetState().Load()
 	if err != nil {
 		return fmt.Errorf("failed to load state for verification: %w", err)
@@ -203,13 +219,21 @@ func installLibrary(ctx context.Context, libName, reqVersion string, reinstall b
 	if err := verifyLibrary(libName, state, cfg, verifyOpts); err != nil {
 		return fmt.Errorf("library verification failed: %w", err)
 	}
-
-	// Send telemetry event
-	if telemetryClient != nil {
-		event := telemetry.NewInstallEvent(libName, "", version, true) // Libraries are always dependencies
-		telemetryClient.Send(event)
-	}
-
-	reporter.Log("✅ %s@%s", libName, version)
 	return nil
+}
+
+// failedLibrary removes a library version that failed its verification, if this
+// run installed it and nothing needs it, and returns the error to report.
+func failedLibrary(mgr *install.Manager, libName, version string, wasThere bool, err error) error {
+	if !wasThere {
+		removed, removeErr := mgr.RemoveFailedLibrary(libName, version)
+		if removed {
+			return fmt.Errorf("library %s %s failed its verification and was removed: %w", libName, version, err)
+		}
+		if removeErr != nil {
+			return fmt.Errorf("library %s %s failed its verification and couldn't be removed (%v): %w", libName, version, removeErr, err)
+		}
+	}
+	return fmt.Errorf("library %s %s failed its verification and is still installed in %s ('tsuku install %s --reinstall' installs it again): %w",
+		libName, version, mgr.LibDir(libName, version), libName, err)
 }

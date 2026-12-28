@@ -11,6 +11,7 @@ import (
 	"github.com/tsukumogami/tsuku/internal/config"
 	"github.com/tsukumogami/tsuku/internal/executor"
 	"github.com/tsukumogami/tsuku/internal/install"
+	"github.com/tsukumogami/tsuku/internal/installevents"
 	"github.com/tsukumogami/tsuku/internal/progress"
 	"github.com/tsukumogami/tsuku/internal/recipe"
 	"github.com/tsukumogami/tsuku/internal/telemetry"
@@ -225,6 +226,15 @@ type installArgs struct {
 	// source changed, the installed version stays and the install of the other
 	// tool goes on.
 	AsDependency bool
+
+	// Inactive receives the version the install ended at, if that version is
+	// already installed while another one is active. Nil if the caller doesn't
+	// need it.
+	Inactive *string
+
+	// PinnedByProject marks a tool installed for a project's configuration.
+	// There, another version being active is normal and not worth a word.
+	PinnedByProject bool
 }
 
 // withInstallFlags applies the install command's package-level flags to a set
@@ -279,7 +289,7 @@ func installWithDependencies(ctx context.Context, args installArgs, visited map[
 		return fmt.Errorf("failed to load config: %w", err)
 	}
 	bus, finish := newInstallBus(ctx, cfg, telemetryClient, toolName)
-	defer func() { finish(err) }()
+	defer func() { err = finish(err) }()
 	mgr := install.New(cfg, install.WithEventBus(bus))
 	mgr.SetReporter(reporter)
 
@@ -318,6 +328,14 @@ func installWithDependencies(ctx context.Context, args installArgs, visited map[
 		if t.Name == toolName {
 			isInstalled = true
 			break
+		}
+	}
+
+	// The state from before this run's first write, for the way back.
+	var before *install.ToolState
+	if isInstalled && (isExplicit || reqVersion != "") {
+		if before, err = mgr.GetToolState(toolName); err != nil {
+			return fmt.Errorf("failed to read the state of %s: %w", toolName, err)
 		}
 	}
 
@@ -364,6 +382,8 @@ func installWithDependencies(ctx context.Context, args installArgs, visited map[
 	var installedState *install.ToolState // nil if there is nothing to replace
 	if isInstalled {
 		installedState = recorded
+	} else {
+		before = recorded // a hidden tool has a state too
 	}
 	if !args.MaySwitchSource {
 		if held := toolsource.Check(ctx, toolName, installedState, r, versionConstraint); held != nil {
@@ -458,6 +478,7 @@ func installWithDependencies(ctx context.Context, args installArgs, visited map[
 			sub.Reinstall = false
 			// A dependency's notice is not shown; only the named tool's is.
 			sub.Notices = nil
+			sub.Inactive = nil
 			// Nobody asked for the dependency by name.
 			sub.MaySwitchSource = false
 			sub.AsDependency = true
@@ -503,6 +524,7 @@ func installWithDependencies(ctx context.Context, args installArgs, visited map[
 			// Same scoping as the install-time dependency loop above.
 			sub.Reinstall = false
 			sub.Notices = nil
+			sub.Inactive = nil
 			sub.MaySwitchSource = false
 			sub.AsDependency = true
 			if err := installWithDependencies(ctx, sub, visited); err != nil {
@@ -655,6 +677,14 @@ func installWithDependencies(ctx context.Context, args installArgs, visited map[
 	// suppresses security prompts, and `--fresh` only regenerates the plan.
 	if mgr.IsVersionInstalled(toolName, planVersion) && !isHiddenTool(mgr, toolName) && !reinstall {
 		reporter.Status(fmt.Sprintf("%s@%s is already installed", toolName, planVersion))
+		if active := activeVersion(mgr, toolName); active != "" && active != planVersion && !args.PinnedByProject &&
+			!args.AsDependency && installevents.SourceFromContext(ctx) == installevents.SourceManual {
+			reporter.Warn("%s %s is installed, but %s is active. 'tsuku activate %s %s' switches to it.",
+				toolName, planVersion, active, toolName, planVersion)
+			if args.Inactive != nil {
+				*args.Inactive = planVersion
+			}
+		}
 		if err := recordInstallRelationship(mgr, toolName, parent, isExplicit); err != nil {
 			reporter.Warn("failed to update state: %v", err)
 		}
@@ -678,7 +708,8 @@ func installWithDependencies(ctx context.Context, args installArgs, visited map[
 	// Emit the install-start line now that the version is resolved from the plan.
 	reporter.Status(fmt.Sprintf("Installing %s@%s", toolName, planVersion))
 
-	// Execute the plan
+	// Execute the plan. The steps can already write outside the work directory.
+	snapshot := mgr.SnapshotTool(toolName, before)
 	if err := exec.ExecutePlan(globalCtx, plan); err != nil {
 		reporter.Log("❌ %s@%s", toolName, planVersion)
 		recordDependencyInstalls(cfg, mgr, toolName, exec.GetDependencyInstalls(), reporter.Warn)
@@ -817,23 +848,8 @@ func installWithDependencies(ctx context.Context, args installArgs, visited map[
 		if r.Verify != nil && r.Verify.Command != "" {
 			reporter.Status(fmt.Sprintf("Verifying %s@%s", toolName, version))
 
-			// Get the tool state for verification
-			toolState, err := mgr.GetState().GetToolState(toolName)
-			if err != nil {
-				return fmt.Errorf("failed to get tool state for verification: %w", err)
-			}
-
-			// Load state for dependency validation
-			state, err := mgr.GetState().Load()
-			if err != nil {
-				return fmt.Errorf("failed to load state for verification: %w", err)
-			}
-
-			// Verbose: false — post-install; sub-step output is noise during install flow.
-			// The tsuku verify command passes Verbose: true to show full detail.
-			opts := ToolVerifyOptions{Verbose: false, SkipPATHChecks: true, SkipDependencyValidation: true}
-			if err := RunToolVerification(r, toolName, toolState, cfg, state, opts); err != nil {
-				return fmt.Errorf("installation verification failed: %w", err)
+			if err := verifyInstalled(r, toolName, cfg, mgr); err != nil {
+				return stepBackFrom(snapshot, toolName, version, err)
 			}
 		} else {
 			reporter.Log("Note: Recipe has no verify command, skipping verification")
@@ -862,6 +878,37 @@ func installWithDependencies(ctx context.Context, args installArgs, visited map[
 	// short-circuit, exposing a hidden tool -- skips this.
 	args.Notices.add(toolName, r)
 
+	return nil
+}
+
+// activeVersion returns the tool's active version, or "" if it has none.
+func activeVersion(mgr *install.Manager, toolName string) string {
+	ts, err := mgr.GetToolState(toolName)
+	if err != nil || ts == nil {
+		return ""
+	}
+	return ts.ActiveVersion
+}
+
+// verifyInstalled runs the recipe's verification for the version just installed.
+func verifyInstalled(r *recipe.Recipe, toolName string, cfg *config.Config, mgr *install.Manager) error {
+	toolState, err := mgr.GetState().GetToolState(toolName)
+	if err != nil {
+		return fmt.Errorf("failed to get tool state for verification: %w", err)
+	}
+
+	// Load state for dependency validation
+	state, err := mgr.GetState().Load()
+	if err != nil {
+		return fmt.Errorf("failed to load state for verification: %w", err)
+	}
+
+	// Verbose: false — post-install; sub-step output is noise during install flow.
+	// The tsuku verify command passes Verbose: true to show full detail.
+	opts := ToolVerifyOptions{Verbose: false, SkipPATHChecks: true, SkipDependencyValidation: true}
+	if err := RunToolVerification(r, toolName, toolState, cfg, state, opts); err != nil {
+		return fmt.Errorf("installation verification failed: %w", err)
+	}
 	return nil
 }
 
