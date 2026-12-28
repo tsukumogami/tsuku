@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -210,7 +211,7 @@ func truncatePythonMajorMinor(full string) string {
 // For pipx_install recipes, this routes through the same Python-compat-aware
 // path as resolveVersionWith so the cache key produced here matches the
 // version the install plan will install. See
-// docs/designs/DESIGN-pipx-pypi-version-pinning.md.
+// docs/designs/current/DESIGN-pipx-pypi-version-pinning.md.
 func (e *Executor) ResolveVersion(ctx context.Context, constraint string) (string, error) {
 	info, err := e.lookUpVersion(ctx, version.New(), constraint)
 	if err != nil {
@@ -406,6 +407,9 @@ func (e *Executor) DryRun(ctx context.Context) error {
 
 	// Resolve version from recipe steps
 	versionInfo, err := e.resolveVersionWith(ctx, resolver)
+	if errors.Is(err, ErrUnversioned) {
+		versionInfo, err = &version.VersionInfo{Version: DevVersion, Tag: DevVersion}, nil
+	}
 	if err != nil {
 		return fmt.Errorf("version resolution failed: %w", err)
 	}

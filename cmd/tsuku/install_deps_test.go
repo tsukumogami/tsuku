@@ -557,9 +557,9 @@ func TestAlreadyInstalledShortCircuit(t *testing.T) {
 		t.Error("IsVersionInstalled(jq, 2.40.0) = true, want false (different tool proceeds to install)")
 	}
 
-	// Empty plan version falls back to "dev" -- not installed as dev
+	// "dev" doesn't match a real version
 	if mgr.IsVersionInstalled("gh", "dev") {
-		t.Error("IsVersionInstalled(gh, dev) = true, want false (dev fallback should not match real version)")
+		t.Error("IsVersionInstalled(gh, dev) = true, want false")
 	}
 }
 

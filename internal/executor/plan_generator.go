@@ -256,7 +256,7 @@ func (e *Executor) GeneratePlan(ctx context.Context, cfg PlanConfig) (*Installat
 				return nil, fmt.Errorf("version resolution failed: %w", err)
 			}
 			if cfg.OnWarning != nil {
-				cfg.OnWarning("version", fmt.Sprintf("version resolution failed: %v, using 'dev'", err))
+				cfg.OnWarning("version", UnversionedNotice(e.recipe.Metadata.Name))
 			}
 			versionInfo = &version.VersionInfo{
 				Version: DevVersion,

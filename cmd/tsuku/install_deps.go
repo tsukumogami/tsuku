@@ -88,7 +88,7 @@ func getOrGeneratePlanWith(
 		if !errors.Is(err, executor.ErrUnversioned) {
 			return nil, fmt.Errorf("version resolution failed: %w", err)
 		}
-		reporter.Warn("version resolution failed: %v, using 'dev'", err)
+		reporter.Warn("%s", executor.UnversionedNotice(cfg.Tool))
 		resolvedVersion = executor.DevVersion
 	}
 
@@ -529,10 +529,9 @@ func installWithDependencies(ctx context.Context, args installArgs, visited map[
 	defer exec.Cleanup()
 
 	// Auto-install eval-time deps during the install path. This is what
-	// makes Executor.ResolveVersion (the cache-key step below) and
-	// resolveVersionWith (later, in plan generation) agree on the
-	// version: both probe the same bundled python-standalone, which is
-	// installed here if missing.
+	// makes Executor.ResolveVersion (the cache-key step below) find a
+	// version that fits the bundled python-standalone, which is installed
+	// here if missing. The plan is then made for that version.
 	exec.SetEvalDepsCallback(installEvalDepsCallback, true)
 
 	// Set tools directory for finding other installed tools
@@ -615,9 +614,6 @@ func installWithDependencies(ctx context.Context, args installArgs, visited map[
 	}
 
 	planVersion := plan.Version
-	if planVersion == "" {
-		planVersion = "dev"
-	}
 
 	// A recipe that learns its address from the version lookup can be compared
 	// only now, with its plan.
@@ -692,10 +688,6 @@ func installWithDependencies(ctx context.Context, args installArgs, visited map[
 
 	// Get version from plan (plan always has resolved version)
 	version := plan.Version
-	if version == "" {
-		// Fallback for recipes without dynamic versioning
-		version = "dev"
-	}
 
 	// Install to permanent location
 	// cfg is already loaded

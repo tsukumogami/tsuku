@@ -96,6 +96,31 @@ func TestSourceWithoutAVersionStops(t *testing.T) {
 	}
 }
 
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
+
+// A tag that is nothing but the prefix leaves an empty version.
+func TestEmptyVersionStops(t *testing.T) {
+	orig := http.DefaultTransport
+	t.Cleanup(func() { http.DefaultTransport = orig })
+	http.DefaultTransport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		w := httptest.NewRecorder()
+		if strings.HasSuffix(req.URL.Path, "/tags") {
+			_, _ = w.WriteString(`[{"name": "madeup-"}]`)
+		} else {
+			_, _ = w.WriteString(`[]`)
+		}
+		return w.Result(), nil
+	})
+	source := recipe.VersionSection{Source: "github_releases", GitHubRepo: "o/madeup", TagPrefix: "madeup-"}
+	e := newLookupExecutor(t, lookupRecipe(source, "true"), "")
+	v, err := e.ResolveVersion(context.Background(), "")
+	if err == nil || errors.Is(err, ErrUnversioned) || !strings.Contains(err.Error(), "gave no version") {
+		t.Errorf("ResolveVersion() = %q, %v; want an error for the empty version", v, err)
+	}
+}
+
 func TestUnversioned(t *testing.T) {
 	for _, tc := range []struct {
 		name, wanted, command string
@@ -123,6 +148,9 @@ func TestUnversioned(t *testing.T) {
 			}
 			if !tc.dev && err == nil {
 				t.Errorf("GeneratePlan() made a plan for %s", plan.Version)
+			}
+			if err := e.DryRun(context.Background()); (err == nil) != tc.dev {
+				t.Errorf("DryRun() error = %v, dev allowed = %v", err, tc.dev)
 			}
 		})
 	}

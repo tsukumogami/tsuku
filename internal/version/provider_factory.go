@@ -99,12 +99,7 @@ var ErrNoVersionSource = errors.New("no version source configured")
 
 // HasVersionSource reports whether r says where its versions come from.
 func HasVersionSource(r *recipe.Recipe) bool {
-	for _, strategy := range NewProviderFactory().strategies {
-		if strategy.CanHandle(r) {
-			return true
-		}
-	}
-	return false
+	return NewFactoryValidator(NewProviderFactory()).CanResolveVersion(r)
 }
 
 // ProviderFromRecipe creates the appropriate VersionProvider for a recipe.

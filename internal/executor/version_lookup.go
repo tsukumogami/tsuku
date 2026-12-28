@@ -19,6 +19,11 @@ const DevVersion = "dev"
 // package named after a version that was never looked up is the wrong one.
 var ErrUnversioned = errors.New("the tool has no version")
 
+// UnversionedNotice says that tool goes on with DevVersion.
+func UnversionedNotice(tool string) string {
+	return fmt.Sprintf("%s has no version, using '%s'", tool, DevVersion)
+}
+
 // versionLookup is a version that was looked up, and what was asked for.
 type versionLookup struct {
 	constraint string
@@ -33,7 +38,7 @@ type versionLookup struct {
 // is installed (via the eval-deps callback set by SetEvalDepsCallback)
 // and then probes its major.minor so PyPI's per-release requires_python
 // filtering runs at the cache-key seam. See
-// docs/designs/DESIGN-pipx-pypi-version-pinning.md.
+// docs/designs/current/DESIGN-pipx-pypi-version-pinning.md.
 func (e *Executor) lookUpVersion(ctx context.Context, resolver *version.Resolver, constraint string) (*version.VersionInfo, error) {
 	if e.lookup != nil && e.lookup.constraint == constraint {
 		return e.lookup.info, nil
@@ -65,7 +70,9 @@ func (e *Executor) lookUpVersion(ctx context.Context, resolver *version.Resolver
 }
 
 // unversioned turns the error for a missing version source into ErrUnversioned
-// when the recipe can do without a version and nobody asked for one.
+// when the recipe can do without a version and nobody asked for one. "latest"
+// names no version, and neither does DevVersion, which an update asks for when
+// that is what is installed.
 func (e *Executor) unversioned(constraint string, err error) error {
 	if !errors.Is(err, version.ErrNoVersionSource) {
 		return err
