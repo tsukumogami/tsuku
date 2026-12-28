@@ -3,7 +3,8 @@
 #
 # The recipes have to come from the script's own checkout: right after a merge the
 # published ones may not be there yet, or may still be the old ones. And when the
-# version lookup fails, its error has to reach the output.
+# version lookup fails, its error has to reach the output. The script also has to keep
+# tsuku's background updater off, which would use the checkout's recipes too.
 #
 # Hermetic: the script runs in a small stand-in checkout with a stand-in `tsuku`.
 #
@@ -23,13 +24,15 @@ FAILED=0
 cat > "$T/tsuku" <<'STUB'
 #!/usr/bin/env bash
 echo "$1 ${TSUKU_REGISTRY_URL:-unset}" >> "$CALLS"
+echo "check=${TSUKU_NO_UPDATE_CHECK:-} ci=${CI:-} auto=${TSUKU_AUTO_UPDATE:-}" >> "$CALLS.updater"
 case "$1" in
   info) echo '{"supported_platforms":[{"os":"linux","arch":"amd64"}]}' ;;
   versions)
     case "$CASE" in
       refused)
         echo "Fetching versions for foo (GitHub:foo/foo)..."
-        echo "Error: failed to list tags: GET https://api.example.com/tags: 503 unavailable" >&2
+        echo "Error: failed to list tags:" >&2
+        echo "GET https://api.example.com/tags: 503 unavailable" >&2
         exit 5 ;;
       empty) printf 'Available versions (0 total):\n\n' ;;
       *) printf 'Available versions (2 total):\n\n  v1.2.0\n  v1.1.0\n' ;;
@@ -39,7 +42,9 @@ esac
 STUB
 chmod +x "$T/tsuku"
 
-# run <case> [<script argument>...]: a fresh checkout, the output in $out, the code in $rc
+# run <case> [<script argument>...]: a fresh checkout, the output in $out, the code in $rc.
+# The settings the script has to make itself start unset, or set the other way in OUTSIDE.
+OUTSIDE=()
 run() {
   CASE=$1
   shift
@@ -50,7 +55,8 @@ run() {
   touch "$repo/recipes/f/foo.toml"
   export CASE CALLS="$repo/calls"
   rc=0
-  out=$(GITHUB_TOKEN=stand-in TSUKU_REGISTRY_URL=https://elsewhere.example.com \
+  out=$(env -u TSUKU_REGISTRY_URL -u TSUKU_NO_UPDATE_CHECK -u CI \
+    -u TSUKU_AUTO_UPDATE GITHUB_TOKEN=stand-in ${OUTSIDE[@]+"${OUTSIDE[@]}"} \
     "$repo/scripts/regenerate-golden.sh" foo "$@" 2>&1) || rc=$?
 }
 
@@ -68,15 +74,21 @@ check() {
 }
 says() { grep -qF -- "$1" <<< "$out"; }
 only_the_checkout() { [ -s "$CALLS" ] && ! grep -v " $repo\$" "$CALLS"; }
+updater_off() { [ -s "$CALLS.updater" ] && ! grep -vx 'check=1 ci=true auto=0' "$CALLS.updater"; }
 
 run listed
 check "succeeds" [ "$rc" -eq 0 ]
 check "generates the newest version" [ -f "$repo/testdata/golden/plans/f/foo/v1.2.0-linux-amd64.json" ]
 check "reads recipes only from the checkout" only_the_checkout
 
+check "keeps the background updater off" updater_off
+
+OUTSIDE=(TSUKU_REGISTRY_URL=https://elsewhere.example.com CI=false TSUKU_AUTO_UPDATE=1)
 run given --version 1.1.0
 check "succeeds" [ "$rc" -eq 0 ]
 check "reads recipes only from the checkout" only_the_checkout
+check "keeps the background updater off" updater_off
+OUTSIDE=()
 
 run refused
 check "exits 1" [ "$rc" -eq 1 ]

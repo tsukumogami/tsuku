@@ -46,6 +46,11 @@ TSUKU="$REPO_ROOT/tsuku"
 # The published recipes can lag behind it: right after a merge, or on a branch.
 export TSUKU_REGISTRY_URL="$REPO_ROOT"
 
+# The background updater inherits that address and would update the tools installed on
+# this machine from this checkout's recipes. The first setting stops it from looking for
+# updates, the other two from installing one it found earlier.
+export TSUKU_NO_UPDATE_CHECK=1 CI=true TSUKU_AUTO_UPDATE=0
+
 # What the last tsuku command wrote to stderr
 TSUKU_ERR=$(mktemp)
 trap 'rm -f "$TSUKU_ERR"' EXIT
@@ -252,7 +257,7 @@ elif [[ -d "$GOLDEN_DIR" ]] && ls "$GOLDEN_DIR"/*.json >/dev/null 2>&1; then
 else
     # Get latest version (versions may or may not have 'v' prefix depending on source)
     if ! LISTING=$("$TSUKU" versions "$RECIPE" 2>"$TSUKU_ERR"); then
-        echo "Could not resolve latest version for $RECIPE:" >&2
+        echo "Could not resolve latest version for $RECIPE: tsuku versions failed" >&2
         grep -v '^[[:space:]]*$' "$TSUKU_ERR" | sed 's/^/    /' >&2 || true
         exit 1
     fi
