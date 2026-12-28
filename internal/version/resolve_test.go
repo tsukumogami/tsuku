@@ -2,6 +2,7 @@ package version
 
 import (
 	"context"
+	"strings"
 	"testing"
 )
 
@@ -241,5 +242,20 @@ func TestResolveWithinBoundary_LeadingVNeedsDigit(t *testing.T) {
 				t.Fatalf("expected not-found error, got version %q", info.Version)
 			}
 		})
+	}
+}
+
+// "1.7" can mean the version 1.7 or the newest 1.7.x. Without the list of
+// releases nothing says which, so the lookup stops even with a tag of that name.
+func TestResolveWithinBoundary_ShortVersionWithUnreadableReleases(t *testing.T) {
+	stub := &releaseStub{tags: [][]string{{"v1.7"}}, releases: [][]stubRelease{{}}, releasesFailFrom: 1}
+	p := NewGitHubProvider(stub.resolver(t), "owner/repo", nil)
+
+	info, err := ResolveWithinBoundary(context.Background(), p, "1.7")
+	if err == nil {
+		t.Fatalf("got version %s, want an error", info.Version)
+	}
+	if !strings.Contains(err.Error(), "503 Service Unavailable") {
+		t.Errorf("error doesn't name the status: %v", err)
 	}
 }

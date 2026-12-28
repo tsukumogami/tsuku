@@ -53,14 +53,14 @@ func TestApplyUpdates_FailedVerificationIsCountedOn(t *testing.T) {
 func TestNewInstallBus_HoldsOnlyTheToolsOwnSuccess(t *testing.T) {
 	const dep = "dep"
 	for _, tc := range []struct {
-		name       string
-		source     installevents.Source
-		err        error
-		early, end bool
+		name   string
+		source installevents.Source
+		err    error
+		end    bool
 	}{
-		{"background success", installevents.SourceAuto, nil, false, true},
-		{"background failure", installevents.SourceAuto, errors.New("verification failed"), false, false},
-		{"foreground", installevents.SourceProjectAuto, nil, true, true},
+		{"background success", installevents.SourceAuto, nil, true},
+		{"background failure", installevents.SourceAuto, errors.New("verification failed"), false},
+		{"foreground success", installevents.SourceProjectAuto, nil, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg := &config.Config{HomeDir: t.TempDir()}
@@ -78,10 +78,12 @@ func TestNewInstallBus_HoldsOnlyTheToolsOwnSuccess(t *testing.T) {
 			if !stored(dep) {
 				t.Error("the dependency's success was held")
 			}
-			if got := stored(bgTool); got != tc.early {
-				t.Errorf("before the end: tool's notice stored = %v, want %v", got, tc.early)
+			if stored(bgTool) {
+				t.Error("the tool's success was passed on before the end")
 			}
-			finish(tc.err)
+			if err := finish(tc.err); !errors.Is(err, tc.err) {
+				t.Errorf("finish(%v) = %v", tc.err, err)
+			}
 			if got := stored(bgTool); got != tc.end {
 				t.Errorf("at the end: tool's notice stored = %v, want %v", got, tc.end)
 			}

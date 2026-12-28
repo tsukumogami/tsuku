@@ -595,7 +595,7 @@ func TestDisplayNotifications_Warnings(t *testing.T) {
 		{
 			"failure that couldn't go back",
 			notices.Notice{AttemptedVersion: "2.0.0", Verb: notices.VerbUpdate, Kind: notices.KindAutoApplyResult, Error: "boom", ActiveVersion: "2.0.0"},
-			"\nUpdate failed: tool -> 2.0.0: boom\n  Run 'tsuku notices' for details, 'tsuku rollback tool' to revert.\n  Warning: first / line\n  Warning: second\n",
+			"\nUpdate failed: tool -> 2.0.0: boom\n  Run 'tsuku notices' for details.\n  Warning: first / line\n  Warning: second\n",
 		},
 		{
 			"warnings only",

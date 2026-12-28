@@ -402,7 +402,11 @@ func (m *Manager) executeCleanupActions(ctx context.Context, name, version strin
 // It refuses to touch the active version. Callers that delete directories are
 // expected to protect it themselves; this is the second lock on the door.
 //
-// It also refuses a version, or a tool, that state has no record of. Every
+// It also refuses the version that state records as the previous one, since
+// "tsuku rollback" goes back to it. What a caller read before an update can be
+// out of date by now, so this is the check that counts.
+//
+// And it refuses a version, or a tool, that state has no record of. Every
 // caller is about to delete that version's directory, or has just deleted it,
 // and a version state cannot vouch for is one whose directory this process has
 // no business claiming. Returning nil there would report "reconciled" when
@@ -419,6 +423,9 @@ func (m *Manager) ReapVersion(name, version string) error {
 	if toolState.ActiveVersion == version {
 		return fmt.Errorf("refusing to reap the active version %s of %s", version, name)
 	}
+	if toolState.PreviousVersion == version {
+		return fmt.Errorf("refusing to reap %s@%s: it is the version to roll back to", name, version)
+	}
 	versionState, exists := toolState.Versions[version]
 	if !exists {
 		return fmt.Errorf("refusing to reap %s@%s: state records no such version of %s", name, version, name)
@@ -432,6 +439,8 @@ func (m *Manager) ReapVersion(name, version string) error {
 
 	if err := m.state.UpdateTool(name, func(ts *ToolState) {
 		delete(ts.Versions, version)
+		// Only if another process recorded it since the check above. The
+		// directory goes either way, so nothing may point to it.
 		if ts.PreviousVersion == version {
 			ts.PreviousVersion = ""
 		}

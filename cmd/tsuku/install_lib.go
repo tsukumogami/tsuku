@@ -19,10 +19,8 @@ import (
 // installLibrary handles installation of library recipes
 // Libraries are installed to $TSUKU_HOME/libs/{name}-{version}/ and track used_by
 // Note: used_by tracking is handled by the caller after tool installation completes.
-// Source flows via ctx; library lifecycle events are not yet published on the bus
-// (Issue 4 adds the four library event types). The Source extraction in
-// installevents.SourceFromContext at the publish callsite is set up by callers
-// who wrap globalCtx with installevents.WithSource.
+// The manager publishes the library's success, and the bus holds it until the
+// library's own installation has ended (see newInstallBus).
 //
 // reinstall re-runs the install for a version that is already present. Both
 // reuse checks below are skipped when it is set: `tsuku verify` tells the user
@@ -167,6 +165,7 @@ func installLibrary(ctx context.Context, libName, reqVersion string, reinstall b
 	// Note: used_by tracking is handled by the caller (installWithDependencies) after
 	// tool installation completes, since we need the tool's version for proper tracking
 	opts := install.LibraryInstallOptions{}
+	wasThere := mgr.IsLibraryInstalled(libName, version)
 
 	if err := mgr.InstallLibrary(ctx, libName, version, exec.WorkDir(), opts); err != nil {
 		return fmt.Errorf("failed to install library to permanent location: %w", err)
@@ -187,18 +186,8 @@ func installLibrary(ctx context.Context, libName, reqVersion string, reinstall b
 	// Verify library installation (Tiers 1-3, skip Tier 4 integrity)
 	reporter.Status("Verifying library...")
 
-	state, err := mgr.GetState().Load()
-	if err != nil {
-		return fmt.Errorf("failed to load state for verification: %w", err)
-	}
-
-	verifyOpts := LibraryVerifyOptions{
-		CheckIntegrity:           false, // Skip Tier 4 for post-install (opt-in via --integrity flag)
-		SkipDlopen:               true,  // Skip Tier 3 dlopen testing for post-install (may conflict with system libs)
-		SkipDependencyValidation: true,  // Skip Tier 2 dependency validation for post-install (may have false positives)
-	}
-	if err := verifyLibrary(libName, state, cfg, verifyOpts); err != nil {
-		return fmt.Errorf("library verification failed: %w", err)
+	if err := verifyInstalledLibrary(libName, version, cfg, mgr); err != nil {
+		return failedLibrary(mgr, libName, version, wasThere, err)
 	}
 
 	// Send telemetry event
@@ -209,4 +198,47 @@ func installLibrary(ctx context.Context, libName, reqVersion string, reinstall b
 
 	reporter.Log("✅ %s@%s", libName, version)
 	return nil
+}
+
+// verifyInstalledLibrary checks the version just installed, whatever other
+// versions of the library there are.
+func verifyInstalledLibrary(libName, version string, cfg *config.Config, mgr *install.Manager) error {
+	state, err := mgr.GetState().Load()
+	if err != nil {
+		return fmt.Errorf("failed to load state for verification: %w", err)
+	}
+
+	installed, ok := state.Libs[libName][version]
+	if !ok {
+		return fmt.Errorf("library %s %s is not recorded as installed", libName, version)
+	}
+
+	verifyOpts := LibraryVerifyOptions{
+		CheckIntegrity:           false, // Skip Tier 4 for post-install (opt-in via --integrity flag)
+		SkipDlopen:               true,  // Skip Tier 3 dlopen testing for post-install (may conflict with system libs)
+		SkipDependencyValidation: true,  // Skip Tier 2 dependency validation for post-install (may have false positives)
+	}
+	versions := map[string]install.LibraryVersionState{version: installed}
+	if err := verifyTsukuManagedLibrary(libName, versions, state, cfg, verifyOpts); err != nil {
+		return fmt.Errorf("library verification failed: %w", err)
+	}
+	return nil
+}
+
+// failedLibrary removes a library version that failed its verification, if this
+// run installed it and nothing needs it, and returns the error to report.
+func failedLibrary(mgr *install.Manager, libName, version string, wasThere bool, err error) error {
+	if !wasThere {
+		removed, removeErr := mgr.RemoveFailedLibrary(libName, version)
+		if removed {
+			return fmt.Errorf("library %s %s failed its verification and was removed: %w", libName, version, err)
+		}
+		if removeErr != nil {
+			return fmt.Errorf("library %s %s failed its verification and couldn't be removed (%v): %w", libName, version, removeErr, err)
+		}
+	}
+	// No command removes a library, so the message names the folder and the
+	// command that repairs it.
+	return fmt.Errorf("library %s %s failed its verification and is still installed in %s ('tsuku install %s@%s --reinstall' installs it again): %w",
+		libName, version, mgr.LibDir(libName, version), libName, version, err)
 }

@@ -1,7 +1,6 @@
 package updates
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -27,6 +26,8 @@ type InstallFunc func(toolName, version, constraint string) error
 
 // ErrCanceled marks an installation that ended because the whole background run
 // was canceled, for example by a shutdown. It says nothing about the tool.
+// Should the run ever get a time limit, running into it mustn't count as this: a
+// tool that always takes too long would be tried again forever, unreported.
 var ErrCanceled = errors.New("background run canceled")
 
 // ApplyResult captures the outcome of a single auto-apply attempt.
@@ -80,13 +81,14 @@ func effectivePin(tool string, entry UpdateCheckEntry, projectCfg *project.Confi
 // tsuku process is running. If the lock can't be acquired, auto-apply silently skips
 // and the cached entries persist for the next command invocation.
 //
-// On failure, auto-rollback activates the previous version and UpdateFailed is
-// published on bus, unless install.Manager already published it. The notices
-// subscriber turns the event into a notice in $TSUKU_HOME/notices/.
+// Going back to the previous version after a failure is installFn's part, which
+// knows whether that worked. MaybeAutoApply publishes UpdateFailed on bus, with
+// the version that is active then, unless install.Manager already published it.
+// The notices subscriber turns the event into a notice in $TSUKU_HOME/notices/.
 //
 // A canceled run ends at the tool it was installing. That tool and the ones
-// after it keep their entries, get no result and no event, and are tried again
-// by the next run.
+// after it keep their entries, get no result and no event from here, and are
+// tried again by the next run.
 func MaybeAutoApply(cfg *config.Config, userCfg *userconfig.Config, projectCfg *project.ConfigResult, installFn InstallFunc, bus *installevents.Bus) []ApplyResult {
 	if userCfg == nil || !userCfg.UpdatesAutoApplyEnabled() {
 		return nil
@@ -157,7 +159,8 @@ func MaybeAutoApply(cfg *config.Config, userCfg *userconfig.Config, projectCfg *
 	var results []ApplyResult
 
 	for _, entry := range pending {
-		// Read current active version for rollback target
+		// The version that garbage collection keeps, and that a failure names
+		// as the one before.
 		ts, _ := mgr.GetState().GetToolState(entry.Tool)
 		var previousVersion string
 		if ts != nil {
@@ -170,7 +173,6 @@ func MaybeAutoApply(cfg *config.Config, userCfg *userconfig.Config, projectCfg *
 		// the cancellation cut short can't be trusted, and the next run makes it
 		// again.
 		if errors.Is(applyErr, ErrCanceled) {
-			reactivate(mgr, entry.Tool, previousVersion)
 			break
 		}
 
@@ -221,8 +223,6 @@ func MaybeAutoApply(cfg *config.Config, userCfg *userconfig.Config, projectCfg *
 		}
 
 		if applyErr != nil {
-			reactivate(mgr, entry.Tool, previousVersion)
-
 			// Manager.Install publishes only its own failures. The recipe,
 			// the plan, the steps and the verification fail outside it.
 			if !installevents.FailurePublished(applyErr, entry.Tool) {
@@ -248,24 +248,6 @@ func MaybeAutoApply(cfg *config.Config, userCfg *userconfig.Config, projectCfg *
 	}
 
 	return results
-}
-
-// reactivate goes back to the previous version after an installation that didn't
-// succeed: the new one is already active when its verification fails. After any
-// earlier failure state.json still names the previous version as active, and
-// Activate returns without touching the symlinks. Activate publishes no bus
-// event.
-func reactivate(mgr *install.Manager, tool, previousVersion string) {
-	if previousVersion == "" {
-		return
-	}
-	// Not the run's own context, which may be canceled. Background defensive
-	// rollback runs under SourceAuto: the bus requires a non-empty Source even
-	// though Activate does not publish a lifecycle event itself.
-	ctx := installevents.WithSource(context.Background(), installevents.SourceAuto)
-	if err := mgr.Activate(ctx, tool, previousVersion); err != nil {
-		log.Default().Debug("auto-apply: rollback failed", "tool", tool, "error", err)
-	}
 }
 
 // IsPendingEntry reports whether an update check entry should be processed by

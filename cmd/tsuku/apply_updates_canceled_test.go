@@ -197,6 +197,6 @@ func TestNewInstallBus_CanceledRunStoresNoFailure(t *testing.T) {
 		if b.notice("other") == nil {
 			t.Errorf("canceled = %v: an installed dependency left no notice", canceled)
 		}
-		finish(errors.New("canceled"))
+		_ = finish(errors.New("canceled"))
 	}
 }
