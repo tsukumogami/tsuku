@@ -250,6 +250,15 @@ for arrow in '→:clean:clean' 'to:clean:clean' '-->:MM03:MM04' '---:MM03:MM04';
   doc 'graph LR' '    class I1 done' "    I1[\"old $arrow new\"]"
   expect "$arrow in a label, after a class line" "$after" --skip-status-check
 done
+doc 'graph LR' '    subgraph Group["old --> new"]' '    I1["one"]' '    end' '    class I1 done'
+expect "--> in a subgraph's title" "MM03" --skip-status-check
+doc 'graph LR' '    I1["one"]' '    class I1 done' '    subgraph Group["old --> new"]' '    end'
+expect "--> in a subgraph's title, after a class line" "MM03 MM04" --skip-status-check
+table 1 2 3
+printf '{"I1": {"state": "OPEN"}, "I2": {"state": "OPEN"}, "I3": {"state": "OPEN"}}\n' > "$SCRATCH/state.json"
+doc 'graph LR' '    I1["rename I3 --> I2"]' '    I2["two"]' '    I3["three"]' '    class I1,I2,I3 ready'
+expect "I3 --> I2 in a label makes I3 a blocker of I2" "MM18" --github-state "$SCRATCH/state.json"
+table 1
 
 echo "Blanks after a class name"
 printf '{"I1": {"state": "CLOSED"}}\n' > "$SCRATCH/state.json"
@@ -257,46 +266,49 @@ HINT="the end of a class line is no part of the node's name (#2918):"
 doc 'graph LR' '    I1["one"]' '    M2["two"]' '    class I1 done ' $'    class M2 done \t'
 expect "a class name with blanks after it" clean --skip-status-check
 doc 'graph LR' '    I1["one"]' '    M2["two"]' '    class I1 done '
-expect "a node without a class beside it" "MM11" --skip-status-check
+expect "a node without a class, beside a class line with a blank after it" "MM11" --skip-status-check
 doc 'graph LR' '    I1["one"]' '    class I1 finished '
 expect "an unknown class with a blank after it" "MM05" --skip-status-check
 doc 'graph LR' '    I1["one"]' '    class I1 done' '    class '
 expect "a class line with no node and no class" "MM05" --skip-status-check
+doc 'graph LR' '    I1["one"]' $'    class I1 done\r'
+expect "a class name with a carriage return after it" "MM05 MM11" --skip-status-check
 doc 'graph LR' '    I1["one"]' '    class I1 ready '
 expect "a class with a blank after it is checked against the GitHub state" "MM15" --github-state "$SCRATCH/state.json"
 doc 'graph LR' '    I1["one"]' '    class I1 tracksDesign '
 printf '%s\n' '| [#1: one](u/1) | None |' >> "$SCRATCH/doc.md"
 expect "a class with a blank after it is checked against the child rows" "MM21" --skip-status-check
 
-# Every rule that reads nodes, their classes or the state of an issue, each with a document it
-# must refuse. The blanks after the classes must not hide the fault.
+# Rules that read the nodes, their classes or the state of an issue, from MM06 to MM21, each with a
+# document it must refuse. The blanks after the classes must not hide the fault. Left out: MM07 and
+# MM08, which stop before the blanks are cut, and MM21 for a child row on a node of another class.
 echo "Faults beside a blank after a class name"
 HINT="a blank after a class hides the fault (#2918):"
 table 1 2 3
-# hidden <rules> <class of I2> <state of I2> <label of I2 on GitHub, or ""> [diagram line]...
+# hidden <rules> <the fault> <class of I2> <state of I2> <label of I2 on GitHub, or ""> [diagram line]...
 hidden() {
-  local rules="$1" class="$2" state="$3" label="$4"; shift 4
+  local rules="$1" fault="$2" class="$3" state="$4" label="$5"; shift 5
   jq -n --arg state "$state" --arg label "$label" '{I1: {state: "OPEN"}, I3: {state: "OPEN"},
     I2: {state: $state, labels: [$label | select(. != "")]}}' > "$SCRATCH/state.json" || unwritten
   doc 'graph LR' '    I1["one"]' '    I2["two"]' '    I3["three"]' "$@" \
     '    class I1,I3 ready ' "    class I2 $class "
-  expect "$rules, I2 is $class and $state${label:+, labelled $label}" "$rules" --github-state "$SCRATCH/state.json"
+  expect "$rules, $fault" "$rules" --github-state "$SCRATCH/state.json"
 }
-hidden MM09 ready OPEN "" '    I4["four"]' '    class I4 ready '
-hidden MM10 ready OPEN "" '    Other["x"]'
-hidden MM11 ready OPEN "" '    M4["four"]'
-hidden MM15 ready CLOSED ""
-hidden MM15 "done" OPEN ""
+hidden MM09 "I4 is not in the table" ready OPEN "" '    I4["four"]' '    class I4 ready '
+hidden MM10 "a node is named Other" ready OPEN "" '    Other["x"]'
+hidden MM11 "M4 has no class" ready OPEN "" '    M4["four"]'
+hidden MM15 "I2 is ready, but closed" ready CLOSED ""
+hidden MM15 "I2 is done, but open" "done" OPEN ""
 while read -r label class no_class no_label; do
-  hidden "$no_class MM17" blocked OPEN "$label"
+  hidden "$no_class MM17" "I2 is blocked by nothing and labelled $label" blocked OPEN "$label"
   child=""; if [[ "$class" == tracks* ]]; then child=" MM21"; fi
-  hidden "$no_label$child" "$class" OPEN ""
+  hidden "$no_label$child" "I2 is $class without the label $label" "$class" OPEN ""
 done <<< "$LABELS"
-hidden MM17 blocked OPEN ""
-hidden MM18 ready OPEN "" '    I3 --> I2'
-hidden MM19 needsDesign OPEN needs-design '    I3 --> I2'
+hidden MM17 "I2 is blocked by nothing" blocked OPEN ""
+hidden MM18 "I2 is ready, but I3 blocks it" ready OPEN "" '    I3 --> I2'
+hidden MM19 "I2 needs a design, but I3 blocks it" needsDesign OPEN needs-design '    I3 --> I2'
 table 1 2 3 4
-hidden MM06 ready OPEN ""
+hidden MM06 "I4 is not in the diagram" ready OPEN ""
 table 1
 printf '%s\n' '---' 'status: Current' '---' > "$SCRATCH/DESIGN-c.md"
 doc 'graph LR' '    I1["one"]' '    class I1 tracksDesign '

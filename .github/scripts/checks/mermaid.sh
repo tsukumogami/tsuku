@@ -282,7 +282,8 @@ fi
 
 # Use only the dependency diagram content for validation. Spaces and tabs at the end of a class
 # line are cut here, once: the rules below take the class name off the end to get at the nodes.
-# A line with nothing after "class" keeps its blank, since MM05 wouldn't find it without one.
+# A line with nothing after "class" keeps its blank, since MM05 wouldn't find it without one. Not
+# \s at the end: a class line that ends in a carriage return stays refused (MM05).
 MERMAID_CONTENT=$(sed -E '/^\s*class\s+\S/s/[ \t]+$//' <<< "$DEPENDENCY_DIAGRAM_CONTENT")
 
 FAILED=0
