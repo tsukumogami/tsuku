@@ -278,6 +278,37 @@ func TestStepBack_StateUnreadableBeforeTheInstall(t *testing.T) {
 	}
 }
 
+// If the state can't be read once the failed version's record is gone, any of the
+// files it wrote may belong to another version, so they all stay.
+func TestStepBack_StateUnreadableWhenDeletingFiles(t *testing.T) {
+	c := newStepBackCase(t)
+	s := c.snapshot()
+	c.installNew()
+	// Reading the state takes a lock. With the lock file inside 2.0's folder,
+	// that works until the step back has deleted the folder.
+	lock := c.m.state.lockPath()
+	if err := os.Remove(lock); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(c.cfg.ToolDir("tool", "2.0"), "lock"), lock); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := s.StepBack("2.0")
+	if err != nil || got != (StepBackResult{Active: "1.0", Removed: true}) {
+		t.Fatalf("StepBack() = %+v, %v; want 1.0 active and 2.0 removed", got, err)
+	}
+	if _, err := c.m.state.Load(); err == nil {
+		t.Fatal("the state can still be read, so this test shows nothing")
+	}
+	if got := c.read(filepath.Join(c.cfg.HomeDir, newFile)); got != "completions of 2.0" {
+		t.Errorf("the file only 2.0 wrote is %q, want it kept", got)
+	}
+	if got := c.read(filepath.Join(c.cfg.HomeDir, sharedFile)); got != "completions of 1.0" {
+		t.Errorf("the file both versions write holds %q", got)
+	}
+}
+
 func TestStepBack_AnotherCommandSwitchedAfterTheInstall(t *testing.T) {
 	c := newStepBackCase(t)
 	s := c.snapshot()
