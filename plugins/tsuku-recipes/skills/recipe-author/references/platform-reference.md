@@ -88,8 +88,8 @@ unsupported_reason = "The project ended in March 2026; use newtool instead."
 A recipe that leaves out every OS and architecture and gives a reason is refused, not
 just warned about. `tsuku install` (with a version, `--dry-run` or `--sandbox` too),
 `tsuku update`, `tsuku run` and `tsuku eval` stop and print the reason, and so does the
-install of a tool that depends on it. That tool can't be reinstalled or updated either,
-even where the retired one is installed. `tsuku info` shows the reason. A version that's
+install of a tool that depends on it. That tool can't be updated either, even where the
+retired one is installed. `tsuku info` shows the reason. A version that's
 already installed keeps working. The steps can stay as they were. Without a reason,
 `tsuku validate` rejects such a recipe.
 

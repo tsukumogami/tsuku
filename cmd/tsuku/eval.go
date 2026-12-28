@@ -221,7 +221,7 @@ func runEval(cmd *cobra.Command, args []string) {
 		printError(r.NewUnsupportedPlatformErrorFor(targetOS, targetArch, ""))
 		exitWithCode(ExitGeneral)
 	}
-	if err := refuseRetiredDependency(r, recipe.LoaderOptions{RequireEmbedded: evalRequireEmbedded}, targetOS, targetArch); err != nil {
+	if err := refuseRetiredDependency(r, recipe.LoaderOptions{RequireEmbedded: evalRequireEmbedded}, targetOS, targetArch, evalLinuxFamily); err != nil {
 		printError(err)
 		exitWithCode(ExitGeneral)
 	}

@@ -1,10 +1,10 @@
 package main
 
 import (
+	"errors"
 	"fmt"
-	"slices"
+	"runtime"
 
-	"github.com/tsukumogami/tsuku/internal/actions"
 	"github.com/tsukumogami/tsuku/internal/config"
 	"github.com/tsukumogami/tsuku/internal/install"
 	"github.com/tsukumogami/tsuku/internal/platform"
@@ -20,12 +20,13 @@ import (
 // words. A recipe that can't be loaded is left to whoever needs it: this says
 // nothing about it.
 type retiredDependencies struct {
-	opts         recipe.LoaderOptions
-	goos, goarch string
+	opts               recipe.LoaderOptions
+	goos, goarch, libc string
 
-	// cfg is where the dependencies are installed. An install doesn't look at
-	// the recipe of one it leaves as it is. Nil means nothing is installed.
-	cfg *config.Config
+	// installed reports whether a dependency is there already. Such a one is
+	// passed over, with all it needs: whether an install looks at its recipe
+	// depends on more than can be told without installing.
+	installed func(name string, r *recipe.Recipe) bool
 
 	seen map[string]bool
 }
@@ -33,28 +34,45 @@ type retiredDependencies struct {
 // refuseRetiredDependency returns the refusal of the first retired recipe that
 // r needs on the given platform, directly or through another dependency, and
 // nil if there is none. It takes nothing as installed.
-func refuseRetiredDependency(r *recipe.Recipe, opts recipe.LoaderOptions, goos, goarch string) error {
-	d := retiredDependencies{opts: opts, goos: goos, goarch: goarch, seen: map[string]bool{}}
+func refuseRetiredDependency(r *recipe.Recipe, opts recipe.LoaderOptions, goos, goarch, linuxFamily string) error {
+	libc := ""
+	if goos == "linux" && linuxFamily != "" {
+		libc = platform.LibcForFamily(linuxFamily)
+	} else if goos == "linux" {
+		libc = platform.DetectLibc()
+	}
+	d := retiredDependencies{
+		opts: opts, goos: goos, goarch: goarch, libc: libc, seen: map[string]bool{},
+		installed: func(string, *recipe.Recipe) bool { return false },
+	}
 	return d.find(r)
 }
 
-// refuseRetiredDependencyHere is refuseRetiredDependency for an install on this
-// machine, with what is installed here.
-func refuseRetiredDependencyHere(r *recipe.Recipe) error {
+// refuseMissingRetiredDependency is refuseRetiredDependency for a dry run on
+// this machine: it looks only at dependencies that aren't installed here.
+func refuseMissingRetiredDependency(r *recipe.Recipe) error {
 	cfg, err := config.DefaultConfig()
 	if err != nil {
 		return err
 	}
-	target, err := platform.DetectTarget()
+	mgr := install.New(cfg)
+	state, err := mgr.GetState().Load()
 	if err != nil {
 		return err
 	}
-	d := retiredDependencies{goos: target.OS(), goarch: target.Arch(), cfg: cfg, seen: map[string]bool{}}
-	if err := d.find(r); err != nil {
-		return err
+	d := retiredDependencies{
+		goos: runtime.GOOS, goarch: runtime.GOARCH, seen: map[string]bool{},
+		installed: func(name string, r *recipe.Recipe) bool {
+			if r.IsLibrary() {
+				return mgr.GetInstalledLibraryVersion(name) != ""
+			}
+			return len(state.Installed[name].Versions) > 0
+		},
 	}
-	// The plan holds the install-time dependencies, installed or not.
-	return d.findInPlan(r, target, map[string]bool{})
+	if d.goos == "linux" {
+		d.libc = platform.DetectLibc()
+	}
+	return d.find(r)
 }
 
 func (d *retiredDependencies) find(r *recipe.Recipe) error {
@@ -74,69 +92,32 @@ func (d *retiredDependencies) find(r *recipe.Recipe) error {
 	return nil
 }
 
-func (d *retiredDependencies) check(name string, runtime bool) error {
+func (d *retiredDependencies) check(name string, atRuntime bool) error {
 	if d.seen[name] {
 		return nil
 	}
 	r, err := loader.Get(name, d.opts)
-	if err != nil {
-		return nil
-	}
-	if !runtime && d.toolInstalled(name) {
+	if err != nil || d.installed(name, r) {
 		return nil
 	}
 	if err := r.RetiredError(); err != nil {
 		return err
 	}
-	if runtime && !r.SupportsPlatform(d.goos, d.goarch) {
+	// An install skips a runtime dependency that leaves out the platform.
+	if atRuntime && !r.SupportsPlatformWithLibc(d.goos, d.goarch, d.libc) {
 		return nil
 	}
 	d.seen[name] = true
-	if d.leftAlone(name, r, runtime) {
-		return nil
-	}
 	return d.find(r)
 }
 
-func (d *retiredDependencies) toolInstalled(name string) bool {
-	if d.cfg == nil {
-		return false
+// dryRunExitCode is the exit code of "tsuku install --dry-run" for an error. A
+// retired recipe ends it as it would end the install.
+func dryRunExitCode(err error) int {
+	var unsupported *recipe.UnsupportedPlatformError
+	if errors.As(err, &unsupported) && unsupported.Retired {
+		code, _ := classifyInstallError(err)
+		return code
 	}
-	tools, err := install.New(d.cfg).List()
-	return err == nil && slices.ContainsFunc(tools, func(t install.InstalledTool) bool { return t.Name == name })
-}
-
-// leftAlone reports whether an install uses what is there of a dependency that
-// isn't retired: an installed library, or a hidden tool that it only shows.
-func (d *retiredDependencies) leftAlone(name string, r *recipe.Recipe, runtime bool) bool {
-	if d.cfg == nil {
-		return false
-	}
-	if r.IsLibrary() {
-		return install.New(d.cfg).GetInstalledLibraryVersion(name) != ""
-	}
-	hidden, err := install.IsHidden(d.cfg, name)
-	return runtime && err == nil && hidden
-}
-
-// findInPlan looks where the plan generator does.
-func (d *retiredDependencies) findInPlan(r *recipe.Recipe, target platform.Target, seen map[string]bool) error {
-	for name := range actions.ResolveDependenciesForTarget(r, target.OS(), target).InstallTime {
-		if seen[name] {
-			continue
-		}
-		seen[name] = true
-		dep, err := loader.Get(name, d.opts)
-		if err != nil {
-			continue
-		}
-		err = dep.RetiredError()
-		if err == nil {
-			err = d.findInPlan(dep, target, seen)
-		}
-		if err != nil {
-			return fmt.Errorf("failed to generate plan for dependency %s: %w", name, err)
-		}
-	}
-	return nil
+	return ExitInstallFailed
 }

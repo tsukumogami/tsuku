@@ -134,8 +134,10 @@ don't print the warning.
 **A retired recipe**: `recipe '<tool>' can't be installed anymore: <reason>` means that
 the recipe is kept only to say why the tool is gone and what to use instead, if there is
 a successor. No flag or version gets around it. A tool that depends on it can't be
-installed, reinstalled or updated either, even if the dependency is installed; the
-message names the dependency and its reason. A version you already have keeps working,
+installed or updated either, even if the dependency is installed; the message names the
+dependency and its reason. Reinstalling it works only from the plan tsuku stored for that
+version, so not with `--fresh`. A dry run doesn't mention a retired dependency that is
+installed, so the real install or update can still refuse. A version you already have keeps working,
 and `tsuku run` still uses it. `tsuku outdated` says that it gets no more updates (not
 with `--json`), `tsuku update <tool>` exits 6 with the reason, and `tsuku update --all` names it, counts the
 tool as up to date and goes on with the others. `outdated` and `update --all` skip a
