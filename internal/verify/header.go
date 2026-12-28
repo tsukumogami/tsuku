@@ -133,6 +133,7 @@ func validateELFPath(path string) (info *HeaderInfo, err error) {
 
 // validateELF validates the ELF file that r reads.
 func validateELF(path string, r io.ReaderAt) (*HeaderInfo, error) {
+	// The dependencies are read after parse returns, so keep a reader of our own.
 	reader := &lastReadReader{r: r}
 	f, err := parse(reader, elf.NewFile)
 	if err != nil {
@@ -315,6 +316,7 @@ func validateMachOFile(path string, f *macho.File) (*HeaderInfo, error) {
 	if f.Type != macho.TypeDylib && f.Type != macho.TypeBundle {
 		return nil, &ValidationError{
 			Category: ErrNotSharedLib,
+			Path:     path,
 			Message:  fmt.Sprintf("file is %s, not dynamic library", machoTypeName(f.Type)),
 		}
 	}

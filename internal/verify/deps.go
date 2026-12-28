@@ -84,16 +84,15 @@ func ValidateDependencies(
 		return nil, err
 	}
 
-	// Extract dependencies via header validation
-	// Note: ValidateHeader checks if this is a valid shared library
-	// For executables, we still want to validate dependencies, so we call it anyway
+	// Extract dependencies via header validation, which only accepts shared
+	// libraries. On Linux, position-independent executables count as such.
 	headerInfo, err := extractDependencies(binaryPath)
 	var verr *ValidationError
 	if errors.As(err, &verr) {
 		switch verr.Category {
 		case ErrInvalidFormat, ErrNotSharedLib, ErrWrongArch:
-			// A script, an executable or a file for another architecture:
-			// nothing to validate.
+			// A script, any other executable or a file for another
+			// architecture: nothing to validate.
 			return []DepResult{}, nil
 		}
 	}
@@ -131,8 +130,6 @@ func ValidateDependencies(
 }
 
 // extractDependencies extracts the dependency list from a binary.
-// This is a lighter-weight version of ValidateHeader that doesn't require
-// the file to be a shared library (also works for executables).
 func extractDependencies(binaryPath string) (*HeaderInfo, error) {
 	// For now, use ValidateHeader which already extracts dependencies
 	// In the future, we might want a separate function that doesn't require
