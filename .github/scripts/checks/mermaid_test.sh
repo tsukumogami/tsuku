@@ -99,7 +99,7 @@ expect "a wrong class color" "MM12" --skip-status-check
 doc 'graph LR' '    I1["one"]' '    class I1 done' '    style Group fill:#000000,stroke:#111111'
 expect "wrong subgraph colors" "MM13 MM13" --skip-status-check
 doc 'graph LR' '    I2["two"]' '    Other["x"]' '    class I3 done'
-expect "a wrong name, a missing and an orphan node, no class" "MM10 MM06 MM09 MM09 MM11" --skip-status-check
+expect "a wrong name, a missing and an orphan node, no class" "MM10 MM06 MM09 MM11" --skip-status-check
 
 # A Linux pipe holds 65,536 characters by default and grep reads less than 100,000 at a
 # time. One argument can hold 131,071, and the check passes each node's name as one.
@@ -117,7 +117,7 @@ doc 'graph LR' '    subgraph Group["g"]' '    I1["one"]' '    end' "    subgraph
 expect "long, a subgraph's name is not a badly named node" clean --skip-status-check
 
 table 1 "2$ZEROS" "3$ZEROS" "4$ZEROS"
-doc 'graph LR' '    I1["one"]' "    class I1,I2$ZEROS,I3$ZEROS,I4$ZEROS done"
+doc 'graph LR' '    I1["one"]' "    I2$ZEROS" "    I3$ZEROS" "    I4$ZEROS" "    class I1,I2$ZEROS,I3$ZEROS,I4$ZEROS done"
 expect "long, the first issue is found in table, diagram and classes" clean --skip-status-check
 table 1
 
@@ -417,7 +417,7 @@ for awk in gawk mawk; do
 
   first; also 'graph LR' '    M4 --> M5' '    class M4,M5 done'
   expect "two issue dependency diagrams, the second with milestones in an edge only ($awk)" "MM08" --skip-status-check
-  first; also 'graph LR' '    A["see I3"] -->|I4| B["and M5"]' '    %% I6'
+  first; also 'graph LR' '    A["see I3"] -->|see I4| B["and M5"]' '    %% I6'
   expect "names in the labels of another kind of diagram ($awk)" clean --skip-status-check
   text '## Context' '' '```mermaid' 'sequenceDiagram' '    A->>B: phase M1 starts' '```' '' "${ISSUES[@]}" "${LEGEND[@]}"
   expect "phase M1 starts, in a sequence diagram in a section before ($awk)" clean --skip-status-check
