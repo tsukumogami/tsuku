@@ -237,7 +237,7 @@ func runInstallWithReporter(ctx context.Context, args installArgs) error {
 	return installWithDependencies(ctx, args, make(map[string]bool))
 }
 
-func installWithDependencies(ctx context.Context, args installArgs, visited map[string]bool) error {
+func installWithDependencies(ctx context.Context, args installArgs, visited map[string]bool) (err error) {
 	toolName := args.Tool
 	reqVersion := args.ReqVersion
 	versionConstraint := args.VersionConstraint
@@ -255,7 +255,8 @@ func installWithDependencies(ctx context.Context, args installArgs, visited map[
 	if err != nil {
 		return fmt.Errorf("failed to load config: %w", err)
 	}
-	bus := newEventBus(cfg, telemetryClient)
+	bus, finish := newInstallBus(ctx, cfg, telemetryClient, toolName)
+	defer func() { finish(err) }()
 	mgr := install.New(cfg, install.WithEventBus(bus))
 	mgr.SetReporter(reporter)
 

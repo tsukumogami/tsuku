@@ -165,7 +165,7 @@ func MaybeAutoApply(cfg *config.Config, userCfg *userconfig.Config, projectCfg *
 		if applyErr == nil {
 			// Telemetry success event and the on-disk success notice are
 			// emitted from install.Manager via the install lifecycle bus
-			// when applyUpdate runs the install through Manager.Install.
+			// when installFn runs the install through Manager.Install.
 			// This loop no longer writes them directly.
 			//
 			// Garbage-collect old version directories (the design's notice

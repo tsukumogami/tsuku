@@ -39,7 +39,7 @@ type Notice struct {
 	Timestamp     time.Time `json:"timestamp"`
 	Shown         bool      `json:"shown"`
 	// ConsecutiveFailures tracks how many times in a row this tool has failed.
-	// Notices with fewer than 3 consecutive failures are suppressed (Shown=true).
+	// Every failed update is shown, the first one too.
 	// Backward compatible: old files without this field default to 0.
 	ConsecutiveFailures int `json:"consecutive_failures,omitempty"`
 	// Kind classifies what produced this notice. Empty string (KindUpdateResult)

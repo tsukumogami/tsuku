@@ -605,7 +605,7 @@ func TestDisplayNotifications_Warnings(t *testing.T) {
 		{
 			"version fallback",
 			notices.Notice{AttemptedVersion: "2.0.0", Verb: notices.VerbUpdate, Kind: notices.KindVersionFallback},
-			"\nWarning: tool (2.0.0)\n  first / line\n  second\n",
+			"\nWarning: tool\n  first / line\n  second\n",
 		},
 	}
 	for _, tc := range cases {

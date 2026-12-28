@@ -347,7 +347,7 @@ apply-updates subprocess
             └─ InboxReporter.Stop()
                  ├─ msgs = ["version_fallback: vX-1 instead of vX"]
                  ├─ kind = KindVersionFallback (escalated)
-                 └─ WriteNotice(tool, Kind=KindVersionFallback, Messages=[...])
+                 └─ AddMessages(tool, Kind=KindVersionFallback, Messages=[...])
                       └─ adds the messages to the update's notice
 
 Next interactive command:

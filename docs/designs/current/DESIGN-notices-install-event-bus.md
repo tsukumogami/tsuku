@@ -653,7 +653,8 @@ func WithEventBus(bus *installevents.Bus) Option { /* ... */ }
 // Install owns its own failure recovery: on failure of an update, it
 // calls the unexported activate(prior) helper before publishing
 // UpdateFailed with ActiveAfter reflecting the post-recovery state.
-// internal/updates/apply.go no longer orchestrates rollback itself.
+// internal/updates/apply.go goes back to the previous version when an update
+// fails outside the manager (see "Failures outside the manager").
 ```
 
 The notices subscriber (in `internal/notices`):
@@ -938,6 +939,11 @@ or its new version is verified. `MaybeAutoApply` publishes `UpdateFailed` for
 those, after it has made the previous version active again. An error the manager
 has already published is returned as an `installevents.PublishedError`, which
 keeps the failure from being recorded twice.
+
+The manager publishes a success before the new version is verified. In a
+background update `newInstallBus` (`cmd/tsuku/events_wiring.go`) holds that
+event until the installation has finished, and drops it when the installation
+fails, so a command run during the verification can't show the update as applied.
 
 ### Scope: tool tracking, not library tracking
 

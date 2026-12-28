@@ -175,14 +175,11 @@ func renderBackgroundSuccess(noticesDir string, ns []notices.Notice) {
 	}
 }
 
-// renderWarnings prints a notice whose warnings are what it has to say. The
-// version is the one the update recorded, when it recorded one.
+// renderWarnings prints a notice whose warnings are what it has to say. It names
+// no version: a version fallback's warning says which one was installed, and
+// that isn't the one the notice records.
 func renderWarnings(n notices.Notice) {
-	if n.AttemptedVersion == "" {
-		fmt.Fprintf(os.Stderr, "\nWarning: %s\n", n.Tool)
-	} else {
-		fmt.Fprintf(os.Stderr, "\nWarning: %s (%s)\n", n.Tool, n.AttemptedVersion)
-	}
+	fmt.Fprintf(os.Stderr, "\nWarning: %s\n", n.Tool)
 	printMessages(n, "  ")
 }
 
