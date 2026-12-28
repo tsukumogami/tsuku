@@ -2,9 +2,13 @@ package recipe
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -1868,3 +1872,49 @@ command = "good-tool --version"
 		t.Errorf("expected error to mention failing source, got: %v", errs[0])
 	}
 }
+
+func TestIsNotFound(t *testing.T) {
+	refused := &url.Error{Op: "Get", URL: "https://registry.invalid", Err: errors.New("proxy: host not found")}
+	tests := []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{"nil", nil, false},
+		{"HTTP 404", &HTTPError{StatusCode: http.StatusNotFound, Status: "404 Not Found"}, true},
+		{"HTTP 503 worded as not found", &HTTPError{StatusCode: http.StatusServiceUnavailable, Status: "503 backend not found"}, false},
+		{"transport fault worded as not found", fmt.Errorf("fetching recipe: %w", refused), false},
+		{"DNS fault worded as not found", fmt.Errorf("fetching recipe: %w", &net.DNSError{Err: "name not found"}), false},
+		{"missing file", &fs.PathError{Op: "open", Path: "x.toml", Err: fs.ErrNotExist}, true},
+		{"unreadable file", &fs.PathError{Op: "open", Path: "x.toml", Err: fs.ErrPermission}, false},
+		{"store without the recipe", errors.New(`recipe "x" not found in memory store`), true},
+		{"unparsable recipe worded as not found", &ParseError{Recipe: "x", Source: SourceLocal, Err: errors.New("action not found")}, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := IsNotFound(tt.err); got != tt.want {
+				t.Errorf("IsNotFound(%v) = %v, want %v", tt.err, got, tt.want)
+			}
+		})
+	}
+}
+
+// A source that couldn't be asked ends the lookup, even when the fault's text
+// reads like a missing recipe.
+func TestLoader_TransportFaultIsNotSkipped(t *testing.T) {
+	fault := &url.Error{Op: "Get", URL: "https://registry.invalid", Err: errors.New("proxy: host not found")}
+	later := NewRegistryProvider("later", "owner/repo", Manifest{Layout: "flat"}, NewMemoryStore(nil))
+	loader := NewLoader(&faultProvider{err: fault}, later)
+
+	_, err := loader.Get("sometool", LoaderOptions{})
+	if !errors.Is(err, fault) {
+		t.Errorf("Get() error = %v, want the transport fault", err)
+	}
+}
+
+// faultProvider is a source whose every lookup returns err.
+type faultProvider struct{ err error }
+
+func (p *faultProvider) Get(context.Context, string) ([]byte, error) { return nil, p.err }
+func (p *faultProvider) List(context.Context) ([]RecipeInfo, error)  { return nil, p.err }
+func (p *faultProvider) Source() RecipeSource                        { return SourceRegistry }

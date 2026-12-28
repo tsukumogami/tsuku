@@ -2,6 +2,7 @@ package distributed
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -356,6 +357,34 @@ func TestErrorMessages(t *testing.T) {
 			t.Error("Unwrap should return inner error")
 		}
 	})
+}
+
+func TestGitHubClient_UnexpectedStatus(t *testing.T) {
+	failing := &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusBadGateway, Header: http.Header{}, Body: http.NoBody}, nil
+	})}
+	client := newGitHubClientWithHTTP(failing, failing, NewCacheManager(t.TempDir(), time.Hour), false)
+
+	_, listErr := client.ListRecipes(context.Background(), "owner", "repo")
+	_, fetchErr := client.FetchRecipe(context.Background(), "owner", "repo", "tool",
+		"https://raw.githubusercontent.com/owner/repo/main/.tsuku-recipes/tool.toml")
+
+	for _, tt := range []struct {
+		err  error
+		want string
+	}{
+		{listErr, "Contents API for owner/repo returned unexpected status 502"},
+		{fetchErr, `fetching recipe "tool" from owner/repo: unexpected status 502`},
+	} {
+		var statusErr *ErrUnexpectedStatus
+		if !errors.As(tt.err, &statusErr) || statusErr.StatusCode != http.StatusBadGateway {
+			t.Errorf("error = %#v, want ErrUnexpectedStatus with status 502", tt.err)
+			continue
+		}
+		if tt.err.Error() != tt.want {
+			t.Errorf("error = %q, want %q", tt.err, tt.want)
+		}
+	}
 }
 
 // roundTripFunc wraps a function to satisfy http.RoundTripper.

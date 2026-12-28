@@ -354,12 +354,19 @@ Exit codes for project install:
 			//   - alias single hit     -> rewrite toolName, install
 			//   - alias multi hit      -> picker (TTY) or error (-y/no-TTY)
 			//   - no match anywhere    -> existing discovery fallback
+			//
+			// Only a recipe that really wasn't found goes past the first
+			// stage. After any other error a recipe with this exact name may
+			// exist, and it would win over an alias.
 			_, recipeErr := loader.Get(toolName, recipe.LoaderOptions{})
+			if recipeErr != nil && !recipe.IsNotFound(recipeErr) {
+				failInstall(newRecipeLoadError(toolName, recipeErr))
+			}
 			if recipeErr != nil {
 				satisfiers, _ := loader.LookupAllSatisfiers(toolName)
 				switch {
 				case len(satisfiers) == 0:
-					if result := tryDiscoveryFallback(toolName); result != nil {
+					if result := searchOtherSources(toolName); result != nil {
 						continue
 					}
 				case len(satisfiers) == 1:
@@ -378,6 +385,13 @@ Exit codes for project install:
 						handleAmbiguousAliasError(toolName, satisfiers)
 					}
 					toolName = chosen
+				}
+
+				// The recipe the alias stands for can fail to load as well.
+				if len(satisfiers) > 0 {
+					if _, err := loader.Get(toolName, recipe.LoaderOptions{}); err != nil && !recipe.IsNotFound(err) {
+						failInstall(newRecipeLoadError(toolName, err))
+					}
 				}
 			}
 
@@ -693,6 +707,10 @@ func extractMissingRecipes(err error) []string {
 	}
 	return names
 }
+
+// searchOtherSources is the seam tests replace to observe a search in other
+// package sources without running one.
+var searchOtherSources = tryDiscoveryFallback
 
 // tryDiscoveryFallback runs the discovery resolver chain for a tool with no recipe.
 // On success, it forwards to the create pipeline to generate a recipe and install.

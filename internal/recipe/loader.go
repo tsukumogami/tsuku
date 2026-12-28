@@ -4,6 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
+	"net/http"
+	"net/url"
 	"os"
 	"slices"
 	"sort"
@@ -89,7 +92,7 @@ func (l *Loader) GetWithContext(ctx context.Context, name string, opts LoaderOpt
 
 	recipe, err := l.parseBytes(data)
 	if err != nil {
-		return nil, fmt.Errorf("failed to parse recipe %s from %s: %w", name, source, err)
+		return nil, &ParseError{Recipe: name, Source: source, Err: err}
 	}
 
 	// Warn if a higher-priority provider shadows lower-priority ones
@@ -125,7 +128,7 @@ func (l *Loader) getFromDistributed(ctx context.Context, qualifier, recipeName, 
 
 		recipe, err := l.parseBytes(data)
 		if err != nil {
-			return nil, fmt.Errorf("failed to parse recipe %s from %s: %w", cacheKey, source, err)
+			return nil, &ParseError{Recipe: cacheKey, Source: source, Err: err}
 		}
 
 		l.recipes[cacheKey] = recipe
@@ -628,19 +631,58 @@ func (l *Loader) SetRecipesDir(dir string) {
 	l.providers = append([]RecipeProvider{NewLocalProvider(dir)}, l.providers...)
 }
 
-// isNotFoundError checks if an error is a "not found" type error.
+// ParseError reports a recipe that a source returned but that could not be
+// parsed or failed validation.
+type ParseError struct {
+	Recipe string
+	Source RecipeSource
+	Err    error
+}
+
+func (e *ParseError) Error() string {
+	return fmt.Sprintf("failed to parse recipe %s from %s: %v", e.Recipe, e.Source, e.Err)
+}
+
+func (e *ParseError) Unwrap() error {
+	return e.Err
+}
+
+// IsNotFound reports whether an error returned by the loader means that no
+// source has the recipe. Any other error leaves open whether it exists: a
+// source couldn't be asked, or the recipe couldn't be read.
+func IsNotFound(err error) bool {
+	var parseErr *ParseError
+	if errors.As(err, &parseErr) {
+		return false
+	}
+	return isNotFoundError(err) || os.IsNotExist(err)
+}
+
+// isNotFoundError checks if an error is a "not found" type error. The type
+// decides first: an HTTP status other than 404 or a transport fault is never
+// "not found", whatever its text says.
 func isNotFoundError(err error) bool {
 	if err == nil {
 		return false
 	}
-	// Check for HTTPError with 404 status (from HTTPStore)
 	var httpErr *HTTPError
-	if errors.As(err, &httpErr) && httpErr.StatusCode == 404 {
-		return true
+	if errors.As(err, &httpErr) {
+		return httpErr.StatusCode == http.StatusNotFound
 	}
-	// Check for registry RegistryError with ErrTypeNotFound
-	msg := err.Error()
-	return containsNotFound(msg)
+	if isTransportFault(err) {
+		return false
+	}
+	// Stores report a missing recipe as plain text
+	return containsNotFound(err.Error())
+}
+
+// isTransportFault reports whether err carries one of the types net/http
+// returns when a request got no answer.
+func isTransportFault(err error) bool {
+	var urlErr *url.Error
+	var opErr *net.OpError
+	var dnsErr *net.DNSError
+	return errors.As(err, &urlErr) || errors.As(err, &opErr) || errors.As(err, &dnsErr)
 }
 
 // containsNotFound is a simple check for common not-found error patterns.
