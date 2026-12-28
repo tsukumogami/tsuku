@@ -346,6 +346,13 @@ Exit codes for project install:
 				continue
 			}
 
+			// No source is asked for a name that no recipe can have.
+			if !canNameRecipe(toolName) {
+				printInstallNotices(os.Stderr, notices)
+				printError(&discover.NotFoundError{Tool: toolName})
+				exitWithCode(ExitRecipeNotFound)
+			}
+
 			// Check if a recipe exists. If not, consult the alias index
 			// (multi-satisfier picker), then fall through to discovery if
 			// nothing matches. This three-stage check matches the resolution
