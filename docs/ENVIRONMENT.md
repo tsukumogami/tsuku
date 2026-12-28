@@ -53,7 +53,7 @@ If tsuku can't read the value, it prints a warning and uses the default. A value
 
 Override the URL for fetching recipes from the remote registry.
 
-- **Default:** `https://raw.githubusercontent.com/tsukumogami/tsuku/main/internal/recipe`
+- **Default:** `https://raw.githubusercontent.com/tsukumogami/tsuku/main`
 - **Example:** `export TSUKU_REGISTRY_URL=https://example.com/registry`
 
 Useful for:
