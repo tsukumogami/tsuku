@@ -236,3 +236,65 @@ func TestValidateHeader_SliceWithWrongMagic(t *testing.T) {
 		t.Errorf("Category = %v, want %v (%v)", got, ErrInvalidFormat, err)
 	}
 }
+
+func TestValidateHeader_ShorterThanMagic(t *testing.T) {
+	for _, content := range []string{"", "\x7f", "\x7fE", "\x7fEL", "abc"} {
+		if got, err := headerCategory(t, []byte(content)); got != ErrTruncated {
+			t.Errorf("%q: Category = %v, want %v (%v)", content, got, ErrTruncated, err)
+		}
+	}
+	if got, err := headerCategory(t, []byte("abcd")); got != ErrInvalidFormat {
+		t.Errorf("four bytes: Category = %v, want %v (%v)", got, ErrInvalidFormat, err)
+	}
+}
+
+// Every read of a library can fail, also those for its dependencies.
+func TestValidateELF_ReadFails(t *testing.T) {
+	skipUnlessELF64(t)
+	content := newTestLibrary().bytes()
+	readErr := errors.New("input/output error")
+	failed := 0
+	for n := 0; ; n++ {
+		info, err := validateELF("lib", &failNthRead{r: bytes.NewReader(content), n: n, err: readErr})
+		if err == nil {
+			if len(info.Dependencies) != 2 {
+				t.Errorf("Dependencies = %q, want two", info.Dependencies)
+			}
+			break
+		}
+		failed++
+		var verr *ValidationError
+		if !errors.As(err, &verr) || verr.Category != ErrUnreadable || !errors.Is(err, readErr) {
+			t.Errorf("read %d fails: %v, want %v and the read's error", n, err, ErrUnreadable)
+		}
+	}
+	if _, err := parse(bytes.NewReader(content), elf.NewFile); err != nil {
+		t.Fatal(err)
+	}
+	header := &failNthRead{r: bytes.NewReader(content), n: -1}
+	if _, err := parse(header, elf.NewFile); err != nil {
+		t.Fatal(err)
+	}
+	if failed <= header.reads {
+		t.Errorf("%d reads failed, want more than the header's %d", failed, header.reads)
+	}
+}
+
+// failNthRead returns err for the read number n, counted from 0. A read of no
+// bytes, which never fails, doesn't count.
+type failNthRead struct {
+	r        io.ReaderAt
+	n, reads int
+	err      error
+}
+
+func (r *failNthRead) ReadAt(p []byte, off int64) (int, error) {
+	if len(p) == 0 {
+		return 0, nil
+	}
+	r.reads++
+	if r.reads-1 == r.n {
+		return 0, r.err
+	}
+	return r.r.ReadAt(p, off)
+}

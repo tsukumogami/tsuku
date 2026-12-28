@@ -1,6 +1,8 @@
 package verify
 
 import (
+	"debug/elf"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -22,8 +24,8 @@ func TestValidateDependencies_StaticBinary(t *testing.T) {
 		Libs: make(map[string]map[string]install.LibraryVersionState),
 	}
 
-	// Use a non-existent path to simulate a binary we can't parse
-	binaryPath := filepath.Join(tmpDir, "nonexistent")
+	// A script has no dependencies to read
+	binaryPath := writeTestFile(t, []byte("#!/bin/sh\n"))
 
 	results, err := ValidateDependencies(
 		binaryPath,
@@ -42,7 +44,7 @@ func TestValidateDependencies_StaticBinary(t *testing.T) {
 	}
 
 	if len(results) != 0 {
-		t.Errorf("expected empty results for non-existent binary, got %d", len(results))
+		t.Errorf("expected empty results for a script, got %d", len(results))
 	}
 }
 
@@ -128,9 +130,8 @@ func TestValidateDependenciesSimple(t *testing.T) {
 		Libs: make(map[string]map[string]install.LibraryVersionState),
 	}
 
-	// Use a non-existent path
 	results, err := ValidateDependenciesSimple(
-		filepath.Join(tmpDir, "nonexistent"),
+		writeTestFile(t, []byte("#!/bin/sh\n")),
 		state,
 		tmpDir,
 	)
@@ -139,7 +140,7 @@ func TestValidateDependenciesSimple(t *testing.T) {
 		t.Fatalf("unexpected error: %v", err)
 	}
 
-	// Should return empty results for non-existent/unparseable binary
+	// Should return empty results for a script
 	if len(results) != 0 {
 		t.Errorf("expected empty results, got %d", len(results))
 	}
@@ -1588,4 +1589,45 @@ func TestIsExternallyManaged_NonExternalRecipe(t *testing.T) {
 	if result {
 		t.Error("expected false for non-externally-managed recipe")
 	}
+}
+
+// Files that aren't shared libraries for this system have nothing to validate.
+// A file that can't be read, or is damaged, isn't one of them.
+func TestValidateDependencies_HeaderRefused(t *testing.T) {
+	skipUnlessELF64(t)
+	with := func(offset int, value byte) []byte {
+		content := newTestLibrary().bytes()
+		content[offset] = value
+		return content
+	}
+	tests := []struct {
+		name    string
+		content []byte
+		wantErr bool
+	}{
+		{"script", []byte("#!/bin/sh\n"), false},
+		{"executable", with(16, byte(elf.ET_EXEC)), false},
+		{"other architecture", with(18, byte(elf.EM_386)), false},
+		{"empty file", nil, true},
+		{"cut-off library", newTestLibrary().bytes()[:100], true},
+		{"damaged library", with(5, 9), true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			results, err := ValidateDependenciesSimple(writeTestFile(t, tt.content), nil, t.TempDir())
+			if (err != nil) != tt.wantErr {
+				t.Errorf("error = %v, want one: %v", err, tt.wantErr)
+			}
+			if len(results) != 0 {
+				t.Errorf("results = %v, want none", results)
+			}
+		})
+	}
+
+	t.Run("missing file", func(t *testing.T) {
+		_, err := ValidateDependenciesSimple(filepath.Join(t.TempDir(), "missing"), nil, t.TempDir())
+		if !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("error = %v, want %v", err, os.ErrNotExist)
+		}
+	})
 }

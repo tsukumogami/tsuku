@@ -23,6 +23,9 @@ var (
 	arMagic    = []byte{'!', '<', 'a', 'r', 'c', 'h', '>', '\n'}
 )
 
+// magicSize is the length of the shortest magic number. A shorter file has no format.
+const magicSize = 4
+
 // ValidateHeader validates that the file at path is a valid shared library
 // for the current platform. It returns header information on success or
 // a categorized error on failure.
@@ -35,6 +38,14 @@ func ValidateHeader(path string) (info *HeaderInfo, err error) {
 			Path:     path,
 			Message:  fmt.Sprintf("cannot read file: %v", err),
 			Err:      err,
+		}
+	}
+
+	if len(magic) < magicSize {
+		return nil, &ValidationError{
+			Category: ErrTruncated,
+			Path:     path,
+			Message:  "file is truncated",
 		}
 	}
 
@@ -70,8 +81,8 @@ func readMagic(path string) ([]byte, error) {
 	defer f.Close()
 
 	magic := make([]byte, 8)
-	n, err := f.Read(magic)
-	if err != nil && !errors.Is(err, io.EOF) {
+	n, err := io.ReadFull(f, magic)
+	if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
 		return nil, err
 	}
 	return magic[:n], nil
@@ -79,7 +90,7 @@ func readMagic(path string) ([]byte, error) {
 
 // detectFormat determines the binary format from magic bytes.
 func detectFormat(magic []byte) string {
-	if len(magic) < 4 {
+	if len(magic) < magicSize {
 		return ""
 	}
 
@@ -117,7 +128,14 @@ func validateELFPath(path string) (info *HeaderInfo, err error) {
 	}
 	defer func() { _ = file.Close() }()
 
-	f, err := parse(file, elf.NewFile)
+	return validateELF(path, file)
+}
+
+// validateELF validates the ELF file that r reads.
+func validateELF(path string, r io.ReaderAt) (*HeaderInfo, error) {
+	// The dependencies are read after parse returns, so keep a reader of our own.
+	reader := &lastReadReader{r: r}
+	f, err := parse(reader, elf.NewFile)
 	if err != nil {
 		return nil, categorizeELFError(path, err)
 	}
@@ -143,10 +161,9 @@ func validateELFPath(path string) (info *HeaderInfo, err error) {
 	}
 
 	// Extract dependencies
-	deps, err := f.ImportedLibraries()
+	deps, err := elfDependencies(f)
 	if err != nil {
-		// No dependencies is valid (leaf library)
-		deps = nil
+		return nil, categorizeELFError(path, reader.explain(err))
 	}
 
 	// Symbol counting is lazy - skip by default for performance
@@ -159,6 +176,24 @@ func validateELFPath(path string) (info *HeaderInfo, err error) {
 		Dependencies: deps,
 		SymbolCount:  symbolCount,
 	}, nil
+}
+
+// elfDependencies lists the libraries that f needs. There are none, and no error,
+// if f has no dynamic section or, like a separate debug file, one without content.
+func elfDependencies(f *elf.File) ([]string, error) {
+	deps, err := f.ImportedLibraries()
+	if err != nil {
+		return nil, err
+	}
+	// ImportedLibraries leaves out a library whose name isn't in the string table.
+	needed, err := f.DynValue(elf.DT_NEEDED)
+	if err != nil {
+		return nil, err
+	}
+	if len(deps) != len(needed) {
+		return nil, fmt.Errorf("%d of %d needed libraries have no name", len(needed)-len(deps), len(needed))
+	}
+	return deps, nil
 }
 
 // validateMachOPath validates a Mach-O file as a dynamic library.
@@ -208,7 +243,7 @@ func validateMachOPath(path string) (info *HeaderInfo, err error) {
 	// Extract dependencies
 	deps, err := f.ImportedLibraries()
 	if err != nil {
-		deps = nil
+		return nil, categorizeMachOError(path, contentError{err})
 	}
 
 	// Symbol counting is lazy - skip by default for performance
@@ -252,7 +287,7 @@ func validateFatPath(path string) (info *HeaderInfo, err error) {
 	// Find matching architecture
 	for _, arch := range ff.Arches {
 		if arch.Cpu == targetCpu {
-			info, err := validateMachOFile(arch.File)
+			info, err := validateMachOFile(path, arch.File)
 			if err != nil {
 				return nil, err
 			}
@@ -276,11 +311,12 @@ func validateFatPath(path string) (info *HeaderInfo, err error) {
 }
 
 // validateMachOFile validates a Mach-O file struct (used for fat binary slices).
-func validateMachOFile(f *macho.File) (*HeaderInfo, error) {
+func validateMachOFile(path string, f *macho.File) (*HeaderInfo, error) {
 	// Check file type - must be dylib or bundle
 	if f.Type != macho.TypeDylib && f.Type != macho.TypeBundle {
 		return nil, &ValidationError{
 			Category: ErrNotSharedLib,
+			Path:     path,
 			Message:  fmt.Sprintf("file is %s, not dynamic library", machoTypeName(f.Type)),
 		}
 	}
@@ -288,7 +324,7 @@ func validateMachOFile(f *macho.File) (*HeaderInfo, error) {
 	// Extract dependencies
 	deps, err := f.ImportedLibraries()
 	if err != nil {
-		deps = nil
+		return nil, categorizeMachOError(path, contentError{err})
 	}
 
 	// Symbol counting is lazy
@@ -412,6 +448,18 @@ func (l *lastReadReader) ReadAt(p []byte, off int64) (int, error) {
 	return n, err
 }
 
+// explain returns the reason for err, a parser's error: the last read's error if
+// that read failed, and otherwise err as a contentError.
+func (l *lastReadReader) explain(err error) error {
+	if err == nil {
+		return nil
+	}
+	if l.err != nil {
+		return l.err
+	}
+	return contentError{err}
+}
+
 // contentError is a parser's error about content that was read without a failure.
 type contentError struct{ error }
 
@@ -429,14 +477,7 @@ func (e contentError) Unwrap() error { return e.error }
 func parse[T any](r io.ReaderAt, newFile func(io.ReaderAt) (T, error)) (T, error) {
 	reader := &lastReadReader{r: r}
 	f, err := newFile(reader)
-	switch {
-	case err == nil:
-	case reader.err != nil:
-		err = reader.err
-	default:
-		err = contentError{err}
-	}
-	return f, err
+	return f, reader.explain(err)
 }
 
 func categorizeELFError(path string, err error) *ValidationError {
