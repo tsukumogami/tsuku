@@ -613,16 +613,14 @@ executables = ["lazygit"]
 ```
 
 During eval, tsuku:
-1. Downloads source at specified version
-2. Runs `go mod download` to fetch dependencies
-3. Captures go.sum into the plan
-4. Records Go version
+1. Runs `go get` for the module at the specified version, in a temporary module
+2. Captures go.sum into the plan
+3. Records Go version
 
 During exec, tsuku:
-1. Downloads source (same version)
-2. Writes captured go.sum
-3. Runs `go build` with `GOPROXY=off` (use only local cache)
-4. Installs resulting binary
+1. Writes captured go.sum
+2. Runs `go mod download` and `go mod verify`
+3. Runs `go install` for the same version, with network access
 
 Result: Reproducible Go builds with locked dependencies, but compiler version may vary.
 
@@ -639,7 +637,7 @@ executables = ["rg"]
 
 During eval, tsuku:
 1. Downloads crate at specified version
-2. Runs `cargo fetch` to download dependencies
+2. Uses the crate's own Cargo.lock, or runs `cargo generate-lockfile` if it has none
 3. Captures Cargo.lock into plan
 4. Records Rust version
 
