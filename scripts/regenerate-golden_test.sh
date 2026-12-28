@@ -114,6 +114,8 @@ run stored
 check "succeeds" [ "$rc" -eq 0 ]
 check "keeps the stored version" plans_are v1.0.0-linux-amd64.json
 check "makes its plan again" [ "$(jq -r .version "$plans/v1.0.0-linux-amd64.json")" = 1.0.0 ]
+check "asks for the platform and keeps the dependencies' versions" \
+  grep -qF -- "--os linux --arch amd64 --install-deps --version 1.0.0 --pin-from $plans/v1.0.0-linux-amd64.json" "$CALLS.args"
 
 OUTSIDE=(TSUKU_REGISTRY_URL=https://elsewhere.example.com CI=false TSUKU_AUTO_UPDATE=1)
 run given --version 1.1.0
