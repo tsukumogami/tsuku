@@ -61,7 +61,7 @@ The core question is where multi-platform validation should happen: inside the b
 
 ### Existing Patterns
 
-**Batch orchestrator** (`internal/batch/orchestrator.go`): Runs `tsuku create` then `tsuku install --force --recipe` sequentially per package. Classifies failures by exit code (5=network/retry, 8=missing dep, 9=deterministic insufficient). Records results to JSONL.
+**Batch orchestrator** (`internal/batch/orchestrator.go`): Runs `tsuku create` sequentially per package and installs nothing; the platform jobs do that. Classifies failures by exit code (5=network/retry, 8=missing dep, 9=deterministic insufficient). Records results to JSONL.
 
 **Platform constraint fields** (`internal/recipe/platform.go`): Recipes support `supported_os`, `supported_arch`, `supported_libc`, and `unsupported_platforms`. The planner already respects these. Fully implemented.
 
@@ -112,7 +112,7 @@ This gives 11 target environments using only 4 workflow jobs. All jobs run in pa
 
 The batch workflow gains four platform validation jobs that run after recipe generation. The x86_64 Linux job (on `ubuntu-latest`) spins up five Docker containers sequentially -- debian, fedora, archlinux, opensuse, and alpine. The arm64 Linux job (on `ubuntu-24.04-arm`) runs four containers -- the same minus archlinux, which has no ARM64 image. Two macOS jobs (arm64 on `macos-14`, x86_64 on `macos-13`) run the same install command natively. This produces 11 target environments from 4 workflow jobs, with each job uploading a `validation-results-<platform>.json` artifact containing per-recipe, per-family pass/fail records.
 
-The generate job cross-compiles tsuku binaries for all four runner platforms (`linux-amd64`, `linux-arm64`, `darwin-arm64`, `darwin-amd64`) and uploads them alongside the passing recipes. Each validation job downloads these artifacts, so there's no redundant compilation. Per-recipe timeouts of 5 minutes and per-job timeouts of 120 minutes bound resource consumption. Network errors (exit code 5) get up to 3 retries with exponential backoff; all other failures are recorded immediately.
+The generate job cross-compiles tsuku binaries for all four runner platforms (`linux-amd64`, `linux-arm64`, `darwin-arm64`, `darwin-amd64`) and uploads them alongside the recipes. Each validation job downloads these artifacts, so there's no redundant compilation. Per-recipe timeouts (5 minutes on macOS, 1000 seconds on Linux) and per-job timeouts of about two hours bound resource consumption. Network errors (exit code 5) get up to 3 retries with exponential backoff; all other failures are recorded immediately.
 
 The merge job runs after all four validation jobs complete (using `if: always()` to handle infrastructure failures). It downloads all result artifacts, builds a per-recipe, per-platform matrix, and categorizes each recipe: all 11 pass (no constraint changes), partial coverage (derive and write constraints), zero passes (exclude), or contains `run_command` (exclude as security gate). For partial-coverage recipes, a shell script `scripts/write-platform-constraints.sh` writes the minimum constraint set to the recipe TOML -- `supported_os = ["linux"]` when all macOS fails, `supported_libc = ["glibc"]` when all musl fails, or `unsupported_platforms` entries for finer-grained failures. The merge job then creates the PR with constrained recipes and appends platform failures to `data/failures/<eco>.jsonl`.
 
@@ -128,14 +128,14 @@ The main cost is maintaining two parallel validation systems. This is acceptable
 
 ### Overview
 
-The batch workflow gains four platform validation jobs (one per target environment) and a merge job. The generation job (existing) validates on Linux x86_64 glibc and uploads passing recipes as artifacts. Platform jobs download those artifacts, validate on their target environment, and upload per-platform results. The merge job aggregates all results, writes platform constraints for partial-coverage recipes, and creates the PR.
+The batch workflow gains four platform validation jobs (one per target environment) and a merge job. The generation job writes recipes and uploads them as artifacts, without installing any. Platform jobs download those artifacts, validate on their target environment, and upload per-platform results. The merge job aggregates all results, writes platform constraints for partial-coverage recipes, and creates the PR.
 
 ### Workflow Structure
 
 ```
 batch-generate.yml:
 
-  generate (existing, Linux x86_64 glibc/debian, includes preflight)
+  generate (writes recipes, installs nothing, includes preflight)
       │
       ├── validate-linux-x86_64   (ubuntu-latest, 5 family containers)
       ├── validate-linux-arm64    (ubuntu-24.04-arm, 5 family containers)
@@ -154,7 +154,7 @@ Each platform job:
 1. Downloads recipe artifacts from the generation job
 2. Builds or downloads `tsuku` for the target platform
 3. Validates recipe paths contain no `..` segments (path traversal protection)
-4. For each recipe, runs `tsuku install --force --recipe <path>` with a 5-minute per-recipe timeout
+4. For each recipe, runs `tsuku install --force --recipe <path>`, on Linux with `--sandbox`. macOS stops an install after 5 minutes. On Linux `.github/scripts/batch-validate.sh` keeps each result as soon as it's known, limits each attempt at an install to 1000 seconds, and starts no further one after 95 minutes
 5. Classifies exit codes:
    - 0: pass
    - 5 (ExitNetwork): retry up to 3 times with exponential backoff (2s, 4s, 8s)
@@ -180,7 +180,7 @@ Platform IDs use the format `{os}-{family}-{libc}-{arch}` for Linux and `{os}-{a
 
 | Job | Runner | Environments |
 |-----|--------|-------------|
-| generate (existing) | `ubuntu-latest` | `linux-debian-glibc-x86_64` |
+| generate (existing) | `ubuntu-latest` | none, it only writes recipes |
 | validate-linux-x86_64 | `ubuntu-latest` | 5 family containers: `linux-{debian,rhel,arch,suse}-glibc-x86_64`, `linux-alpine-musl-x86_64` |
 | validate-linux-arm64 | `ubuntu-24.04-arm` | 4 family containers: `linux-{debian,rhel,suse}-glibc-arm64`, `linux-alpine-musl-arm64` (arch excluded -- no ARM64 image) |
 | validate-darwin-arm64 | `macos-14` | `darwin-arm64` |
@@ -207,9 +207,11 @@ The merge job runs after all four platform validation jobs complete. All jobs al
 3. **For each recipe**:
    - If passed all 11 environments: include in PR with no constraint changes
    - If passed some environments (partial coverage): write platform constraints to recipe TOML, include in PR
-   - If passed only linux-debian-glibc-x86_64 (generation environment) and failed all validation environments: still include with restrictive constraints
+   - If failed on linux-debian-glibc-x86_64: leave it out and record the failure for the queue entry. Without a result there, leave it out and record nothing. If no recipe has a result there, stop the run
+   - If passed only linux-debian-glibc-x86_64: still include with restrictive constraints
    - If has `run_command` action: exclude from PR (security gate)
-4. **Creates PR** with passing/constrained recipes, failure JSONL, and queue updates
+4. **Checks for missing results**: if a recipe that goes in has no result from one of the platforms, the PR names it and the merge is left to a person
+5. **Creates PR** with passing/constrained recipes, failure JSONL, and queue updates
 
 ### Platform Constraint Derivation
 
@@ -313,7 +315,7 @@ One risk specific to this design: the platform validation results determine whic
 
 ### Resource Exhaustion
 
-A malicious or pathological recipe could consume excessive CI time (large downloads, slow extraction, infinite loops in post-install). Per-recipe timeouts (5 minutes) and per-job timeouts (120 minutes) bound the blast radius. The circuit breaker (#1255) will halt batch runs if failure rates spike, preventing runaway cost.
+A malicious or pathological recipe could consume excessive CI time (large downloads, slow extraction, infinite loops in post-install). Per-recipe timeouts (5 minutes on macOS, 1000 seconds on Linux) and per-job timeouts (about two hours) bound the blast radius. The circuit breaker (#1255) will halt batch runs if failure rates spike, preventing runaway cost.
 
 ### User Data Exposure
 

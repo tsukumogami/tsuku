@@ -25,6 +25,7 @@ type BatchResult struct {
 	Failed       int                        `json:"failed"`
 	Blocked      int                        `json:"blocked"`
 	Refused      int                        `json:"refused"` // names that don't fit the registry's pattern
+	Skipped      int                        `json:"skipped"` // names that can't be a file name, and excluded recipes
 	Timestamp    time.Time                  `json:"timestamp"`
 
 	// Recipes is the list of generated recipe file paths.
@@ -66,6 +67,10 @@ func (r *BatchResult) Summary() string {
 	s += fmt.Sprintf("| **Total** | **%d** |\n", r.Total)
 	if r.Refused > 0 {
 		s += fmt.Sprintf("\n%d queue entries were skipped because their name doesn't fit the registry's pattern.\n", r.Refused)
+	}
+
+	if r.Skipped > 0 {
+		s += fmt.Sprintf("\n%d queue entries were skipped because their name can't be a recipe's file name or the recipe is excluded from validation.\n", r.Skipped)
 	}
 
 	if len(r.Recipes) > 0 {

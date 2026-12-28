@@ -751,283 +751,6 @@ exit 0
 	}
 }
 
-func TestRun_validationFailureBlocked(t *testing.T) {
-	tests := []struct {
-		name         string
-		category     string
-		exitCode     int
-		pkgName      string
-		blockedBy    string
-		stderrMsg    string
-		jsonResponse string
-	}{
-		{
-			name:      "missing_dep",
-			category:  "missing_dep",
-			exitCode:  8,
-			pkgName:   "coreutils",
-			blockedBy: "dav1d",
-			stderrMsg: `echo "Checking dependencies for coreutils..." >&2
-    echo "Error: failed to install dependency 'dav1d'" >&2`,
-			jsonResponse: `{"status":"error","category":"missing_dep","message":"failed to install dependency dav1d","missing_recipes":["dav1d"],"exit_code":8}`,
-		},
-		{
-			name:         "recipe_not_found",
-			category:     "recipe_not_found",
-			exitCode:     3,
-			pkgName:      "wget",
-			blockedBy:    "libidn2",
-			stderrMsg:    `echo "Error: recipe libidn2 not found in registry" >&2`,
-			jsonResponse: `{"status":"error","category":"recipe_not_found","message":"recipe libidn2 not found in registry","missing_recipes":["libidn2"],"exit_code":3}`,
-		},
-	}
-
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			tmpDir := t.TempDir()
-			fakeBin := filepath.Join(tmpDir, "tsuku")
-			script := fmt.Sprintf(`#!/bin/sh
-case "$1" in
-  create)
-    while [ $# -gt 0 ]; do
-      case "$1" in
-        --output) shift; mkdir -p "$(dirname "$1")"; echo "[metadata]" > "$1"; shift ;;
-        *) shift ;;
-      esac
-    done
-    exit 0
-    ;;
-  install)
-    %s
-    echo '%s'
-    exit %d
-    ;;
-esac
-`, tc.stderrMsg, tc.jsonResponse, tc.exitCode)
-			if err := os.WriteFile(fakeBin, []byte(script), 0755); err != nil {
-				t.Fatal(err)
-			}
-
-			queue := &UnifiedQueue{
-				SchemaVersion: 1,
-				Entries: []QueueEntry{
-					{Name: tc.pkgName, Source: "homebrew:" + tc.pkgName, Priority: 1, Status: StatusPending, Confidence: ConfidenceAuto},
-				},
-			}
-
-			orch := NewOrchestrator(Config{
-				BatchSize:   10,
-				MaxTier:     3,
-				QueuePath:   filepath.Join(tmpDir, "queue.json"),
-				OutputDir:   filepath.Join(tmpDir, "recipes"),
-				FailuresDir: filepath.Join(tmpDir, "failures"),
-				TsukuBin:    fakeBin,
-			}, queue)
-
-			result, err := orch.Run()
-			if err != nil {
-				t.Fatalf("unexpected error: %v", err)
-			}
-
-			if result.Succeeded != 0 {
-				t.Errorf("expected succeeded 0, got %d", result.Succeeded)
-			}
-			if result.Blocked != 1 {
-				t.Errorf("expected blocked 1, got %d", result.Blocked)
-			}
-			if result.Failed != 0 {
-				t.Errorf("expected failed 0, got %d", result.Failed)
-			}
-			if len(result.Recipes) != 0 {
-				t.Errorf("expected 0 validated recipes, got %d", len(result.Recipes))
-			}
-			if len(result.Failures) != 1 {
-				t.Fatalf("expected 1 failure, got %d", len(result.Failures))
-			}
-
-			f := result.Failures[0]
-			if f.Category != tc.category {
-				t.Errorf("expected category %s, got %s", tc.category, f.Category)
-			}
-			if len(f.BlockedBy) != 1 || f.BlockedBy[0] != tc.blockedBy {
-				t.Errorf("expected BlockedBy [%s], got %v", tc.blockedBy, f.BlockedBy)
-			}
-
-			// Recipe file should be cleaned up
-			recipePath, err := recipeOutputPath(filepath.Join(tmpDir, "recipes"), tc.pkgName)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if _, err := os.Stat(recipePath); !os.IsNotExist(err) {
-				t.Errorf("expected recipe file to be removed after validation failure")
-			}
-
-			if queue.Entries[0].Status != StatusBlocked {
-				t.Errorf("expected queue status blocked, got %s", queue.Entries[0].Status)
-			}
-		})
-	}
-}
-
-func TestRun_validationFailureGeneric(t *testing.T) {
-	tmpDir := t.TempDir()
-	fakeBin := filepath.Join(tmpDir, "tsuku")
-	// Fake binary: "create" succeeds, "install" fails without dep pattern
-	script := `#!/bin/sh
-case "$1" in
-  create)
-    while [ $# -gt 0 ]; do
-      case "$1" in
-        --output) shift; mkdir -p "$(dirname "$1")"; echo "[metadata]" > "$1"; shift ;;
-        *) shift ;;
-      esac
-    done
-    exit 0
-    ;;
-  install)
-    echo "Error: download failed: 404 Not Found" >&2
-    exit 6
-    ;;
-esac
-`
-	if err := os.WriteFile(fakeBin, []byte(script), 0755); err != nil {
-		t.Fatal(err)
-	}
-
-	queue := &UnifiedQueue{
-		SchemaVersion: 1,
-		Entries: []QueueEntry{
-			{Name: "testpkg", Source: "homebrew:testpkg", Priority: 1, Status: StatusPending, Confidence: ConfidenceAuto},
-		},
-	}
-
-	orch := NewOrchestrator(Config{
-		BatchSize:   10,
-		MaxTier:     3,
-		QueuePath:   filepath.Join(tmpDir, "queue.json"),
-		OutputDir:   filepath.Join(tmpDir, "recipes"),
-		FailuresDir: filepath.Join(tmpDir, "failures"),
-		TsukuBin:    fakeBin,
-	}, queue)
-
-	result, err := orch.Run()
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-
-	f := result.Failures[0]
-	if f.Category != "install_failed" {
-		t.Errorf("expected category install_failed, got %s", f.Category)
-	}
-	if len(f.BlockedBy) != 0 {
-		t.Errorf("expected empty BlockedBy, got %v", f.BlockedBy)
-	}
-}
-
-func TestParseInstallJSON(t *testing.T) {
-	tests := []struct {
-		name            string
-		stdout          string
-		exitCode        int
-		wantCategory    string
-		wantSubcategory string
-		wantBlocked     []string
-	}{
-		{
-			name:            "valid JSON with missing recipes",
-			stdout:          `{"status":"error","category":"missing_dep","message":"failed","missing_recipes":["dav1d","libfoo"],"exit_code":8}`,
-			exitCode:        8,
-			wantCategory:    "missing_dep",
-			wantSubcategory: "",
-			wantBlocked:     []string{"dav1d", "libfoo"},
-		},
-		{
-			name:            "valid JSON no missing recipes",
-			stdout:          `{"status":"error","category":"install_failed","message":"bad tarball","missing_recipes":[],"exit_code":6}`,
-			exitCode:        6,
-			wantCategory:    "install_failed",
-			wantSubcategory: "",
-			wantBlocked:     []string{},
-		},
-		{
-			name:            "invalid JSON falls back to exit code",
-			stdout:          "not json at all",
-			exitCode:        8,
-			wantCategory:    "missing_dep",
-			wantSubcategory: "",
-			wantBlocked:     nil,
-		},
-		{
-			name:            "empty stdout falls back to exit code",
-			stdout:          "",
-			exitCode:        6,
-			wantCategory:    "install_failed",
-			wantSubcategory: "",
-			wantBlocked:     nil,
-		},
-		{
-			name:            "JSON with empty category uses exit code",
-			stdout:          `{"status":"error","category":"","missing_recipes":["x"],"exit_code":8}`,
-			exitCode:        8,
-			wantCategory:    "missing_dep",
-			wantSubcategory: "",
-			wantBlocked:     []string{"x"},
-		},
-		{
-			name:            "category always derived from exit code, not CLI JSON",
-			stdout:          `{"status":"error","category":"network_error","subcategory":"timeout","message":"timed out","missing_recipes":[],"exit_code":5}`,
-			exitCode:        5,
-			wantCategory:    "network_error",
-			wantSubcategory: "timeout",
-			wantBlocked:     []string{},
-		},
-		{
-			name:            "subcategory extracted from CLI JSON",
-			stdout:          `{"status":"error","category":"network_error","subcategory":"dns_error","message":"dns failed","missing_recipes":[],"exit_code":5}`,
-			exitCode:        5,
-			wantCategory:    "network_error",
-			wantSubcategory: "dns_error",
-			wantBlocked:     []string{},
-		},
-		{
-			name:            "subcategory empty when absent in CLI JSON",
-			stdout:          `{"status":"error","category":"install_failed","message":"bad tarball","missing_recipes":[],"exit_code":6}`,
-			exitCode:        6,
-			wantCategory:    "install_failed",
-			wantSubcategory: "",
-			wantBlocked:     []string{},
-		},
-		{
-			name:            "CLI category ignored when it differs from exit code mapping",
-			stdout:          `{"status":"error","category":"network_error","subcategory":"tls_error","message":"tls fail","missing_recipes":[],"exit_code":6}`,
-			exitCode:        6,
-			wantCategory:    "install_failed",
-			wantSubcategory: "tls_error",
-			wantBlocked:     []string{},
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			category, subcategory, blockedBy := parseInstallJSON([]byte(tt.stdout), tt.exitCode)
-			if category != tt.wantCategory {
-				t.Errorf("category = %q, want %q", category, tt.wantCategory)
-			}
-			if subcategory != tt.wantSubcategory {
-				t.Errorf("subcategory = %q, want %q", subcategory, tt.wantSubcategory)
-			}
-			if len(blockedBy) != len(tt.wantBlocked) {
-				t.Fatalf("blockedBy = %v, want %v", blockedBy, tt.wantBlocked)
-			}
-			for i, got := range blockedBy {
-				if got != tt.wantBlocked[i] {
-					t.Errorf("blockedBy[%d] = %q, want %q", i, got, tt.wantBlocked[i])
-				}
-			}
-		})
-	}
-}
-
 func TestEcosystemRateLimits(t *testing.T) {
 	// Verify all expected ecosystems have rate limits
 	expected := map[string]time.Duration{
@@ -1060,7 +783,7 @@ func TestRun_rateLimiting(t *testing.T) {
 
 	tmpDir := t.TempDir()
 	fakeBin := filepath.Join(tmpDir, "tsuku")
-	// Fake binary that succeeds for both create and install
+	// Fake binary that succeeds for create
 	script := `#!/bin/sh
 case "$1" in
   create)
@@ -1072,7 +795,7 @@ case "$1" in
     done
     exit 0
     ;;
-  install) exit 0 ;;
+  *) exit 9 ;;
 esac
 `
 	if err := os.WriteFile(fakeBin, []byte(script), 0755); err != nil {
@@ -1143,7 +866,7 @@ case "$1" in
     done
     exit 0
     ;;
-  install) exit 0 ;;
+  *) exit 9 ;;
 esac
 `
 	if err := os.WriteFile(fakeBin, []byte(script), 0755); err != nil {
@@ -1286,7 +1009,7 @@ case "$1" in
     done
     exit 0
     ;;
-  install) exit 0 ;;
+  *) exit 9 ;;
 esac
 `
 	if err := os.WriteFile(fakeBin, []byte(script), 0755); err != nil {
@@ -1378,7 +1101,7 @@ func TestRun_failureRecordUsesSource(t *testing.T) {
 func TestRun_perEcosystemResults(t *testing.T) {
 	tmpDir := t.TempDir()
 	fakeBin := filepath.Join(tmpDir, "tsuku")
-	// Fake binary: "create" succeeds for all, "install" succeeds for all
+	// Fake binary: "create" succeeds for all
 	script := `#!/bin/sh
 case "$1" in
   create)
@@ -1390,7 +1113,7 @@ case "$1" in
     done
     exit 0
     ;;
-  install) exit 0 ;;
+  *) exit 9 ;;
 esac
 `
 	if err := os.WriteFile(fakeBin, []byte(script), 0755); err != nil {
@@ -1756,7 +1479,7 @@ case "$1" in
     echo "Error: recipe bdw-gc not found in registry" >&2
     exit 6
     ;;
-  install) exit 0 ;;
+  *) exit 9 ;;
 esac
 `
 	if err := os.WriteFile(fakeBin, []byte(script), 0755); err != nil {
@@ -1825,7 +1548,7 @@ case "$1" in
     echo "Error: deterministic generation failed" >&2
     exit 6
     ;;
-  install) exit 0 ;;
+  *) exit 9 ;;
 esac
 `
 	if err := os.WriteFile(fakeBin, []byte(script), 0755); err != nil {

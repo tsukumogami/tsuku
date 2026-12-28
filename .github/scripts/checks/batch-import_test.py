@@ -10,7 +10,7 @@ are named, and that no `run:` block has a file list or an input pasted into it.
 
 Nothing here reaches the network or installs a package.
 """
-import json, os, re, shutil, subprocess, sys, tempfile
+import importlib.util, json, os, re, shutil, subprocess, sys, tempfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -84,13 +84,27 @@ class Case:
         return self.run("records", "--from", self.artifact, "--checkout", self.checkout,
                         "--counts", self.tmp / "counts")
 
-    def results(self, names, files):
-        (self.tmp / "list").write_text("".join(f"recipes/{n[0].lower()}/{n}.toml\n" for n in names))
+    def results(self, names, files, counts=None, debian=True):
+        """Run `results` for these recipes, npm packages all. With debian, each passed there."""
+        paths = [f"recipes/{n[0].lower()}/{n}.toml" for n in names]
+        for path in paths:
+            self.put(path, "x", self.checkout)
+        (self.tmp / "list").write_text("".join(p + "\n" for p in paths))
+        self.put("counts", json.dumps({"ecosystems": {}, "per_ecosystem": counts or {}}), self.tmp)
+        self.put("queue", json.dumps({"entries": [{"name": n, "source": f"npm:{n}-src"} for n in names]}),
+                 self.tmp)
+        if debian:
+            files = {"linux-x86_64": [dict(ok, recipe=n, platform=DEBIAN) for n in names], **files}
         for job, content in files.items():
             text = content if isinstance(content, str) else json.dumps(content)
             self.put(f"{job}/validation-results-{job}.json", text)
         return self.run("results", "--from", self.artifact, "--list", self.tmp / "list",
-                        "--into", self.checkout)
+                        "--counts", self.tmp / "counts", "--left-out", self.tmp / "left",
+                        "--incomplete", self.tmp / "incomplete",
+                        "--queue", self.tmp / "queue", "--checkout", self.checkout)
+
+    def job(self, name):
+        return json.loads((self.checkout / f"validation-results-{name}.json").read_text())
 
     def arrived(self):
         return sorted(str(p.relative_to(self.checkout)) for p in self.checkout.rglob("*")
@@ -266,6 +280,13 @@ for desc, content in {
 
 print("batch-import.py results")
 
+sys.dont_write_bytecode = True
+spec = importlib.util.spec_from_file_location("batch_import", SCRIPT)
+batch_import = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(batch_import)
+
+DEBIAN = "linux-debian-glibc-x86_64"
+JOBS = ("linux-x86_64", "linux-arm64", "darwin-arm64", "darwin-x86_64")
 ok = {"recipe": "demo", "platform": "darwin-arm64", "status": "pass", "exit_code": 0, "attempts": 1,
       "blocked_by": []}
 bad = {"recipe": "demo", "platform": "linux-alpine-musl-arm64", "status": "fail", "exit_code": 8,
@@ -274,17 +295,107 @@ skipped = {"recipe": "demo", "platform": "darwin-x86_64", "status": "skipped"}
 
 with Case() as c:
     c.results(["demo", "Other"], {"darwin-arm64": [ok], "linux-arm64": [bad], "darwin-x86_64": [skipped]})
-    read = lambda job: json.loads((c.checkout / f"validation-results-{job}.json").read_text())
-    report(c.code == 0 and [read("darwin-arm64"), read("linux-arm64"), read("darwin-x86_64")]
+    report(c.code == 0 and [c.job("darwin-arm64"), c.job("linux-arm64"), c.job("darwin-x86_64")]
            == [[ok], [bad], [skipped]], "pass, fail and skipped arrive unchanged", c.out)
-    report(read("linux-x86_64") == [] and "no results from linux-x86_64" in c.out,
-           "a job without results counts as empty, with a warning", c.out)
-    report([(r["recipe"], r["status"]) for r in read("linux-debian-glibc-x86_64")]
-           == [("demo", "pass"), ("Other", "pass")], "each recipe has generate's own result")
+    report(c.arrived() == sorted(["recipes/d/demo.toml", "recipes/o/Other.toml"]
+                                 + [f"validation-results-{j}.json" for j in JOBS]),
+           "recipes that passed on Debian stay, and only results that were given are written", c.arrived())
+
+with Case() as c:
+    c.results(["demo"], {"darwin-arm64": [ok]})
+    report(c.code == 0 and c.job("linux-arm64") == [] and "no results from linux-arm64" in c.out,
+           "another job without results counts as empty, with a warning", c.out)
+
+
+def deb(name, **over):
+    return {**ok, "recipe": name, "platform": DEBIAN, **over}
+
+
+with Case() as c:
+    names = ["good", "bad", "slow", "stopped", "needs", "unchecked", "none"]
+    rhel = "linux-rhel-glibc-x86_64"
+    c.results(names, {
+        "linux-x86_64": [
+            deb("good"), deb("bad", status="fail", exit_code=7), deb("slow", status="fail", exit_code=124),
+            deb("stopped", status="fail", exit_code=-1),
+            deb("needs", status="fail", exit_code=8, blocked_by=["gtk+"]),
+            {"recipe": "unchecked", "platform": DEBIAN, "status": "skipped"},
+            # Results from other platforms don't change who stays, or the number of records.
+            deb("bad", platform=rhel, status="fail", exit_code=7), deb("none", platform=rhel)],
+        "darwin-arm64": [dict(ok, recipe="good"), dict(ok, recipe="bad")]},
+        counts={"npm": {"total": 9, "succeeded": 7, "failed": 1}, "pypi": {"total": 1, "succeeded": 1, "failed": 0}})
+    kept = [p for p in c.arrived() if p.startswith("recipes/")]
+    report(c.code == 0 and kept == ["recipes/g/good.toml"] and c.lines("list") == kept,
+           "only the recipe that passed on Debian stays", c.out)
+    report({r["recipe"] for j in ("linux-x86_64", "darwin-arm64") for r in c.job(j)} == {"good"},
+           "no result of another recipe stays")
+    files = list((c.checkout / "data/failures").iterdir())
+    record = json.loads(files[0].read_text())
+    got = [(f["package_id"], f["category"], f["message"], f.get("blocked_by")) for f in record["failures"]]
+    where = f"install on {DEBIAN} failed: "
+    report(len(files) == 1 and got == [
+        ("npm:bad-src", "verify_failed", where + "exit code 7", None),
+        ("npm:slow-src", "install_failed", where + "ran into the time limit", None),
+        ("npm:stopped-src", "install_failed", where + "the container was stopped", None),
+        ("npm:needs-src", "missing_dep", where + "exit code 8", ["gtk+"])],
+        "each failed install has one record, under the queue's source", got)
+    got = json.loads((c.tmp / "counts").read_text())["per_ecosystem"]
+    report(got == {"npm": {"total": 7, "succeeded": 1, "failed": 4},
+                   "pypi": {"total": 1, "succeeded": 1, "failed": 0}},
+           "the counts follow: a missing dependency isn't a failure, and no result isn't counted", got)
+    report([l.split("**")[1] for l in c.lines("left")] == names[1:], "each one left out has its line", c.lines("left"))
+    again = c.tmp / "again"
+    c.put("data/failures/" + files[0].name, files[0].read_bytes(), again)
+    c.run("records", "--from", again, "--checkout", c.tmp / "out", "--counts", c.tmp / "counts2")
+    report("::warning::" not in c.out and "Took 1 failure" in c.out,
+           "the record has the form of generate's own records", c.out)
+
+with Case() as c:
+    c.results(["one", "two"], {"linux-x86_64": [deb("one", status="fail", exit_code=6)]},
+              counts={"npm": {"total": 2, "succeeded": 2, "failed": 0}})
+    got = json.loads((c.tmp / "counts").read_text())["per_ecosystem"]
+    report(c.code == 0 and got == {"npm": {"total": 1, "succeeded": 0, "failed": 1}} and c.lines("list") == []
+           and all(c.job(j) == [] for j in JOBS), "a batch without any installed recipe still has its record", c.out)
+
+with Case() as c:
+    c.results(["one", "two"], {"linux-x86_64": [deb("one")]}, counts={"npm": {"total": 2, "succeeded": 2, "failed": 0}})
+    report(c.code == 0 and c.lines("list") == ["recipes/o/one.toml"] and "no result on" in c.out
+           and not (c.checkout / "data/failures").exists(),
+           "a recipe without a result is left out with a warning and no record", c.out)
+
+every = {job: [dict(ok, recipe=n, platform=p) for n in ("one", "two") for p in platforms]
+         for job, platforms in batch_import.RESULT_FILES.items()}
+absent = "linux-alpine-musl-x86_64"
+for desc, files, want in (
+    ("complete results leave nothing to name", every, []),
+    ("one missing install is named",
+     dict(every, **{"linux-x86_64": [r for r in every["linux-x86_64"]
+                                     if (r["recipe"], r["platform"]) != ("two", absent)]}),
+     [f"- **two**: {absent}"]),
+    ("a missing job is named for each recipe", {k: v for k, v in every.items() if k != "darwin-arm64"},
+     ["- **one**: darwin-arm64", "- **two**: darwin-arm64"]),
+    ("a skipped install is a result",
+     dict(every, **{"darwin-arm64": [{"recipe": n, "platform": "darwin-arm64", "status": "skipped"}
+                                      for n in ("one", "two")]}), []),
+):
+    with Case() as c:
+        c.results(["one", "two"], files)
+        report(c.code == 0 and c.lines("incomplete") == want, desc, c.lines("incomplete"))
+
+for desc, files in {"no file": {}, "an empty list": {"linux-x86_64": []},
+                    "only other platforms": {"linux-x86_64": [dict(ok, platform="linux-rhel-glibc-x86_64")]}}.items():
+    with Case() as c:
+        c.results(["demo"], files, debian=False)
+        report(c.code == 1 and c.arrived() == ["recipes/d/demo.toml"] and "::error::no recipe has a result" in c.out,
+               f"{desc} from Debian stops the run, and nothing is recorded", c.out)
+
+with Case() as c:
+    c.results([], {}, debian=False)
+    report(c.code == 0, "a batch without recipes needs no result", c.out)
 
 with Case() as c:
     c.results(["demo"], {"darwin-arm64": [ok, dict(ok, recipe="other")]})
-    report(c.code == 0 and json.loads((c.checkout / "validation-results-darwin-arm64.json").read_text()) == [ok]
+    report(c.code == 0 and c.job("darwin-arm64") == [ok]
            and "not a recipe of this batch" in c.out,
            "a result for a recipe that didn't arrive is left out", c.out)
 
@@ -345,11 +456,6 @@ with Case() as c:
     report(want and len(c.arrived()) == want and "::warning::" not in c.out and same,
            f"all {want} failure files fit and keep their content", c.out[:500])
 
-sys.dont_write_bytecode = True
-import importlib.util
-spec = importlib.util.spec_from_file_location("batch_import", SCRIPT)
-batch_import = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(batch_import)
 entries = json.loads((ROOT / "data/queues/priority-queue.json").read_text())["entries"]
 off = [e["source"] for e in entries if not (
     e["source"].partition(":")[0] in batch_import.ECOSYSTEMS
@@ -421,6 +527,91 @@ pasted = [(n, s.get("name"), m) for n, j in jobs.items() for s in j["steps"]
 report(not pasted, "no run block has a value pasted into it", pasted)
 report(jobs["generate"]["if"] == "needs.prepare.outputs.should_skip == 'false'",
        "generate runs only after a clear answer that no batch pull request is open")
+
+script = (WORKFLOW.parents[1] / "scripts/batch-validate.sh").read_text()
+limits = [int(re.search(name + r":-(\d+)\}", script)[1]) for name in ("RECIPE_LIMIT", "RUN_LIMIT")]
+for name in ("validate-linux-x86_64", "validate-linux-arm64"):
+    run = [s for s in jobs[name]["steps"] if "batch-validate.sh run" in s.get("run", "")]
+    # `timeout` gives the last install 30 more seconds before it kills it.
+    job = name.removeprefix("validate-")
+    families = {p.split("-")[1] for p in batch_import.RESULT_FILES[job]}
+    report(set(run[0]["run"].split()[-len(families) - 1:]) == families | {'"$RUNNER_TEMP/validation"'},
+           f"{name}: the families are the ones results are expected from", run[0]["run"])
+    report(len(run) == 1 and run[0]["continue-on-error"] is True
+           and sum(limits) + 30 < 60 * run[0]["timeout-minutes"] < 60 * jobs[name]["timeout-minutes"],
+           f"{name}: the last install ends within the step's time, and the step within the job's", limits)
+
+aggregate = [s for s in jobs["merge"]["steps"] if s.get("name", "").startswith("Aggregate results")][0]
+for desc, run_command, want in (("a recipe without every result is counted", "", ("1", [f"- **two**: {absent}"])),
+                                ("a recipe that doesn't go in isn't counted", "two\n", ("0", []))):
+    with Case() as c:
+        c.results(["one", "two"], dict(every, **{"linux-x86_64": [
+            r for r in every["linux-x86_64"] if (r["recipe"], r["platform"]) != ("two", absent)]}))
+        for name, file in (("list", "recipes.txt"), ("incomplete", "incomplete.md")):
+            shutil.copy(c.tmp / name, c.tmp / file)
+        c.put("run-command.txt", run_command, c.tmp)
+        done = subprocess.run(["bash", "-e", "-c", aggregate["run"].replace("/tmp/", f"{c.tmp}/")],
+                              cwd=c.checkout, capture_output=True, text=True, env={
+            "PATH": os.environ["PATH"], "RUNNER_TEMP": str(c.tmp), "GITHUB_ENV": str(c.tmp / "env"),
+            "GITHUB_STEP_SUMMARY": str(c.tmp / "summary")})
+        got = [l.partition("=")[2] for l in c.lines("env") if l.startswith("INCOMPLETE_COUNT=")]
+        report(done.returncode == 0 and got == [want[0]] and c.lines("incomplete.md") == want[1], desc,
+               (got, c.lines("incomplete.md"), done.stderr[-300:]))
+
+print("the merge of the pull request")
+
+step = [s for s in jobs["merge"]["steps"] if "gh pr merge" in s.get("run", "")]
+report(len(step) == 1 and WORKFLOW.read_text().count("gh pr merge") == step[0]["run"].count("gh pr merge"),
+       "one step holds every merge")
+report(wf[True]["workflow_dispatch"]["inputs"]["auto_merge"]
+       == {"description": "Merge the pull request once its checks pass", "required": False,
+           "type": "boolean", "default": False}, "a manual start doesn't merge unless that's chosen")
+expression = step[0]["env"].get("AUTO_MERGE")
+report(expression == "${{ github.event_name == 'schedule' || inputs.auto_merge }}",
+       "the hourly run or the choice turns the merge on", expression)
+
+
+def merge_step(auto_merge, excluded=0, incomplete=0, auto_works=True, checks_pass=True):
+    """Run the step with a stand-in for gh, and return what gh was asked to do."""
+    with Case() as c:
+        c.put("bin/gh", "#!/bin/bash\n"
+              'auto=; for a in "$@"; do if [ "$a" = --auto ]; then auto=" auto"; fi; done\n'
+              'echo "$1 $2$auto" >> "$CALLS"\n'
+              f'if [ -n "$auto" ]; then exit {0 if auto_works else 1}; fi\n'
+              f'if [ "$2" = checks ]; then exit {0 if checks_pass else 1}; fi\n', c.tmp).chmod(0o755)
+        done = subprocess.run(["bash", "-e", "-c", step[0]["run"]], capture_output=True, text=True, env={
+            "PATH": f"{c.tmp / 'bin'}:{os.environ['PATH']}", "CALLS": str(c.tmp / "calls"),
+            "AUTO_MERGE": auto_merge, "PR_URL": "https://example.invalid/pull/7",
+            "EXCLUDED_COUNT": str(excluded), "INCOMPLETE_COUNT": str(incomplete), "INCLUDED_COUNT": "2"})
+        return done.returncode, c.lines("calls")
+
+
+# What the expression gives for each kind of start.
+hourly, by_hand, chosen = "true", "false", "true"
+comment, auto, checks, merge = "pr comment", "pr merge auto", "pr checks", "pr merge"
+for desc, given, want in (
+    ("the hourly run turns on auto-merge", dict(auto_merge=hourly), (0, [auto])),
+    ("the hourly run merges after the checks if auto-merge isn't available",
+     dict(auto_merge=hourly, auto_works=False), (0, [auto, checks, merge])),
+    ("the hourly run doesn't merge if a check fails",
+     dict(auto_merge=hourly, auto_works=False, checks_pass=False), (1, [auto, checks, comment])),
+    ("the hourly run leaves a batch with excluded recipes to a person",
+     dict(auto_merge=hourly, excluded=1), (0, [comment])),
+    ("the hourly run leaves a batch with missing results to a person",
+     dict(auto_merge=hourly, incomplete=1), (0, [comment])),
+    ("missing results don't reach the second merge either",
+     dict(auto_merge=hourly, incomplete=1, auto_works=False), (0, [comment])),
+    ("a manual start with auto_merge leaves missing results to a person",
+     dict(auto_merge=chosen, incomplete=1), (0, [comment])),
+    ("a manual start leaves the merge to a person", dict(auto_merge=by_hand), (0, [comment])),
+    ("a manual start doesn't reach the second merge either",
+     dict(auto_merge=by_hand, auto_works=False), (0, [comment])),
+    ("a manual start with auto_merge turns on auto-merge", dict(auto_merge=chosen), (0, [auto])),
+    ("a manual start with auto_merge leaves excluded recipes to a person",
+     dict(auto_merge=chosen, excluded=1), (0, [comment])),
+):
+    got = merge_step(**given)
+    report(got == want, desc, got)
 
 print()
 print(f"batch-import: {passed} passed, {failed} failed")

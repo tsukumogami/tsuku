@@ -1,8 +1,9 @@
 package batch
 
 import (
-	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -15,14 +16,6 @@ import (
 	"unicode"
 )
 
-// installResult is the subset of tsuku install --json output that the
-// orchestrator needs for failure classification.
-type installResult struct {
-	Category       string   `json:"category"`
-	Subcategory    string   `json:"subcategory"`
-	MissingRecipes []string `json:"missing_recipes"`
-}
-
 // ExitNetwork is the tsuku CLI exit code for transient network errors.
 const ExitNetwork = 5
 
@@ -31,6 +24,9 @@ const MaxRetries = 3
 
 // MaxBackoff is the maximum backoff duration for exponential retry delays.
 const MaxBackoff = 7 * 24 * time.Hour // 7 days
+
+// createTimeout limits one run of tsuku create. Tests replace it.
+var createTimeout = 10 * time.Minute
 
 // defaultRateLimit is the sleep duration used for ecosystems not present in the
 // ecosystemRateLimits map, ensuring safe defaults for new ecosystems.
@@ -74,6 +70,10 @@ type Config struct {
 	// matching this ecosystem. Used for manual dispatch debugging.
 	FilterEcosystem string
 
+	// ExcludedRecipes holds the names of recipes the validation doesn't
+	// install. Nothing is created for them.
+	ExcludedRecipes map[string]bool
+
 	// TsukuBin overrides the tsuku binary path. If empty, "tsuku" is used
 	// from PATH.
 	TsukuBin string
@@ -88,7 +88,12 @@ type Orchestrator struct {
 	// its registry's pattern. They are skipped and stay in the queue as they are.
 	refused map[int]bool
 
-	// log receives the refusals. Nil means stderr.
+	// skipped holds the indices of entries that can't lead to a recipe: the
+	// name can't be a recipe's file name, or the recipe is excluded from
+	// validation. They stay in the queue as they are, too.
+	skipped map[int]bool
+
+	// log receives the refusals and the skips. Nil means stderr.
 	log io.Writer
 }
 
@@ -99,10 +104,13 @@ func NewOrchestrator(cfg Config, queue *UnifiedQueue) *Orchestrator {
 
 // Run processes pending entries from the unified queue. It selects eligible
 // entries across all ecosystems, invokes tsuku create for each with per-entry
-// rate limiting, and collects results. Queue entries are updated in place with
+// rate limiting, and collects results. It installs nothing: a recipe counts as
+// succeeded once it's created, and batch-generate.yml's validation jobs decide
+// whether it goes further. Queue entries are updated in place with
 // status changes, failure counts, and backoff timestamps.
 func (o *Orchestrator) Run() (*BatchResult, error) {
 	o.refuseUnfitNames()
+	o.skipEntries()
 	candidates := o.selectCandidates()
 	if len(candidates) == 0 {
 		return &BatchResult{
@@ -110,6 +118,7 @@ func (o *Orchestrator) Run() (*BatchResult, error) {
 			Ecosystems:   map[string]int{},
 			PerEcosystem: map[string]EcosystemResult{},
 			Refused:      len(o.refused),
+			Skipped:      len(o.skipped),
 		}, nil
 	}
 
@@ -167,23 +176,6 @@ func (o *Orchestrator) Run() (*BatchResult, error) {
 			continue
 		}
 
-		// Validate the generated recipe by attempting installation.
-		valResult := o.validate(bin, *pkg, recipePath)
-		if valResult.Err != nil {
-			result.Failures = append(result.Failures, valResult.Failure)
-			os.Remove(recipePath)
-			if valResult.Failure.Category == "missing_dep" || valResult.Failure.Category == "recipe_not_found" {
-				result.Blocked++
-				pkg.Status = StatusBlocked
-			} else {
-				result.Failed++
-				ecoResult.Failed++
-				o.recordFailure(idx)
-			}
-			result.PerEcosystem[eco] = ecoResult
-			continue
-		}
-
 		result.Succeeded++
 		ecoResult.Succeeded++
 		result.PerEcosystem[eco] = ecoResult
@@ -192,6 +184,7 @@ func (o *Orchestrator) Run() (*BatchResult, error) {
 	}
 
 	result.Refused = len(o.refused)
+	result.Skipped = len(o.skipped)
 	return result, nil
 }
 
@@ -210,17 +203,45 @@ func (o *Orchestrator) refuseUnfitNames() {
 	}
 }
 
+// skipEntries marks the entries waiting to be processed that can't lead to a
+// recipe, and logs one line with their number.
+func (o *Orchestrator) skipEntries() {
+	o.skipped = make(map[int]bool)
+	unfit, excluded := 0, 0
+	for i, entry := range o.queue.Entries {
+		if entry.Status != StatusPending && entry.Status != StatusFailed || o.refused[i] {
+			continue
+		}
+		switch {
+		case !IsRecipeFileName(entry.Name):
+			unfit++
+		case o.cfg.ExcludedRecipes[entry.Name]:
+			excluded++
+		default:
+			continue
+		}
+		o.skipped[i] = true
+	}
+	if len(o.skipped) > 0 {
+		fmt.Fprintf(o.logWriter(), "skipped %d entries: %d whose name can't be a recipe's file name, %d excluded from validation\n",
+			len(o.skipped), unfit, excluded)
+	}
+}
+
+func (o *Orchestrator) logWriter() io.Writer {
+	if o.log == nil {
+		return os.Stderr
+	}
+	return o.log
+}
+
 // refuse logs an entry and leaves it out of this run.
 func (o *Orchestrator) refuse(idx int, reason error) {
 	if o.refused == nil {
 		o.refused = make(map[int]bool)
 	}
 	o.refused[idx] = true
-	log := o.log
-	if log == nil {
-		log = os.Stderr
-	}
-	fmt.Fprintf(log, "refused %q: %v\n", o.queue.Entries[idx].Name, reason)
+	fmt.Fprintf(o.logWriter(), "refused %q: %v\n", o.queue.Entries[idx].Name, reason)
 }
 
 // SaveResults writes the batch result JSON, per-ecosystem failure records, and
@@ -261,8 +282,8 @@ func (o *Orchestrator) SaveResults(result *BatchResult) error {
 
 // selectCandidates returns indices into queue.Entries for entries that are
 // eligible for processing: pending/failed status, within priority limit,
-// not in a backoff window, not blocked by circuit breaker state, and not
-// refused for its name.
+// not in a backoff window, not blocked by circuit breaker state, and neither
+// refused nor skipped.
 // When Config.FilterEcosystem is set, only entries matching that ecosystem
 // are selected.
 //
@@ -286,7 +307,7 @@ func (o *Orchestrator) selectCandidates() []int {
 		if entry.Status != StatusPending && entry.Status != StatusFailed {
 			continue
 		}
-		if o.refused[i] {
+		if o.refused[i] || o.skipped[i] {
 			continue
 		}
 		eco := entry.Ecosystem()
@@ -330,7 +351,7 @@ func (o *Orchestrator) selectCandidates() []int {
 		if entry.Status != StatusPending && entry.Status != StatusFailed {
 			continue
 		}
-		if o.refused[i] {
+		if o.refused[i] || o.skipped[i] {
 			continue
 		}
 		eco := entry.Ecosystem()
@@ -431,10 +452,29 @@ func (o *Orchestrator) generate(bin string, pkg QueueEntry, recipePath string) g
 			time.Sleep(delay)
 		}
 
-		cmd := exec.Command(bin, args...)
+		ctx, cancel := context.WithTimeout(context.Background(), createTimeout)
+		cmd := exec.CommandContext(ctx, bin, args...)
+		cmd.WaitDelay = 5 * time.Second // a child may still hold the output open
 		output, err := cmd.CombinedOutput()
-		if err == nil {
+		timedOut := ctx.Err() != nil
+		cancel()
+		// ErrWaitDelay: tsuku succeeded, and only a child kept the output open.
+		if err == nil || errors.Is(err, exec.ErrWaitDelay) {
 			return generateResult{}
+		}
+
+		if timedOut {
+			os.Remove(recipePath) // it may be there already, or half written
+			lastErr = fmt.Errorf("tsuku create %s: ran into the time limit of %s", pkg.Source, createTimeout)
+			return generateResult{
+				Err: lastErr,
+				Failure: FailureRecord{
+					PackageID: pkg.Source,
+					Category:  "generation_failed",
+					Message:   lastErr.Error(),
+					Timestamp: nowFunc(),
+				},
+			}
 		}
 
 		exitCode := exitCodeFrom(err)
@@ -471,79 +511,6 @@ func (o *Orchestrator) generate(bin string, pkg QueueEntry, recipePath string) g
 			Timestamp: nowFunc(),
 		},
 	}
-}
-
-// validate runs tsuku install --recipe --json to verify the generated recipe works.
-// It uses the same retry logic as generate for transient network errors.
-// On failure, it parses the structured JSON response from --json to extract
-// the failure category and missing dependency names.
-func (o *Orchestrator) validate(bin string, pkg QueueEntry, recipePath string) generateResult {
-	args := []string{"install", "--json", "--recipe", recipePath}
-
-	var lastErr error
-	var lastStdout, lastStderr []byte
-	for attempt := 0; attempt <= MaxRetries; attempt++ {
-		if attempt > 0 {
-			delay := time.Duration(1<<uint(attempt-1)) * time.Second
-			time.Sleep(delay)
-		}
-
-		cmd := exec.Command(bin, args...)
-		var stdout, stderr bytes.Buffer
-		cmd.Stdout = &stdout
-		cmd.Stderr = &stderr
-		err := cmd.Run()
-		if err == nil {
-			return generateResult{}
-		}
-
-		lastStdout = stdout.Bytes()
-		lastStderr = stderr.Bytes()
-		exitCode := exitCodeFrom(err)
-		lastErr = fmt.Errorf("tsuku install %s: exit %d: %s", pkg.Source, exitCode, truncateOutput(lastStderr))
-
-		if exitCode != ExitNetwork {
-			category, subcategory, blockedBy := parseInstallJSON(lastStdout, exitCode)
-			return generateResult{
-				Err: lastErr,
-				Failure: FailureRecord{
-					PackageID:   pkg.Source,
-					Category:    category,
-					Subcategory: subcategory,
-					BlockedBy:   blockedBy,
-					Message:     truncateOutput(lastStderr),
-					Timestamp:   nowFunc(),
-				},
-			}
-		}
-	}
-
-	category, subcategory, blockedBy := parseInstallJSON(lastStdout, ExitNetwork)
-	return generateResult{
-		Err: lastErr,
-		Failure: FailureRecord{
-			PackageID:   pkg.Source,
-			Category:    category,
-			Subcategory: subcategory,
-			BlockedBy:   blockedBy,
-			Message:     fmt.Sprintf("failed after %d retries: %s", MaxRetries, truncateOutput(lastStderr)),
-			Timestamp:   nowFunc(),
-		},
-	}
-}
-
-// parseInstallJSON extracts the failure category, subcategory, and missing
-// recipes from the structured JSON output of tsuku install --json. The
-// pipeline category is always derived from categoryFromExitCode() rather than
-// trusting the CLI's category string, which uses a separate user-facing
-// taxonomy. If JSON parsing fails, subcategory is empty and blockedBy is nil.
-func parseInstallJSON(stdout []byte, exitCode int) (category string, subcategory string, blockedBy []string) {
-	category = categoryFromExitCode(exitCode)
-	var result installResult
-	if err := json.Unmarshal(stdout, &result); err != nil {
-		return category, "", nil
-	}
-	return category, result.Subcategory, result.MissingRecipes
 }
 
 func generateBatchID() string {

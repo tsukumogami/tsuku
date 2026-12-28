@@ -32,6 +32,11 @@ on:
         default: '3'
         type: choice
         options: ['1', '2', '3']
+      auto_merge:
+        description: 'Merge the pull request once its checks pass'
+        required: false
+        type: boolean
+        default: false
 
 env:
   BATCH_SIZE: ${{ inputs.batch_size || '10' }}
@@ -124,7 +129,7 @@ jobs:
             tsuku-darwin-amd64
           retention-days: 1
 
-  # Generates recipes and installs them once. It can only read, and hands over files.
+  # Writes recipes and installs none. It can only read, and hands over files.
   generate:
     needs: prepare
     # No answer from the look for open pull requests means nothing is generated.
@@ -190,7 +195,7 @@ jobs:
     needs: [prepare, generate]
     if: needs.generate.outputs.has_recipes == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 125
     outputs:
       results_id: ${{ steps.results.outputs.artifact-id }}
     steps:
@@ -215,117 +220,22 @@ jobs:
           python3 -I .github/scripts/batch-import.py recipes
           --from "$RUNNER_TEMP/batch-output" --list "$RUNNER_TEMP/recipes.txt"
 
+      # The step's limit is for an install that can't be stopped. The results up to there
+      # stay, and the next step reports the install that was running.
       - name: Validate on all Linux x86_64 families
+        timeout-minutes: 115
+        continue-on-error: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          RESULTS_FILE=$(mktemp)
-          RECIPE_PATHS=()
-          while IFS= read -r recipe_path; do
-            RECIPE_PATHS+=("$recipe_path")
-          done < "$RUNNER_TEMP/recipes.txt"
-          NAMES=("debian" "rhel" "arch" "suse" "alpine")
-          LIBCS=("glibc" "glibc" "glibc" "glibc" "musl")
+        run: >-
+          .github/scripts/batch-validate.sh run ./tsuku-linux-amd64 x86_64
+          "$RUNNER_TEMP/recipes.txt" "$RUNNER_TEMP/validation"
+          debian rhel arch suse alpine
 
-          # Load execution exclusions
-          EXCLUSIONS=$(jq -r '.exclusions[].recipe' testdata/golden/execution-exclusions.json 2>/dev/null || echo "")
-
-          for i in "${!NAMES[@]}"; do
-            family="${NAMES[$i]}"
-            libc="${LIBCS[$i]}"
-            platform="linux-${family}-${libc}-x86_64"
-
-            echo "=== Validating on $platform ==="
-
-            for recipe_path in "${RECIPE_PATHS[@]}"; do
-              recipe_name=$(basename "$recipe_path" .toml)
-
-              # Check if recipe is in execution exclusions
-              if echo "$EXCLUSIONS" | grep -qx "$recipe_name"; then
-                echo "SKIP: $recipe_name is in execution-exclusions.json"
-                echo '{"recipe":"'"$recipe_name"'","platform":"'"$platform"'","status":"skipped"}' >> "$RESULTS_FILE"
-                continue
-              fi
-
-              echo "--- $recipe_name on $platform ---"
-              STATUS="pass"
-              EXIT_CODE=0
-              ATTEMPTS=1
-
-              BLOCKED_BY="[]"
-              for attempt in 0 1 2; do
-                ATTEMPTS=$((attempt + 1))
-                RESULT_FILE=".result-${recipe_name}-${family}.json"
-
-                ./tsuku-linux-amd64 install --sandbox --force --recipe "$recipe_path" \
-                  --target-family "$family" \
-                  --env GITHUB_TOKEN="$GITHUB_TOKEN" \
-                  --json > "$RESULT_FILE" 2>/dev/null || true
-
-                if [ -f "$RESULT_FILE" ] && jq -e . "$RESULT_FILE" > /dev/null 2>&1; then
-                  # Show the result for logging, minus the build-log fields
-                  # this loop does not read -- they would add up to 16 KiB of
-                  # escaped output per failing recipe per family.
-                  jq 'del(.install_output, .verify_output)' "$RESULT_FILE"
-
-                  # Sandbox JSON has install_exit_code; error JSON has exit_code
-                  if jq -e '.install_exit_code' "$RESULT_FILE" > /dev/null 2>&1; then
-                    EXIT_CODE=$(jq -r '.install_exit_code' "$RESULT_FILE")
-                  elif jq -e '.exit_code' "$RESULT_FILE" > /dev/null 2>&1; then
-                    EXIT_CODE=$(jq -r '.exit_code' "$RESULT_FILE")
-                  else
-                    EXIT_CODE=1
-                  fi
-
-                  # Extract blocked_by from JSON output if exit code is 8 (missing_dep)
-                  if [ "$EXIT_CODE" = "8" ]; then
-                    BLOCKED_BY=$(jq -c '.missing_recipes // []' "$RESULT_FILE" 2>/dev/null || echo "[]")
-                  fi
-                else
-                  EXIT_CODE=1
-                fi
-
-                if [ "$EXIT_CODE" = "0" ]; then
-                  STATUS="pass"
-                  break
-                elif [ "$EXIT_CODE" = "5" ] && [ "$attempt" -lt 2 ]; then
-                  echo "Network error, retrying (attempt $((attempt+2)))..."
-                  sleep $((2 ** (attempt + 1)))
-                  continue
-                else
-                  STATUS="fail"
-                  break
-                fi
-              done
-
-              echo '{"recipe":"'"$recipe_name"'","platform":"'"$platform"'","status":"'"$STATUS"'","exit_code":'"$EXIT_CODE"',"attempts":'"$ATTEMPTS"',"blocked_by":'"$BLOCKED_BY"'}' >> "$RESULTS_FILE"
-            done
-          done
-
-          # Convert NDJSON to JSON array
-          if [ -s "$RESULTS_FILE" ]; then
-            jq -s '.' "$RESULTS_FILE" > validation-results-linux-x86_64.json
-          else
-            echo '[]' > validation-results-linux-x86_64.json
-          fi
-          RESULTS=$(cat validation-results-linux-x86_64.json)
-          rm -f "$RESULTS_FILE"
-
-          # Summary with counts
-          TOTAL=$(echo "$RESULTS" | jq length)
-          PASSED=$(echo "$RESULTS" | jq '[.[] | select(.status == "pass")] | length')
-          FAILED=$(echo "$RESULTS" | jq '[.[] | select(.status == "fail")] | length')
-          SKIPPED=$(echo "$RESULTS" | jq '[.[] | select(.status == "skipped")] | length')
-
-          echo "### Linux x86_64 Validation Results" >> "$GITHUB_STEP_SUMMARY"
-          echo "- Total: $TOTAL" >> "$GITHUB_STEP_SUMMARY"
-          echo "- Passed: $PASSED" >> "$GITHUB_STEP_SUMMARY"
-          echo "- Failed: $FAILED" >> "$GITHUB_STEP_SUMMARY"
-          echo "- Skipped: $SKIPPED" >> "$GITHUB_STEP_SUMMARY"
-          echo "" >> "$GITHUB_STEP_SUMMARY"
-          echo '```json' >> "$GITHUB_STEP_SUMMARY"
-          echo "$RESULTS" | jq . >> "$GITHUB_STEP_SUMMARY"
-          echo '```' >> "$GITHUB_STEP_SUMMARY"
+      - name: Collect the results
+        run: >-
+          .github/scripts/batch-validate.sh collect
+          "$RUNNER_TEMP/validation" validation-results-linux-x86_64.json
 
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
         id: results
@@ -338,7 +248,7 @@ jobs:
     needs: [prepare, generate]
     if: needs.generate.outputs.has_recipes == 'true'
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 120
+    timeout-minutes: 125
     outputs:
       results_id: ${{ steps.results.outputs.artifact-id }}
     steps:
@@ -364,117 +274,20 @@ jobs:
           --from "$RUNNER_TEMP/batch-output" --list "$RUNNER_TEMP/recipes.txt"
 
       - name: Validate on all Linux arm64 families
+        timeout-minutes: 115
+        continue-on-error: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          RESULTS_FILE=$(mktemp)
-          RECIPE_PATHS=()
-          while IFS= read -r recipe_path; do
-            RECIPE_PATHS+=("$recipe_path")
-          done < "$RUNNER_TEMP/recipes.txt"
-          # arch excluded -- no ARM64 container image
-          NAMES=("debian" "rhel" "suse" "alpine")
-          LIBCS=("glibc" "glibc" "glibc" "musl")
+        # arch excluded -- no ARM64 container image
+        run: >-
+          .github/scripts/batch-validate.sh run ./tsuku-linux-arm64 arm64
+          "$RUNNER_TEMP/recipes.txt" "$RUNNER_TEMP/validation"
+          debian rhel suse alpine
 
-          # Load execution exclusions
-          EXCLUSIONS=$(jq -r '.exclusions[].recipe' testdata/golden/execution-exclusions.json 2>/dev/null || echo "")
-
-          for i in "${!NAMES[@]}"; do
-            family="${NAMES[$i]}"
-            libc="${LIBCS[$i]}"
-            platform="linux-${family}-${libc}-arm64"
-
-            echo "=== Validating on $platform ==="
-
-            for recipe_path in "${RECIPE_PATHS[@]}"; do
-              recipe_name=$(basename "$recipe_path" .toml)
-
-              # Check if recipe is in execution exclusions
-              if echo "$EXCLUSIONS" | grep -qx "$recipe_name"; then
-                echo "SKIP: $recipe_name is in execution-exclusions.json"
-                echo '{"recipe":"'"$recipe_name"'","platform":"'"$platform"'","status":"skipped"}' >> "$RESULTS_FILE"
-                continue
-              fi
-
-              echo "--- $recipe_name on $platform ---"
-              STATUS="pass"
-              EXIT_CODE=0
-              ATTEMPTS=1
-
-              BLOCKED_BY="[]"
-              for attempt in 0 1 2; do
-                ATTEMPTS=$((attempt + 1))
-                RESULT_FILE=".result-${recipe_name}-${family}.json"
-
-                ./tsuku-linux-arm64 install --sandbox --force --recipe "$recipe_path" \
-                  --target-family "$family" \
-                  --env GITHUB_TOKEN="$GITHUB_TOKEN" \
-                  --json > "$RESULT_FILE" 2>/dev/null || true
-
-                if [ -f "$RESULT_FILE" ] && jq -e . "$RESULT_FILE" > /dev/null 2>&1; then
-                  # Show the result for logging, minus the build-log fields
-                  # this loop does not read -- they would add up to 16 KiB of
-                  # escaped output per failing recipe per family.
-                  jq 'del(.install_output, .verify_output)' "$RESULT_FILE"
-
-                  # Sandbox JSON has install_exit_code; error JSON has exit_code
-                  if jq -e '.install_exit_code' "$RESULT_FILE" > /dev/null 2>&1; then
-                    EXIT_CODE=$(jq -r '.install_exit_code' "$RESULT_FILE")
-                  elif jq -e '.exit_code' "$RESULT_FILE" > /dev/null 2>&1; then
-                    EXIT_CODE=$(jq -r '.exit_code' "$RESULT_FILE")
-                  else
-                    EXIT_CODE=1
-                  fi
-
-                  # Extract blocked_by from JSON output if exit code is 8 (missing_dep)
-                  if [ "$EXIT_CODE" = "8" ]; then
-                    BLOCKED_BY=$(jq -c '.missing_recipes // []' "$RESULT_FILE" 2>/dev/null || echo "[]")
-                  fi
-                else
-                  EXIT_CODE=1
-                fi
-
-                if [ "$EXIT_CODE" = "0" ]; then
-                  STATUS="pass"
-                  break
-                elif [ "$EXIT_CODE" = "5" ] && [ "$attempt" -lt 2 ]; then
-                  echo "Network error, retrying (attempt $((attempt+2)))..."
-                  sleep $((2 ** (attempt + 1)))
-                  continue
-                else
-                  STATUS="fail"
-                  break
-                fi
-              done
-
-              echo '{"recipe":"'"$recipe_name"'","platform":"'"$platform"'","status":"'"$STATUS"'","exit_code":'"$EXIT_CODE"',"attempts":'"$ATTEMPTS"',"blocked_by":'"$BLOCKED_BY"'}' >> "$RESULTS_FILE"
-            done
-          done
-
-          # Convert NDJSON to JSON array
-          if [ -s "$RESULTS_FILE" ]; then
-            jq -s '.' "$RESULTS_FILE" > validation-results-linux-arm64.json
-          else
-            echo '[]' > validation-results-linux-arm64.json
-          fi
-          RESULTS=$(cat validation-results-linux-arm64.json)
-          rm -f "$RESULTS_FILE"
-
-          # Summary with counts
-          TOTAL=$(echo "$RESULTS" | jq length)
-          PASSED=$(echo "$RESULTS" | jq '[.[] | select(.status == "pass")] | length')
-          FAILED=$(echo "$RESULTS" | jq '[.[] | select(.status == "fail")] | length')
-          SKIPPED=$(echo "$RESULTS" | jq '[.[] | select(.status == "skipped")] | length')
-
-          echo "### Linux arm64 Validation Results" >> "$GITHUB_STEP_SUMMARY"
-          echo "- Total: $TOTAL" >> "$GITHUB_STEP_SUMMARY"
-          echo "- Passed: $PASSED" >> "$GITHUB_STEP_SUMMARY"
-          echo "- Failed: $FAILED" >> "$GITHUB_STEP_SUMMARY"
-          echo "- Skipped: $SKIPPED" >> "$GITHUB_STEP_SUMMARY"
-          echo "" >> "$GITHUB_STEP_SUMMARY"
-          echo '```json' >> "$GITHUB_STEP_SUMMARY"
-          echo "$RESULTS" | jq . >> "$GITHUB_STEP_SUMMARY"
-          echo '```' >> "$GITHUB_STEP_SUMMARY"
+      - name: Collect the results
+        run: >-
+          .github/scripts/batch-validate.sh collect
+          "$RUNNER_TEMP/validation" validation-results-linux-arm64.json
 
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
         id: results
@@ -748,7 +561,9 @@ jobs:
         run: echo "MERGE_START=$(date -u +%s)" >> "$GITHUB_ENV"
 
       # Artifacts go outside the checkout, and the step after the downloads takes the files
-      # it expects from there. A validation job that uploaded no results counts as empty.
+      # it expects from there. A validation job that uploaded no results counts as empty,
+      # and its platforms as missing, so a person decides about the merge. The exception is
+      # Debian on x86_64: if no recipe has a result there, the step stops the run.
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c  # v8.0.1
         with:
           artifact-ids: ${{ needs.generate.outputs.output_id }}
@@ -785,7 +600,9 @@ jobs:
             --list "$RUNNER_TEMP/recipes.txt" --run-command-list "$RUNNER_TEMP/run-command.txt"
           "${IMPORT[@]}" records --from "$RUNNER_TEMP/batch-output" \
             --counts "$RUNNER_TEMP/batch-results.json"
-          "${IMPORT[@]}" results --from "$RUNNER_TEMP/results" --list "$RUNNER_TEMP/recipes.txt"
+          "${IMPORT[@]}" results --from "$RUNNER_TEMP/results" --list "$RUNNER_TEMP/recipes.txt" \
+            --counts "$RUNNER_TEMP/batch-results.json" --left-out "$RUNNER_TEMP/left-out.md" \
+            --incomplete "$RUNNER_TEMP/incomplete.md"
 
       - name: Aggregate results and write constraints
         run: |
@@ -795,7 +612,6 @@ jobs:
             validation-results-linux-arm64.json \
             validation-results-darwin-arm64.json \
             validation-results-darwin-x86_64.json \
-            validation-results-linux-debian-glibc-x86_64.json \
             > all-results.json
 
           echo "### Aggregated Results" >> "$GITHUB_STEP_SUMMARY"
@@ -884,6 +700,17 @@ jobs:
             INCLUDED_RECIPES="$INCLUDED_RECIPES $recipe"
           done
 
+          # Recipes that go in without a result from every platform.
+          INCOMPLETE_COUNT=0
+          INCOMPLETE_LOG=""
+          for recipe in $INCLUDED_RECIPES; do
+            if LINE=$(grep -F -- "- **${recipe}**: " "$RUNNER_TEMP/incomplete.md"); then
+              INCOMPLETE_COUNT=$((INCOMPLETE_COUNT + 1))
+              INCOMPLETE_LOG="${INCOMPLETE_LOG}${LINE}"$'\n'
+            fi
+          done
+          printf '%s' "$INCOMPLETE_LOG" > "$RUNNER_TEMP/incomplete.md"
+
           # Summary table for step summary
           echo "" >> "$GITHUB_STEP_SUMMARY"
           echo "| Recipe | Passed | Failed | Skipped | Constraints |" >> "$GITHUB_STEP_SUMMARY"
@@ -905,6 +732,7 @@ jobs:
           echo "INCLUDED_COUNT=$INCLUDED_COUNT" >> "$GITHUB_ENV"
           echo "CONSTRAINED_COUNT=$CONSTRAINED_COUNT" >> "$GITHUB_ENV"
           echo "EXCLUDED_COUNT=$EXCLUDED_COUNT" >> "$GITHUB_ENV"
+          echo "INCOMPLETE_COUNT=$INCOMPLETE_COUNT" >> "$GITHUB_ENV"
           echo "INCLUDED_RECIPES=${INCLUDED_RECIPES# }" >> "$GITHUB_ENV"
           echo "EXCLUDED_RECIPES=${EXCLUDED_RECIPES# }" >> "$GITHUB_ENV"
 
@@ -1113,7 +941,7 @@ jobs:
               echo "Batch recipe generation: ${INCLUDED_COUNT} recipes included, ${EXCLUDED_COUNT} excluded."
             fi
             echo ""
-            echo "Validated across 11 platform environments (5 Linux x86_64 families, 4 Linux arm64 families, 2 macOS)."
+            echo "Validation covers 11 platform environments (5 Linux x86_64 families, 4 Linux arm64 families, 2 macOS)."
             if [ "$CONSTRAINED_COUNT" -gt 0 ]; then
               echo ""
               echo "## Platform Constraints"
@@ -1126,6 +954,22 @@ jobs:
               echo "## Excluded Recipes"
               echo ""
               cat /tmp/excluded-log.md 2>/dev/null || true
+            fi
+            if [ -s "$RUNNER_TEMP/left-out.md" ]; then
+              echo ""
+              echo "## Not Installed"
+              echo ""
+              echo "These recipes were created but didn't pass on linux-debian-glibc-x86_64 or have no result there, so they aren't in this pull request:"
+              echo ""
+              cat "$RUNNER_TEMP/left-out.md"
+            fi
+            if [ "$INCOMPLETE_COUNT" -gt 0 ]; then
+              echo ""
+              echo "## Missing Results"
+              echo ""
+              echo "These recipes are in this pull request, but have no result on the platforms named here:"
+              echo ""
+              cat "$RUNNER_TEMP/incomplete.md"
             fi
             echo ""
             echo "---"
@@ -1159,7 +1003,13 @@ jobs:
         if: steps.check.outputs.changes == 'true'
         run: |
           PR_NUMBER=$(echo "$PR_URL" | grep -o '[0-9]*$')
-          if [ "$EXCLUDED_COUNT" -eq 0 ]; then
+          if [ "$AUTO_MERGE" != "true" ]; then
+            echo "Started by hand without auto_merge — leaving the merge to a person"
+            gh pr comment "$PR_NUMBER" --body "Auto-merge was not enabled because this batch was started by hand without it. Please review and merge manually."
+          elif [ "$INCOMPLETE_COUNT" != 0 ]; then
+            echo "$INCOMPLETE_COUNT recipe(s) lack a result from some platform — leaving the merge to a person"
+            gh pr comment "$PR_NUMBER" --body "Auto-merge was not enabled because ${INCOMPLETE_COUNT} recipe(s) have no result on one or more platforms. Please review the missing results and merge manually."
+          elif [ "$EXCLUDED_COUNT" -eq 0 ]; then
             echo "All recipes passed validation — enabling auto-merge"
             MERGE_ARGS=(--squash
               --subject "feat(recipes): add batch recipes (${INCLUDED_COUNT} recipes)"
@@ -1180,4 +1030,5 @@ jobs:
             gh pr comment "$PR_NUMBER" --body "Auto-merge was not enabled because ${EXCLUDED_COUNT} recipe(s) were excluded during validation. Please review the excluded recipes and merge manually."
           fi
         env:
+          AUTO_MERGE: ${{ github.event_name == 'schedule' || inputs.auto_merge }}
           GH_TOKEN: ${{ steps.app-token.outputs.token }}

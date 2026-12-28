@@ -2,7 +2,9 @@ package toolchain
 
 import (
 	"fmt"
+	"maps"
 	"os/exec"
+	"slices"
 )
 
 // Info contains information about a toolchain required for an ecosystem
@@ -78,4 +80,9 @@ func CheckAvailable(ecosystem string) error {
 // IsAvailable returns true if the toolchain for an ecosystem is available in PATH
 func IsAvailable(ecosystem string) bool {
 	return CheckAvailable(ecosystem) == nil
+}
+
+// Ecosystems returns the names of the ecosystems that need a toolchain, sorted.
+func Ecosystems() []string {
+	return slices.Sorted(maps.Keys(ecosystemToolchains))
 }

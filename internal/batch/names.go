@@ -37,6 +37,16 @@ var locationPatterns = map[string]*regexp.Regexp{
 	"go":     regexp.MustCompile(`^[A-Za-z][A-Za-z0-9.-]*(/[A-Za-z0-9_][A-Za-z0-9._~-]*)+$`),
 }
 
+// recipeFileName is the pattern for a recipe's file name without its ending.
+// It's the same as NAME in .github/scripts/batch-import.py.
+var recipeFileName = regexp.MustCompile(`^(?:[A-Za-z0-9][A-Za-z0-9._+@-]{0,127})$`)
+
+// IsRecipeFileName reports whether a recipe of this name can have a file in
+// the registry. A name with a slash can't, such as an npm name with a scope.
+func IsRecipeFileName(name string) bool {
+	return recipeFileName.MatchString(name) && !strings.Contains(name, "..")
+}
+
 // ecosystemPattern is the part of a source before the colon.
 var ecosystemPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_.-]*$`)
 
