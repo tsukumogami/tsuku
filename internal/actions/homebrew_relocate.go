@@ -834,7 +834,7 @@ type chainEntry struct {
 //     (non-empty and not the unresolved sentinel "latest"). This preserves
 //     the resolved version when the dep was carried through the runtime
 //     graph by the executor.
-//  2. Glob ctx.LibsDir/<name>-* and pick the highest installed version.
+//  2. Look the library up in ctx.LibsDir and pick the highest installed version.
 //     Used when Runtime[name] is empty (auto-included deps that arrived as
 //     transitive runtime deps under another name) or the unresolved
 //     sentinel "latest" (declared deps where the executor hadn't pinned a
@@ -858,19 +858,8 @@ func resolveRuntimeDepVersion(ctx *ExecutionContext, name string) (string, bool)
 	if ctx.LibsDir == "" {
 		return "", false
 	}
-	matches, _ := filepath.Glob(filepath.Join(ctx.LibsDir, name+"-*"))
-	if len(matches) == 0 {
-		return "", false
-	}
-	versions := make([]string, 0, len(matches))
-	for _, m := range matches {
-		v := strings.TrimPrefix(filepath.Base(m), name+"-")
-		if v == "" {
-			continue
-		}
-		versions = append(versions, v)
-	}
-	if len(versions) == 0 {
+	versions, err := installedLibraryVersions(ctx.LibsDir, name)
+	if err != nil || len(versions) == 0 {
 		return "", false
 	}
 	sorted := version.SortVersionsDescending(versions)

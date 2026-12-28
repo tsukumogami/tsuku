@@ -250,10 +250,10 @@ func swapIntoPlace(staging, dst string) error {
 //
 // It sits in the same parent as the final library directory so os.Rename stays
 // within one filesystem, and it is dot-prefixed so directory scans of
-// $TSUKU_HOME/libs can skip it. Four scans read that directory: ListLibraries
+// $TSUKU_HOME/libs can skip it. Three scans read that directory: ListLibraries
 // and collectLibraryPaths skip dot-prefixed entries explicitly, while
-// GetInstalledLibraryVersion and actions.discoverLibraryVersion match on a
-// "<name>-" prefix a dot-prefixed entry cannot satisfy.
+// InstalledLibraryVersions matches on a "<name>-" prefix a dot-prefixed entry
+// cannot satisfy.
 func (m *Manager) libStagingDir(name, version string) string {
 	return filepath.Join(m.config.LibsDir, fmt.Sprintf(".%s-%s.staging", name, version))
 }
@@ -268,28 +268,80 @@ func (m *Manager) IsLibraryInstalled(name, version string) bool {
 	return info.IsDir()
 }
 
-// GetInstalledLibraryVersion returns the installed version of a library if present
-// For Phase 1, we only support exact version matching
-// Returns empty string if not installed
+// GetInstalledLibraryVersion returns the version of a library that is
+// installed, or an empty string if there is none. With several versions it
+// returns the first one in the order of the folder names.
 func (m *Manager) GetInstalledLibraryVersion(name string) string {
-	// Check libs directory for any version of this library
-	libsDir := m.config.LibsDir
-	entries, err := os.ReadDir(libsDir)
-	if err != nil {
+	versions, err := InstalledLibraryVersions(m.config.LibsDir, m.state, name)
+	if err != nil || len(versions) == 0 {
 		return ""
 	}
+	return versions[0]
+}
 
-	prefix := name + "-"
-	for _, entry := range entries {
-		if entry.IsDir() && len(entry.Name()) > len(prefix) {
-			if entry.Name()[:len(prefix)] == prefix {
-				// Extract version from directory name
-				return entry.Name()[len(prefix):]
+// InstalledLibraryVersions returns the versions of a library that have a folder
+// in libsDir, in the order of the folder names. It returns the error of reading
+// libsDir.
+//
+// A folder is called <name>-<version>, and that can't be taken apart again:
+// zlib-ng-compat-2.3.2 is version 2.3.2 of zlib-ng-compat, but it also begins
+// with "zlib-". So the state decides:
+//
+//   - If it records versions of this library that have a folder, those are the
+//     answer.
+//   - Otherwise every folder that begins with the name counts, except one that
+//     the state records for a library with a longer name. This keeps a library
+//     that was installed before the state recorded it.
+//
+// Older versions of tsuku could record such a folder for the library with the
+// shorter name as well. If two records claim a folder, the longer name wins.
+//
+// So a folder that begins with another library's name and has no record at all
+// is still taken for this library. Without a readable state the folder names are
+// all there is.
+func InstalledLibraryVersions(libsDir string, sm *StateManager, name string) ([]string, error) {
+	entries, err := os.ReadDir(libsDir)
+	if err != nil {
+		return nil, err
+	}
+
+	recordedFor := make(map[string]string) // folder name -> library
+	if state, err := sm.Load(); err == nil {
+		for lib, versions := range state.Libs {
+			for version := range versions {
+				if folder := lib + "-" + version; len(lib) > len(recordedFor[folder]) {
+					recordedFor[folder] = lib
+				}
 			}
 		}
 	}
 
-	return ""
+	var recorded, unrecorded []string
+	for _, entry := range entries {
+		version, ok := strings.CutPrefix(entry.Name(), name+"-")
+		if !ok || version == "" || !entry.IsDir() {
+			continue
+		}
+		switch owner := recordedFor[entry.Name()]; {
+		case owner == name:
+			recorded = append(recorded, version)
+		case len(owner) < len(name):
+			unrecorded = append(unrecorded, version)
+		}
+	}
+	if len(recorded) > 0 {
+		return recorded, nil
+	}
+	return unrecorded, nil
+}
+
+// EnsureLibraryRecorded records a library version whose folder is there, unless
+// the state has it already.
+func (m *Manager) EnsureLibraryRecorded(name, version string) error {
+	if !m.IsLibraryInstalled(name, version) {
+		return nil
+	}
+	return m.state.UpdateLibrary(name, version, func(*LibraryVersionState) {})
 }
 
 // AddLibraryUsedBy adds a tool to the used_by list for an installed library

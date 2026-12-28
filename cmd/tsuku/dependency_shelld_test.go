@@ -674,6 +674,9 @@ func TestDependencyShellD_LibraryDependencyWarns(t *testing.T) {
 // ordinary case and must stay silent.
 func TestDependencyShellD_QuietLibraryDependency(t *testing.T) {
 	h := newDepHarness(t)
+	if err := os.MkdirAll(h.cfg.LibDir("qalib", "1.2.3"), 0755); err != nil {
+		t.Fatal(err)
+	}
 
 	recordDependencyInstalls(h.cfg, h.mgr, depParentTool, []executor.DependencyInstall{{
 		Tool:       "qalib",
@@ -682,4 +685,9 @@ func TestDependencyShellD_QuietLibraryDependency(t *testing.T) {
 	}}, func(format string, args ...interface{}) {
 		t.Errorf("unexpected warning: "+format, args...)
 	})
+
+	// The state has to say whose folder this is.
+	if ls, err := h.mgr.GetState().GetLibraryState("qalib", "1.2.3"); err != nil || ls == nil {
+		t.Errorf("the library wasn't recorded: %v, %v", ls, err)
+	}
 }
