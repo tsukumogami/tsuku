@@ -117,7 +117,7 @@ may re-apply the update on the next cycle; pin with `tsuku install <tool>@<versi
 to make it stick. Neither command downloads anything: the target version has to be
 installed already.
 
-**Install output**: In a terminal, `tsuku install` shows a single in-place status line that updates throughout the full install — including dependency resolution, action execution, and verification — then replaces with a permanent success line when done. In CI or piped output (non-TTY), it prints one line when a tool starts installing, one line per verification step, and one line on completion. A binary tool with one dependency produces 4 permanent lines; tools with no dependencies produce 3. Errors, retries, and command output also appear as permanent lines. `--quiet` suppresses all non-error output in both modes.
+**Install output**: In a terminal, `tsuku install` shows a single in-place status line that updates throughout the full install — including dependency resolution, action execution, and verification — then replaces with a permanent success line when done. In CI or piped output (non-TTY), it prints one line when a tool starts installing, one line per verification step, and one line on completion. A binary tool with one dependency produces 4 permanent lines; tools with no dependencies produce 3. Errors, retries, and command output also appear as permanent lines. `--quiet` hides only part of the normal output: the progress and result lines above still appear.
 
 ### Discover
 

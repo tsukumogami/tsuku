@@ -137,6 +137,26 @@ interface UpdateOutcomeTelemetryEvent {
   schema_version: string;
 }
 
+// The store keeps only text that looks like a tool name or a version. Any other
+// text is stored as REMOVED, which can't be a recipe's name.
+const REMOVED = "(removed)";
+const MAX_KEPT_LENGTH = 64;
+const NAME_PATTERN = /^[A-Za-z0-9._-]+$/;
+// Also a constraint, such as "@LTS" or ">=1.0", and build data ("1.2.3+4").
+const VERSION_PATTERN = /^@?[<>=~^]{0,2}[A-Za-z0-9._-]+(\+[A-Za-z0-9._-]+)?$/;
+
+function keepText(value: unknown, pattern: RegExp): string {
+  if (typeof value !== "string" || value === "") return "";
+  return value.length <= MAX_KEPT_LENGTH && pattern.test(value) ? value : REMOVED;
+}
+
+const keepName = (value: unknown): string => keepText(value, NAME_PATTERN);
+const keepVersion = (value: unknown): string => keepText(value, VERSION_PATTERN);
+
+function keepNumber(value: unknown): string {
+  return typeof value === "number" || typeof value === "boolean" ? String(value) : "";
+}
+
 function validateEvent(event: TelemetryEvent): string | null {
   const { action } = event;
 
@@ -487,6 +507,14 @@ interface DiscoveryStatsResponse {
   error_rate: number;
 }
 
+// The public statistics list only names. Their totals count every event.
+function rowsWithName(rows: AnalyticsRow[], column: string): AnalyticsRow[] {
+  return rows.filter((row) => {
+    const text = String(row[column]);
+    return text.length <= MAX_KEPT_LENGTH && NAME_PATTERN.test(text);
+  });
+}
+
 async function getStats(env: Env): Promise<StatsResponse> {
   // Query for total installs and recipe breakdown
   // Analytics Engine uses 1-indexed blobs: blob1=action, blob2=recipe, blob6=os, blob7=arch
@@ -530,7 +558,7 @@ async function getStats(env: Env): Promise<StatsResponse> {
   );
 
   // Transform recipe data
-  const recipes = recipeData.map((row) => ({
+  const recipes = rowsWithName(recipeData, "recipe").map((row) => ({
     name: String(row.recipe),
     installs: Number(row.installs) || 0,
     updates: Number(row.updates) || 0,
@@ -538,7 +566,7 @@ async function getStats(env: Env): Promise<StatsResponse> {
 
   // Transform OS data
   const byOs: Record<string, number> = {};
-  for (const row of osData) {
+  for (const row of rowsWithName(osData, "os")) {
     const os = String(row.os);
     if (os && os !== "unknown") {
       byOs[os] = Number(row.count) || 0;
@@ -547,7 +575,7 @@ async function getStats(env: Env): Promise<StatsResponse> {
 
   // Transform arch data
   const byArch: Record<string, number> = {};
-  for (const row of archData) {
+  for (const row of rowsWithName(archData, "arch")) {
     const arch = String(row.arch);
     if (arch && arch !== "unknown") {
       byArch[arch] = Number(row.count) || 0;
@@ -627,7 +655,7 @@ async function getDiscoveryStats(env: Env): Promise<DiscoveryStatsResponse> {
   }
 
   // Transform not-found data
-  const topNotFound = notFoundData.map((row) => ({
+  const topNotFound = rowsWithName(notFoundData, "tool_name").map((row) => ({
     name: String(row.tool_name),
     count: Number(row.count) || 0,
   }));
@@ -742,12 +770,12 @@ async function getUpdateStats(env: Env): Promise<UpdateStatsResponse> {
     else if (trigger === "manual") manual = count;
   }
 
-  const byErrorType = errorTypeData.map((row) => ({
+  const byErrorType = rowsWithName(errorTypeData, "error_type").map((row) => ({
     type: String(row.error_type),
     count: Number(row.count) || 0,
   }));
 
-  const topFailing = failingData.map((row) => ({
+  const topFailing = rowsWithName(failingData, "recipe").map((row) => ({
     name: String(row.recipe),
     failures: Number(row.failures) || 0,
     total: Number(row.total) || 0,
@@ -822,20 +850,20 @@ export default {
           env.ANALYTICS.writeDataPoint({
             blobs: [
               llmEvent.action, // blob0: action
-              llmEvent.provider || "", // blob1: provider
-              llmEvent.tool_name || "", // blob2: tool_name
-              llmEvent.repo || "", // blob3: repo
-              llmEvent.success !== undefined ? String(llmEvent.success) : "", // blob4: success
-              llmEvent.duration_ms !== undefined ? String(llmEvent.duration_ms) : "", // blob5: duration_ms
-              llmEvent.attempts !== undefined ? String(llmEvent.attempts) : "", // blob6: attempts
-              llmEvent.attempt_number !== undefined ? String(llmEvent.attempt_number) : "", // blob7: attempt_number
-              llmEvent.error_category || "", // blob8: error_category
-              llmEvent.passed !== undefined ? String(llmEvent.passed) : "", // blob9: passed
-              llmEvent.reason || "", // blob10: reason
-              llmEvent.failures !== undefined ? String(llmEvent.failures) : "", // blob11: failures
-              llmEvent.os || "", // blob12: os
-              llmEvent.arch || "", // blob13: arch
-              llmEvent.tsuku_version || "", // blob14: tsuku_version
+              keepName(llmEvent.provider), // blob1: provider
+              keepName(llmEvent.tool_name), // blob2: tool_name
+              keepName(llmEvent.repo), // blob3: repo
+              keepNumber(llmEvent.success), // blob4: success
+              keepNumber(llmEvent.duration_ms), // blob5: duration_ms
+              keepNumber(llmEvent.attempts), // blob6: attempts
+              keepNumber(llmEvent.attempt_number), // blob7: attempt_number
+              keepName(llmEvent.error_category), // blob8: error_category
+              keepNumber(llmEvent.passed), // blob9: passed
+              keepName(llmEvent.reason), // blob10: reason
+              keepNumber(llmEvent.failures), // blob11: failures
+              keepName(llmEvent.os), // blob12: os
+              keepName(llmEvent.arch), // blob13: arch
+              keepVersion(llmEvent.tsuku_version), // blob14: tsuku_version
               LLM_SCHEMA_VERSION, // blob15: schema_version
             ],
             indexes: [llmEvent.action],
@@ -883,19 +911,19 @@ export default {
           env.ANALYTICS.writeDataPoint({
             blobs: [
               discoveryEvent.action, // blob0: action
-              discoveryEvent.tool_name || "", // blob1: tool_name
-              discoveryEvent.confidence || "", // blob2: confidence
-              discoveryEvent.builder || "", // blob3: builder
-              discoveryEvent.source || "", // blob4: source
-              discoveryEvent.match_count !== undefined ? String(discoveryEvent.match_count) : "", // blob5: match_count
-              discoveryEvent.error_category || "", // blob6: error_category
-              discoveryEvent.duration_ms !== undefined ? String(discoveryEvent.duration_ms) : "", // blob7: duration_ms
-              discoveryEvent.os || "", // blob8: os
-              discoveryEvent.arch || "", // blob9: arch
-              discoveryEvent.tsuku_version || "", // blob10: tsuku_version
+              keepName(discoveryEvent.tool_name), // blob1: tool_name
+              keepName(discoveryEvent.confidence), // blob2: confidence
+              keepName(discoveryEvent.builder), // blob3: builder
+              keepName(discoveryEvent.source), // blob4: source
+              keepNumber(discoveryEvent.match_count), // blob5: match_count
+              keepName(discoveryEvent.error_category), // blob6: error_category
+              keepNumber(discoveryEvent.duration_ms), // blob7: duration_ms
+              keepName(discoveryEvent.os), // blob8: os
+              keepName(discoveryEvent.arch), // blob9: arch
+              keepVersion(discoveryEvent.tsuku_version), // blob10: tsuku_version
               DISCOVERY_SCHEMA_VERSION, // blob11: schema_version
             ],
-            indexes: [discoveryEvent.tool_name || ""],
+            indexes: [keepName(discoveryEvent.tool_name)],
           });
 
           return new Response("ok", { status: 200, headers: corsHeaders });
@@ -934,17 +962,17 @@ export default {
           env.ANALYTICS.writeDataPoint({
             blobs: [
               outcomeEvent.action,           // blob0: action
-              outcomeEvent.recipe,           // blob1: recipe
-              outcomeEvent.version_previous, // blob2: version_previous
-              outcomeEvent.version_target,   // blob3: version_target
-              outcomeEvent.trigger,          // blob4: trigger
-              outcomeEvent.error_type,       // blob5: error_type
-              outcomeEvent.os,               // blob6: os
-              outcomeEvent.arch,             // blob7: arch
-              outcomeEvent.tsuku_version,    // blob8: tsuku_version
+              keepName(outcomeEvent.recipe), // blob1: recipe
+              keepVersion(outcomeEvent.version_previous), // blob2: version_previous
+              keepVersion(outcomeEvent.version_target), // blob3: version_target
+              keepName(outcomeEvent.trigger), // blob4: trigger
+              keepName(outcomeEvent.error_type), // blob5: error_type
+              keepName(outcomeEvent.os), // blob6: os
+              keepName(outcomeEvent.arch), // blob7: arch
+              keepVersion(outcomeEvent.tsuku_version), // blob8: tsuku_version
               UPDATE_OUTCOME_SCHEMA_VERSION, // blob9: schema_version
             ],
-            indexes: [outcomeEvent.recipe],
+            indexes: [keepName(outcomeEvent.recipe)],
           });
 
           return new Response("ok", { status: 200, headers: corsHeaders });
@@ -994,7 +1022,7 @@ export default {
         const action = event.action as ActionType;
 
         // Build 13-element blob array per schema
-        const recipe = typeof event.recipe === "string" ? event.recipe : "";
+        const recipe = keepName(event.recipe);
         const index =
           action === "install" || action === "update" || action === "remove"
             ? recipe
@@ -1004,24 +1032,16 @@ export default {
           blobs: [
             action, // blob0: action
             recipe, // blob1: recipe
-            typeof event.version_constraint === "string"
-              ? event.version_constraint
-              : "", // blob2
-            typeof event.version_resolved === "string"
-              ? event.version_resolved
-              : "", // blob3
-            typeof event.version_previous === "string"
-              ? event.version_previous
-              : "", // blob4
-            typeof event.os === "string" ? event.os : "", // blob5
-            typeof event.arch === "string" ? event.arch : "", // blob6
-            typeof event.tsuku_version === "string" ? event.tsuku_version : "", // blob7
-            typeof event.is_dependency === "boolean"
-              ? String(event.is_dependency)
-              : "", // blob8
-            typeof event.command === "string" ? event.command : "", // blob9
-            typeof event.flags === "string" ? event.flags : "", // blob10
-            typeof event.template === "string" ? event.template : "", // blob11
+            keepVersion(event.version_constraint), // blob2
+            keepVersion(event.version_resolved), // blob3
+            keepVersion(event.version_previous), // blob4
+            keepName(event.os), // blob5
+            keepName(event.arch), // blob6
+            keepVersion(event.tsuku_version), // blob7
+            keepNumber(event.is_dependency), // blob8
+            keepName(event.command), // blob9
+            keepName(event.flags), // blob10
+            keepName(event.template), // blob11
             SCHEMA_VERSION, // blob12
           ],
           indexes: [index],

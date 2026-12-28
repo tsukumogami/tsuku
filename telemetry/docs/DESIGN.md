@@ -64,6 +64,15 @@ All events use a consistent blob ordering for Analytics Engine storage:
 | 11 | template | Template name | For create action, else `""` |
 | 12 | schema_version | Schema version | `"1"` |
 
+### Kept Values
+
+The backend keeps only values that look like a tool name or a version, whatever
+field they arrive in. A name holds letters, digits, `.`, `_` and `-`. A version
+can also hold one `+`, and can start with `@`, a comparison or both (`"@LTS"`,
+`">=1.0"`). Neither is longer than 64 characters. Any other text, an
+`owner/repo` included, is stored as `"(removed)"`, and the public statistics
+don't list it. A value of the wrong type is stored as `""`.
+
 ### Index
 
 - For `install`, `update`, `remove`: Index is the recipe name
