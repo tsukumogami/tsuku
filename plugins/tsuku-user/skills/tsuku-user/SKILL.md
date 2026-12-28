@@ -407,7 +407,7 @@ When a command fails, the exit code tells you what went wrong:
 | 10 | The project declares more than one recipe providing the command (`tsuku run`), or a name that can't be narrowed to one recipe |
 | 11 | Binary index not built — run `tsuku update-registry` |
 | 12 | `confirm` mode requires a terminal (`tsuku run`) |
-| 13 | User declined the install |
+| 13 | User declined the install, or canceled the preview of a generated recipe |
 | 14 | Forbidden: running as root, or a `.tsuku.toml` discovery refused |
 | 15 | Partial failure (some tools failed in batch install) |
 | 16 | A project-named recipe source needs your approval; its tools were skipped and nothing was written |
@@ -416,7 +416,10 @@ When a command fails, the exit code tells you what went wrong:
 
 Codes 10 through 14 come from `tsuku run` and so from the command-not-found
 hook and from shims — see the section above for what each one means in
-practice. Code 16 comes from `tsuku install` with no arguments, and it is the
+practice. Code 13 also comes from `tsuku install`, when somebody declines the
+install or cancels the recipe preview. That tool isn't installed then; tools
+named before it in the same command stay installed.
+Code 16 comes from `tsuku install` with no arguments, and it is the
 one worth scripting against rather than retrying: a retry cannot supply an
 approval nobody gave. It outranks the install-failure codes, so a run that both
 skips a source and fails an unrelated tool returns 16 and you meet the failure

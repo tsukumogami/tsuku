@@ -495,8 +495,13 @@ func checkExistingRecipe(l *recipe.Loader, toolName string) (string, bool) {
 }
 
 func runCreate(cmd *cobra.Command, args []string) {
-	toolName := args[0]
+	createRecipe(args[0])
+}
 
+// createRecipe generates the recipe for toolName from the create flags. It
+// returns false when the preview was canceled, and then no recipe was written.
+// Any other failure ends the program.
+func createRecipe(toolName string) bool {
 	// Check whether a different recipe already covers this tool name via
 	// its satisfies metadata. Only block when the canonical name differs
 	// (e.g., "openssl@3" -> "openssl"). Exact name matches are allowed
@@ -819,14 +824,17 @@ func runCreate(cmd *cobra.Command, args []string) {
 	// For LLM builders, show preview and prompt for approval (unless --yes)
 	if builder.RequiresLLM() && !createAutoApprove {
 		fmt.Println() // Blank line after "Creating recipe..." message
-		approved, err := previewRecipe(result.Recipe, result)
+		approved, err := previewRecipe(globalCtx, result.Recipe, result)
+		if errors.Is(err, context.Canceled) {
+			exitWithCode(ExitCancelled)
+		}
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "Error reading input: %v\n", err)
 			exitWithCode(ExitGeneral)
 		}
 		if !approved {
 			printInfo("Canceled.")
-			return
+			return false
 		}
 	} else {
 		// For ecosystem builders or when --yes is used, show warnings (printed to stderr)
@@ -879,6 +887,7 @@ func runCreate(cmd *cobra.Command, args []string) {
 	printInfo()
 	printInfo("To install, run:")
 	printInfof("  tsuku install %s\n", toolName)
+	return true
 }
 
 // matchesRecipeFile reports whether the file at path, the place of a recipe
@@ -916,8 +925,9 @@ func matchesRecipeFile(r *recipe.Recipe, path, toolName string) (bool, error) {
 }
 
 // previewRecipe displays a recipe summary and prompts for user action.
-// Returns true if the user approves installation, false if canceled.
-func previewRecipe(r *recipe.Recipe, result *builders.BuildResult) (bool, error) {
+// Returns true if the user approves installation, false if canceled, and
+// ctx's error when ctx ends before the answer.
+func previewRecipe(ctx context.Context, r *recipe.Recipe, result *builders.BuildResult) (bool, error) {
 	fmt.Printf("Generated recipe for %s:\n\n", r.Metadata.Name)
 
 	// Show downloads
@@ -969,17 +979,22 @@ func previewRecipe(r *recipe.Recipe, result *builders.BuildResult) (bool, error)
 	}
 	fmt.Println()
 
-	return promptForApproval(r)
+	return promptForApproval(ctx, r)
 }
 
 // promptForApproval handles the interactive prompt loop.
-// Returns true if user chooses to install, false if canceled.
-func promptForApproval(r *recipe.Recipe) (bool, error) {
+// Returns true if user chooses to install, false if canceled, and ctx's error
+// when ctx ends before the answer. The caller has to exit then: a goroutine may
+// still be waiting for a line of stdin, and would take it from a later prompt.
+func promptForApproval(ctx context.Context, r *recipe.Recipe) (bool, error) {
 	reader := bufio.NewReader(os.Stdin)
 
 	for {
+		if err := ctx.Err(); err != nil {
+			return false, err
+		}
 		fmt.Print("[v]iew full recipe, [i]nstall, [c]ancel? ")
-		input, err := reader.ReadString('\n')
+		input, err := readLine(ctx, reader)
 		if err != nil {
 			return false, err
 		}
@@ -999,11 +1014,34 @@ func promptForApproval(r *recipe.Recipe) (bool, error) {
 			}
 		case "i", "install":
 			return true, nil
-		case "c", "cancel", "":
+		case "c", "cancel", "n", "no", "":
 			return false, nil
 		default:
 			fmt.Println("Invalid input. Please enter 'v', 'i', or 'c'.")
 		}
+	}
+}
+
+// readLine reads one line, and returns early with ctx's error when ctx ends.
+func readLine(ctx context.Context, reader *bufio.Reader) (string, error) {
+	type answer struct {
+		line string
+		err  error
+	}
+	answers := make(chan answer, 1)
+	go func() {
+		line, err := reader.ReadString('\n')
+		answers <- answer{line, err}
+	}()
+	select {
+	case <-ctx.Done():
+		return "", ctx.Err()
+	case a := <-answers:
+		// Both can be ready, and an interrupt counts more than an answer.
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
+		return a.line, a.err
 	}
 }
 

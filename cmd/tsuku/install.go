@@ -197,9 +197,9 @@ Exit codes for project install:
 			createForce = true // skip the duplicate check
 			createKeepExisting = !installForce
 
-			runCreate(nil, []string{toolName})
-			// runCreate calls exitWithCode on failure. It also returns when the
-			// preview is canceled.
+			if !createRecipe(toolName) {
+				exitWithCode(ExitUserDeclined)
+			}
 
 			// Now install the generated recipe.
 			telemetryClient := telemetry.NewClient()
@@ -764,8 +764,9 @@ func tryDiscoveryFallback(toolName string) *discover.DiscoveryResult {
 	createDeterministicOnly = installDeterministicOnly
 	createForce = true // skip the duplicate check
 	createKeepExisting = true
-	runCreate(nil, []string{toolName})
-	// runCreate calls exitWithCode on failure
+	if !createRecipe(toolName) {
+		exitWithCode(ExitUserDeclined)
+	}
 
 	telemetryClient := telemetry.NewClient()
 	telemetry.ShowNoticeIfNeeded()
