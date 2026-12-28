@@ -97,7 +97,7 @@ The action builds tarball URLs using the pattern: `{repo}/tarball/{tag}/{project
 For example, with version `3.46.0` and `tag_prefix = "version-"`:
 `https://sqlite.org/src/tarball/version-3.46.0/sqlite.tar.gz`
 
-**See also:** [DESIGN-fossil-archive.md](DESIGN-fossil-archive.md) for detailed implementation
+**See also:** [DESIGN-fossil-archive.md](designs/current/DESIGN-fossil-archive.md) for detailed implementation
 
 ## Core Build Tools
 
@@ -118,7 +118,7 @@ For example, with version `3.46.0` and `tag_prefix = "version-"`:
 fallback is expected to work, not where it is checked -- see Platform Support below for
 what CI actually validates, which no longer includes Intel macOS.
 
-**Recipe:** `internal/recipe/recipes/z/zig.toml`
+**Recipe:** `internal/recipe/recipes/zig.toml`
 
 ### cmake
 
@@ -129,7 +129,7 @@ what CI actually validates, which no longer includes Intel macOS.
 - Automatically sets CMAKE_PREFIX_PATH for dependency discovery
 - Configures CC/CXX compiler environment
 
-**Recipe:** `internal/recipe/recipes/c/cmake.toml`
+**Recipe:** `internal/recipe/recipes/cmake.toml`
 
 ### make
 
@@ -139,7 +139,7 @@ what CI actually validates, which no longer includes Intel macOS.
 - Required by configure_make and cmake_build actions
 - Automatically installed as implicit dependency when needed
 
-**Recipe:** `internal/recipe/recipes/m/make.toml`
+**Recipe:** `internal/recipe/recipes/make.toml`
 
 ### pkg-config
 
@@ -153,7 +153,7 @@ what CI actually validates, which no longer includes Intel macOS.
 **How it works:**
 Build actions automatically configure PKG_CONFIG_PATH to include all dependency library metadata, allowing tools like autoconf and cmake to discover library locations and required compiler flags.
 
-**Recipe:** `internal/recipe/recipes/p/pkg-config.toml`
+**Recipe:** `internal/recipe/recipes/pkg-config.toml`
 
 ### ninja
 
@@ -163,7 +163,7 @@ Build actions automatically configure PKG_CONFIG_PATH to include all dependency 
 - Alternative to make for CMake projects
 - Built using cmake_build action (example of action recursion)
 
-**Recipe:** `internal/recipe/recipes/n/ninja.toml`
+**Recipe:** `internal/recipe/recipes/ninja.toml`
 
 ### patchelf
 
@@ -181,7 +181,7 @@ Build actions automatically configure PKG_CONFIG_PATH to include all dependency 
 
 **Platform:** Linux only
 
-**Recipe:** `internal/recipe/recipes/p/patchelf.toml`
+**Recipe:** `internal/recipe/recipes/patchelf.toml`
 
 ## Platform Support
 
@@ -296,13 +296,13 @@ All build essentials are installed to `$TSUKU_HOME/tools/` and managed using the
 Build essentials undergo additional validation beyond standard tests:
 
 - **Functional tests**: `test/scripts/verify-tool.sh`
-- **Relocation tests**: `test/scripts/verify-relocation.sh`
-- **Dependency isolation**: `test/scripts/verify-no-system-deps.sh`
+- **Relocation tests**: `test/scripts/verify-binary.sh`
+- **Dependency isolation**: `test/scripts/verify-binary.sh`
 
 See the [Build Essentials CI workflow](../.github/workflows/build-essentials.yml) for the complete validation matrix.
 
 ## See Also
 
 - [Actions and Primitives Guide](guides/GUIDE-actions-and-primitives.md#build-environment-configuration) - Detailed action documentation
-- [Design: Dependency Provisioning](DESIGN-dependency-provisioning.md) - How tsuku manages build dependencies
+- [Design: Dependency Provisioning](designs/current/DESIGN-dependency-provisioning.md) - How tsuku manages build dependencies
 - [Contributing Guide](../CONTRIBUTING.md#testing-build-essentials) - How to test build essential recipes
