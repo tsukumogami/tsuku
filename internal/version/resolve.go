@@ -14,8 +14,8 @@ import (
 //
 //   - Empty requested: delegates to provider.ResolveLatest()
 //   - VersionLister provider: filters the cached version list by pin boundary;
-//     when the list can't be read it delegates to provider.ResolveVersion(),
-//     except for a range on a GitHub list of releases, which fails
+//     when listing fails it delegates to provider.ResolveVersion(), except
+//     for a range whose list of GitHub releases can't be read, which fails
 //   - VersionResolver-only provider: delegates to provider.ResolveVersion()
 func ResolveWithinBoundary(ctx context.Context, provider VersionResolver, requested string) (*VersionInfo, error) {
 	if err := install.ValidateRequested(requested); err != nil {
@@ -36,9 +36,11 @@ func ResolveWithinBoundary(ctx context.Context, provider VersionResolver, reques
 	if lister, ok := provider.(VersionLister); ok {
 		versions, err := lister.ListVersions(ctx)
 		if err != nil {
-			// For a range, ResolveVersion can take a tag without an installable
-			// release. An exact version names its own tag, so it goes on.
-			var unread *releaseListError
+			// ResolveVersion looks at tags, which don't say what can be
+			// installed. A version with three parts or more is looked up by its
+			// own tag, so it goes on. A shorter one stops, even if a tag has
+			// that name: "1.7" can also mean the newest 1.7.x.
+			var unread *ReleaseListError
 			if errors.As(err, &unread) && install.PinLevelFromRequested(requested) != install.PinExact {
 				return nil, err
 			}

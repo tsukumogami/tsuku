@@ -411,18 +411,19 @@ func (r *Resolver) ListAllGitHubVersions(ctx context.Context, repo string) ([]st
 	return SortVersionsDescending(versions), nil
 }
 
-// releaseListError says that a repository's list of releases couldn't be
-// read. It isn't used for a rate limit, which has GitHubRateLimitError.
-type releaseListError struct {
+// ReleaseListError says that a repository's list of releases couldn't be
+// read, so nothing is known about the versions in it. It isn't used for a rate
+// limit, which has GitHubRateLimitError.
+type ReleaseListError struct {
 	repo string
 	err  error
 }
 
-func (e *releaseListError) Error() string {
+func (e *ReleaseListError) Error() string {
 	return fmt.Sprintf("can't read the list of releases of %s: %v", e.repo, e.err)
 }
 
-func (e *releaseListError) Unwrap() error { return e.err }
+func (e *ReleaseListError) Unwrap() error { return e.err }
 
 // ListGitHubReleases lists a repository's releases, 100 per page, reading at
 // most maxPages pages. The listing isn't in version order, and it includes
@@ -443,7 +444,7 @@ func (r *Resolver) ListGitHubReleases(ctx context.Context, repo string, maxPages
 			if rateLimitErr := r.wrapGitHubRateLimitError(err, GitHubContextVersionResolution); rateLimitErr != nil {
 				return nil, rateLimitErr
 			}
-			return nil, &releaseListError{repo: repo, err: err}
+			return nil, &ReleaseListError{repo: repo, err: err}
 		}
 		releases = append(releases, batch...)
 		if resp == nil || resp.NextPage == 0 {
