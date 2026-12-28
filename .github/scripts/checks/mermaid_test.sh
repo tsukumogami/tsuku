@@ -239,8 +239,8 @@ also() {
 }
 first() { doc 'graph LR' '    I1["one"]' '    I1 --> M2["two"]' '    class I1,M2 done'; }
 
-# An arrow in the text of a quoted node label is no edge. Whatever else stands on the line
-# still counts, and so does the text of a label the script can't be sure of.
+# An arrow in the quoted label of a node that stands alone on its line is no edge. On every other
+# line it counts, and so it does in a diagram where the script can't be sure of the quotes.
 echo "Arrows in labels"
 HINT="an arrow in a label is no edge, one beside it is (#2918):"
 
@@ -253,12 +253,13 @@ in_both() {
   expect "$name, after a class line" "$after" --skip-status-check
 }
 in_both "an arrow in a label" clean clean '    I1["old --> new"]' '    M2["a --- b"]'
-in_both "arrows in two labels on one line" clean clean '    I1["old --> new"]; M2["a --> b"]'
 in_both "an arrow in a label with other brackets in it" clean clean '    I1["f() --> {g}"]'
-in_both "an arrow in a label, quotes in pairs on every other line" clean clean '    %% see "x"' '    I1["old --> new"]' '    M2["c"]; I1["d"]'
+in_both "an arrow in a label, every other quoted line a node or a subgraph" clean clean \
+  '    I1["old --> new"]' '    subgraph Inner["i"]' '    M2("c")' '    end' '    %% a note' '    M3{"c --> d"}  ' '    class M3 done'
 in_both "an arrow in a round and a curly label" clean clean '    I1("old --> new")' '    M2{"a --> b"}'
 
 in_both "a plain edge" MM03 MM04 '    I1 --> M2'
+in_both "a plain edge beside an arrow in a label" MM03 MM04 '    I1["old --> new"]' '    I1 --> M2'
 in_both "an edge from a node with an arrow in its label" MM03 MM04 '    I1["old --> new"] --> M2'
 in_both "an edge between two labels, an arrow in the first" MM03 MM04 '    I1["a --> b"] --> M2["c"]'
 in_both "an edge between two labels, an arrow in both" MM03 MM04 '    I1["a --> b"] --- M2["c --> d"]'
@@ -279,10 +280,25 @@ in_both "an edge after a label over two lines" MM03 MM04 '    I1["one' '    two 
 in_both "the same, with a second label that runs on" MM03 MM04 '    I1["one' '    two ("] --> M2[") y' '    z"]'
 in_both "an edge after a quote mark without a pair" MM03 MM04 '    I1[6" pipe]; I1["x ("] --> M2[") y"]'
 in_both "an edge between two labels with a quote mark in their text" MM03 MM04 '    I1[a("b] --> M2[c")d]'
+in_both "an edge between two flags with a quote mark in their text" MM03 MM04 '    I1>a ("] --> M2[") b]'
+in_both "an edge between two slanted labels with a quote mark in their text" MM03 MM04 '    I1[/x ("/] --> M2[/") y/]'
+in_both "an edge from a label in the @ form" MM03 MM04 '    I1@{ label: "a } b (" } --> M2[") y"]'
+in_both "an edge from a label with a border" MM03 MM04 '    I1[|borders:lt|"a ] b ("] --> M2[") y"]'
+in_both "an edge after another with a bracket in its text" MM03 MM04 '    I1 -- a [b --> I1["c ] ("]; I1 --> M2[") d"]'
+# In these the line with the arrow looks like one node with a label, but the quote mark before the
+# arrow ends a text and the one after it starts the next. Mermaid draws the edge.
+in_both "an edge between the texts of two other edges" "MM03 MM03" MM04 '    I1 -- "one' '    M2(" --> I1 -- ")' '    two" --> M2'
+in_both "the same, with a quote mark in a name" "MM03 MM03" MM04 '    x"; I1 -- "one' '    M2(" --> I1 -- ")' '    two" --> y"'
+in_both "an edge between two links" MM03 MM04 '    click I1 call f(' '    I1["); I1 --> M2; click I1 call g("]' '    )'
+in_both "an edge between two descriptions" MM03 MM04 '    accDescr {' '    I1["a } I1 --> M2; accDescr { z"]' '    }'
+
+# Stricter than Mermaid: the script isn't sure of the quotes, so an arrow in a label counts
+in_both "an arrow in a label, two nodes on the line" MM03 MM04 '    I1["old --> new"]; M2["c"]'
+in_both "an arrow in a label, a comment with quotes" MM03 MM04 '    %% see "x"' '    I1["old --> new"]'
+in_both "an arrow in a subgraph's title" MM03 "MM03 MM04" '    subgraph Inner["a --> b"]' '    end'
+in_both "an arrow in a label, a percent sign in another" MM03 MM04 '    I1["old --> new"]' '    M2["90%"]'
 in_both "an arrow in a label with its own kind of bracket in it" MM03 MM04 '    I1("f() --> g")'
 in_both "an arrow in a label without quotes" MM03 MM04 '    I1[old --> new]'
-doc 'graph LR' '    subgraph Group["g"]' '    I1["old --> new"] --> M2' '    end' '    class I1,M2 done'
-says "the message shows the edge, not the label's arrow" "'I1[\"old --> new\"] --> M2'" --skip-status-check
 
 # The blockers of a node are read from the edges too
 HINT="a label blocks no node, an edge does (#2918):"
@@ -299,7 +315,7 @@ blocked_and_ready() {
 NODES=('    subgraph Group["g"]' '    I1["rename I3 --> I2"]' '    I2["two"]' '    I3["three"]' '    end')
 blocked_and_ready "an arrow between two issues in a label" MM17 clean "${NODES[@]}"
 blocked_and_ready "the same with an edge" clean MM18 "${NODES[@]}" '    I3 --> I2'
-blocked_and_ready "an edge to a node with another issue in its label" clean MM18 '    I3["three"]' '    I1 --> I2["see I3"]'
+blocked_and_ready "an edge between the texts of two other edges" clean MM18 '    I1 -- "one' '    I1(" --- I3 --> I2 -- ")' '    two" --> I2'
 blocked_and_ready "an edge after a label over two lines" clean MM18 '    I3["one' '    two ("]; I1 --> I2[") y"]'
 blocked_and_ready "an edge after a quote mark without a pair" clean MM18 '    I3[6" pipe]; I3["x ("]; I1 --> I2[") y"]'
 table 1
