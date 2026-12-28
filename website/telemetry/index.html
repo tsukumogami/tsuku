@@ -103,7 +103,7 @@
                     <tr>
                         <td><code>version_constraint</code></td>
                         <td>22</td>
-                        <td>The version you asked for, as you typed it or as the project's <code>.tsuku.toml</code> says; often empty</td>
+                        <td>The version you asked for, as you typed it or as the project's <code>.tsuku.toml</code> says, if it looks like a version; often empty</td>
                     </tr>
                     <tr>
                         <td><code>version_resolved</code></td>
@@ -216,7 +216,7 @@
                 can send these events:
             </p>
             <ul>
-                <li><code>llm_generation_started</code>: tsuku starts using a language model to write the recipe. Contains <code>tool_name</code>, <code>provider</code> and <code>repo</code>.</li>
+                <li><code>llm_generation_started</code>: tsuku starts using a language model to write the recipe. Contains <code>tool_name</code>.</li>
                 <li><code>verify_self_repair</code>: the command that checks the new recipe's tool failed in a test, and tsuku corrected it. Contains <code>tool_name</code>, <code>method</code> and <code>success</code>.</li>
                 <li><code>binary_name_repair</code>: tsuku corrected the program names in the new recipe. Contains <code>tool_name</code>, <code>builder</code> and <code>success</code>.</li>
             </ul>
@@ -236,16 +236,6 @@
                         <td>Know which tools people create recipes for</td>
                     </tr>
                     <tr>
-                        <td><code>provider</code></td>
-                        <td>claude</td>
-                        <td>Which language model provider is used</td>
-                    </tr>
-                    <tr>
-                        <td><code>repo</code></td>
-                        <td>BurntSushi/ripgrep or homebrew:jq</td>
-                        <td>The GitHub repository or Homebrew formula the recipe is made from. A repository's name includes the GitHub account it belongs to.</td>
-                    </tr>
-                    <tr>
                         <td><code>method</code></td>
                         <td>fallback_help</td>
                         <td>How the check command was corrected</td>
@@ -262,6 +252,20 @@
                     </tr>
                 </tbody>
             </table>
+
+            <p>
+                <code>tool_name</code> is the tool's own name, without the repository it comes from. If you gave something that
+                doesn't look like a tool name, such as a full address, tsuku sends <code>(removed)</code> in its place. The same
+                goes for the recipe and library names and their versions in the events above.
+            </p>
+            <p>
+                tsuku versions up to and including v0.16.5 send names and versions as they were given, so <code>tool_name</code> can
+                include the GitHub repository. They also send two more fields with <code>llm_generation_started</code>: <code>provider</code>, the
+                language model provider, and <code>repo</code>, the GitHub repository or Homebrew formula the recipe is made
+                from. A repository's name includes the GitHub account it belongs to. Our backend now drops these two fields when
+                they arrive, and keeps only values that look like a tool name or a version. Events stored before that are kept
+                for the time given under <a href="#data-retention">Data Retention</a>.
+            </p>
 
             <h2>What We Do NOT Collect</h2>
             <p>We are committed to your privacy. The events do not contain:</p>
@@ -295,7 +299,7 @@
                 enabled or disabled.
             </p>
 
-            <h2>Data Retention</h2>
+            <h2 id="data-retention">Data Retention</h2>
             <p>
                 The events we store are kept in Cloudflare Analytics Engine for
                 <a href="https://developers.cloudflare.com/analytics/analytics-engine/limits/">three months</a>. The

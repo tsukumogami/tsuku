@@ -2,6 +2,7 @@
 package telemetry
 
 import (
+	"regexp"
 	"runtime"
 	"strings"
 
@@ -24,6 +25,42 @@ type Event struct {
 
 const schemaVersion = "1"
 
+// removed stands for a text that doesn't look like a tool name or a version. An
+// event says no more about it. No recipe can have this name.
+const removed = "(removed)"
+
+const maxTextLength = 64
+
+// The backend checks stored text with the same patterns, length limit and
+// replacement text, in telemetry/src/index.ts. Change both.
+var (
+	namePattern = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
+	// Also a constraint, such as "@LTS" or ">=1.0", and build data ("1.2.3+4").
+	versionPattern = regexp.MustCompile(`^@?[<>=~^]{0,2}[A-Za-z0-9._-]+(\+[A-Za-z0-9._-]+)?$`)
+)
+
+// keep returns text as it is when it fits pattern, and removed otherwise. For a
+// name, it's for callers that pass a recipe's or library's own name. A name that
+// may be as it was typed goes through eventToolName.
+func keep(text string, pattern *regexp.Regexp) string {
+	if text == "" || len(text) <= maxTextLength && pattern.MatchString(text) {
+		return text
+	}
+	return removed
+}
+
+// eventToolName returns what an event may say about the name given for a tool:
+// a plain name as it is, and for owner/repo the last part, which is the name an
+// install sends. Any other form is sent as removed. A first part with a dot is a
+// host, not an owner.
+func eventToolName(name string) string {
+	owner, repo, ok := strings.Cut(name, "/")
+	if ok && namePattern.MatchString(owner) && !strings.Contains(owner, ".") && repo != "" {
+		name = repo
+	}
+	return keep(name, namePattern)
+}
+
 // newBaseEvent creates an event with common fields pre-filled.
 func newBaseEvent() Event {
 	return Event{
@@ -38,9 +75,9 @@ func newBaseEvent() Event {
 func NewInstallEvent(recipe, versionConstraint, versionResolved string, isDependency bool) Event {
 	e := newBaseEvent()
 	e.Action = "install"
-	e.Recipe = recipe
-	e.VersionConstraint = versionConstraint
-	e.VersionResolved = versionResolved
+	e.Recipe = keep(recipe, namePattern)
+	e.VersionConstraint = keep(versionConstraint, versionPattern)
+	e.VersionResolved = keep(versionResolved, versionPattern)
 	e.IsDependency = isDependency
 	return e
 }
@@ -49,9 +86,9 @@ func NewInstallEvent(recipe, versionConstraint, versionResolved string, isDepend
 func NewUpdateEvent(recipe, versionPrevious, versionResolved string) Event {
 	e := newBaseEvent()
 	e.Action = "update"
-	e.Recipe = recipe
-	e.VersionPrevious = versionPrevious
-	e.VersionResolved = versionResolved
+	e.Recipe = keep(recipe, namePattern)
+	e.VersionPrevious = keep(versionPrevious, versionPattern)
+	e.VersionResolved = keep(versionResolved, versionPattern)
 	return e
 }
 
@@ -59,8 +96,8 @@ func NewUpdateEvent(recipe, versionPrevious, versionResolved string) Event {
 func NewRemoveEvent(recipe, versionPrevious string) Event {
 	e := newBaseEvent()
 	e.Action = "remove"
-	e.Recipe = recipe
-	e.VersionPrevious = versionPrevious
+	e.Recipe = keep(recipe, namePattern)
+	e.VersionPrevious = keep(versionPrevious, versionPattern)
 	return e
 }
 
@@ -69,7 +106,6 @@ type LLMEvent struct {
 	Action        string `json:"action"`                   // Event type (e.g., "llm_generation_started")
 	Provider      string `json:"provider,omitempty"`       // LLM provider name (e.g., "claude", "gemini")
 	ToolName      string `json:"tool_name,omitempty"`      // Tool being generated
-	Repo          string `json:"repo,omitempty"`           // GitHub repository (owner/repo)
 	Success       bool   `json:"success,omitempty"`        // Whether the operation succeeded
 	DurationMs    int64  `json:"duration_ms,omitempty"`    // Duration in milliseconds
 	Attempts      int    `json:"attempts,omitempty"`       // Total number of attempts
@@ -100,21 +136,23 @@ func newBaseLLMEvent() LLMEvent {
 }
 
 // NewLLMGenerationStartedEvent creates an event for when LLM generation begins.
-func NewLLMGenerationStartedEvent(provider, toolName, repo string) LLMEvent {
+// It sends no more than an install event does, so it takes neither the LLM
+// provider nor the repository or formula the recipe is made from.
+func NewLLMGenerationStartedEvent(toolName string) LLMEvent {
 	e := newBaseLLMEvent()
 	e.Action = "llm_generation_started"
-	e.Provider = provider
-	e.ToolName = toolName
-	e.Repo = repo
+	e.ToolName = eventToolName(toolName)
 	return e
 }
 
 // NewLLMGenerationCompletedEvent creates an event for when LLM generation ends.
+// Nothing sends it yet. It checks the name like the other events, so that a
+// future caller can pass the name as it was typed.
 func NewLLMGenerationCompletedEvent(provider, toolName string, success bool, durationMs int64, attempts int) LLMEvent {
 	e := newBaseLLMEvent()
 	e.Action = "llm_generation_completed"
 	e.Provider = provider
-	e.ToolName = toolName
+	e.ToolName = eventToolName(toolName)
 	e.Success = success
 	e.DurationMs = durationMs
 	e.Attempts = attempts
@@ -176,6 +214,10 @@ type DiscoveryEvent struct {
 const discoverySchemaVersion = "1"
 
 // newBaseDiscoveryEvent creates a DiscoveryEvent with common fields pre-filled.
+//
+// No command sends these events yet, and they take the tool name and the source
+// as given. Whoever sends them first has to check both here, as the other events
+// do; the source can name a repository.
 func newBaseDiscoveryEvent() DiscoveryEvent {
 	return DiscoveryEvent{
 		OS:            runtime.GOOS,
@@ -341,7 +383,7 @@ func newBaseBinaryNameRepairEvent() BinaryNameRepairEvent {
 func NewBinaryNameRepairEvent(toolName, builder string, success bool) BinaryNameRepairEvent {
 	e := newBaseBinaryNameRepairEvent()
 	e.Action = "binary_name_repair"
-	e.ToolName = toolName
+	e.ToolName = eventToolName(toolName)
 	e.Builder = builder
 	e.Success = success
 	return e
@@ -351,7 +393,7 @@ func NewBinaryNameRepairEvent(toolName, builder string, success bool) BinaryName
 func NewVerifySelfRepairEvent(toolName, method string, success bool) VerifySelfRepairEvent {
 	e := newBaseVerifySelfRepairEvent()
 	e.Action = "verify_self_repair"
-	e.ToolName = toolName
+	e.ToolName = eventToolName(toolName)
 	e.Method = method
 	e.Success = success
 	return e
@@ -399,9 +441,9 @@ func newBaseUpdateOutcomeEvent() UpdateOutcomeEvent {
 func NewUpdateOutcomeSuccessEvent(recipe, versionPrevious, versionTarget, trigger string) UpdateOutcomeEvent {
 	e := newBaseUpdateOutcomeEvent()
 	e.Action = "update_outcome_success"
-	e.Recipe = recipe
-	e.VersionPrevious = versionPrevious
-	e.VersionTarget = versionTarget
+	e.Recipe = keep(recipe, namePattern)
+	e.VersionPrevious = keep(versionPrevious, versionPattern)
+	e.VersionTarget = keep(versionTarget, versionPattern)
 	e.Trigger = trigger
 	return e
 }
@@ -410,8 +452,8 @@ func NewUpdateOutcomeSuccessEvent(recipe, versionPrevious, versionTarget, trigge
 func NewUpdateOutcomeFailureEvent(recipe, versionTarget, errorType, trigger string) UpdateOutcomeEvent {
 	e := newBaseUpdateOutcomeEvent()
 	e.Action = "update_outcome_failure"
-	e.Recipe = recipe
-	e.VersionTarget = versionTarget
+	e.Recipe = keep(recipe, namePattern)
+	e.VersionTarget = keep(versionTarget, versionPattern)
 	e.ErrorType = errorType
 	e.Trigger = trigger
 	return e
@@ -421,9 +463,9 @@ func NewUpdateOutcomeFailureEvent(recipe, versionTarget, errorType, trigger stri
 func NewUpdateOutcomeRollbackEvent(recipe, versionPrevious, versionTarget, trigger string) UpdateOutcomeEvent {
 	e := newBaseUpdateOutcomeEvent()
 	e.Action = "update_outcome_rollback"
-	e.Recipe = recipe
-	e.VersionPrevious = versionPrevious
-	e.VersionTarget = versionTarget
+	e.Recipe = keep(recipe, namePattern)
+	e.VersionPrevious = keep(versionPrevious, versionPattern)
+	e.VersionTarget = keep(versionTarget, versionPattern)
 	e.Trigger = trigger
 	return e
 }
@@ -462,8 +504,8 @@ func newBaseLibraryOutcomeEvent() LibraryOutcomeEvent {
 func NewLibraryInstallOutcomeSuccessEvent(library, version, trigger string) LibraryOutcomeEvent {
 	e := newBaseLibraryOutcomeEvent()
 	e.Action = "library_install_outcome_success"
-	e.Library = library
-	e.Version = version
+	e.Library = keep(library, namePattern)
+	e.Version = keep(version, versionPattern)
 	e.Trigger = trigger
 	return e
 }
@@ -474,8 +516,8 @@ func NewLibraryInstallOutcomeSuccessEvent(library, version, trigger string) Libr
 func NewLibraryInstallOutcomeFailureEvent(library, version, errorType, trigger string) LibraryOutcomeEvent {
 	e := newBaseLibraryOutcomeEvent()
 	e.Action = "library_install_outcome_failure"
-	e.Library = library
-	e.Version = version
+	e.Library = keep(library, namePattern)
+	e.Version = keep(version, versionPattern)
 	e.ErrorType = errorType
 	e.Trigger = trigger
 	return e
@@ -488,8 +530,8 @@ func NewLibraryInstallOutcomeFailureEvent(library, version, errorType, trigger s
 func NewLibraryRemoveOutcomeSuccessEvent(library, version, trigger string) LibraryOutcomeEvent {
 	e := newBaseLibraryOutcomeEvent()
 	e.Action = "library_remove_outcome_success"
-	e.Library = library
-	e.Version = version
+	e.Library = keep(library, namePattern)
+	e.Version = keep(version, versionPattern)
 	e.Trigger = trigger
 	return e
 }
@@ -501,8 +543,8 @@ func NewLibraryRemoveOutcomeSuccessEvent(library, version, trigger string) Libra
 func NewLibraryRemoveOutcomeFailureEvent(library, version, errorType, trigger string) LibraryOutcomeEvent {
 	e := newBaseLibraryOutcomeEvent()
 	e.Action = "library_remove_outcome_failure"
-	e.Library = library
-	e.Version = version
+	e.Library = keep(library, namePattern)
+	e.Version = keep(version, versionPattern)
 	e.ErrorType = errorType
 	e.Trigger = trigger
 	return e

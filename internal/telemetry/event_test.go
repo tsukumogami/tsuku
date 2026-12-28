@@ -89,19 +89,16 @@ func TestNewRemoveEvent(t *testing.T) {
 }
 
 func TestNewLLMGenerationStartedEvent(t *testing.T) {
-	e := NewLLMGenerationStartedEvent("claude", "serve", "owner/repo")
+	e := NewLLMGenerationStartedEvent("serve")
 
 	if e.Action != "llm_generation_started" {
 		t.Errorf("Action = %q, want %q", e.Action, "llm_generation_started")
 	}
-	if e.Provider != "claude" {
-		t.Errorf("Provider = %q, want %q", e.Provider, "claude")
+	if e.Provider != "" {
+		t.Errorf("Provider = %q, want it empty", e.Provider)
 	}
 	if e.ToolName != "serve" {
 		t.Errorf("ToolName = %q, want %q", e.ToolName, "serve")
-	}
-	if e.Repo != "owner/repo" {
-		t.Errorf("Repo = %q, want %q", e.Repo, "owner/repo")
 	}
 	if e.OS != runtime.GOOS {
 		t.Errorf("OS = %q, want %q", e.OS, runtime.GOOS)

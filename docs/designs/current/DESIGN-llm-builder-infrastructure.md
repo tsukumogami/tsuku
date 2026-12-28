@@ -813,7 +813,7 @@ Before sending error output to LLM for repair:
 - Redact credential patterns (`api_key=...`, `token=...`, etc.)
 
 **Telemetry Events:**
-- `llm_generation_started` - provider, tool name
+- `llm_generation_started` - tool name
 - `llm_generation_completed` - success/failure, cost, duration, attempt count
 - `llm_validation_result` - pass/fail, error category
 

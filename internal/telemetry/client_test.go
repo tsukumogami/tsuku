@@ -289,7 +289,7 @@ func TestSendLLM_Disabled(t *testing.T) {
 	defer server.Close()
 
 	c := NewClientWithOptions(server.URL, time.Second, true, false)
-	c.SendLLM(NewLLMGenerationStartedEvent("claude", "test-tool", "owner/repo"))
+	c.SendLLM(NewLLMGenerationStartedEvent("test-tool"))
 
 	// Give time for goroutine to potentially run
 	time.Sleep(50 * time.Millisecond)
@@ -306,7 +306,7 @@ func TestSendLLM_Debug(t *testing.T) {
 	os.Stderr = w
 
 	c := NewClientWithOptions("http://unused", time.Second, false, true)
-	c.SendLLM(NewLLMGenerationStartedEvent("claude", "test-tool", "owner/repo"))
+	c.SendLLM(NewLLMGenerationStartedEvent("test-tool"))
 
 	// Restore stderr and read captured output
 	w.Close()
@@ -322,8 +322,8 @@ func TestSendLLM_Debug(t *testing.T) {
 	if !strings.Contains(output, "llm_generation_started") {
 		t.Errorf("output does not contain action: %q", output)
 	}
-	if !strings.Contains(output, "claude") {
-		t.Errorf("output does not contain provider: %q", output)
+	if !strings.Contains(output, "test-tool") {
+		t.Errorf("output does not contain tool name: %q", output)
 	}
 }
 

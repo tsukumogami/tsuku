@@ -303,7 +303,7 @@ func (b *GitHubReleaseBuilder) NewSession(ctx context.Context, req BuildRequest,
 	tools := buildToolDefs()
 
 	// Emit generation started event
-	b.telemetryClient.SendLLM(telemetry.NewLLMGenerationStartedEvent(provider.Name(), req.Package, repoPath))
+	b.telemetryClient.SendLLM(telemetry.NewLLMGenerationStartedEvent(req.Package))
 
 	return &GitHubReleaseSession{
 		builder:      b,
