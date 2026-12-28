@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -245,7 +246,7 @@ func TestFailedVerification_BackgroundStepBackFails(t *testing.T) {
 				t.Fatalf("active version = %s, want dev, since going back failed", got)
 			}
 			n := b.stored()
-			b.wantAll("the notice", n.Error, "dev is active now, because going back failed")
+			b.wantAll("the notice", n.Error, "dev is active now (tsuku couldn't go back: ")
 			if n.ActiveVersion != "dev" {
 				t.Errorf("the notice names %q as active, want dev", n.ActiveVersion)
 			}
@@ -403,6 +404,50 @@ func TestVerifyInstalled_UnreadableStateIsAFailure(t *testing.T) {
 	}
 	if err := verifyInstalled(madeupRecipe("true"), bgTool, b.cfg, install.New(b.cfg)); err == nil {
 		t.Error("verifyInstalled() found nothing wrong without being able to read the state")
+	}
+}
+
+func TestVerifyInstalled_MissingRecordIsAFailure(t *testing.T) {
+	b := newBgUpdate(t)
+	if err := verifyInstalled(madeupRecipe("true"), "unknown", b.cfg, install.New(b.cfg)); err == nil {
+		t.Error("verifyInstalled() found nothing wrong with a tool that isn't recorded")
+	}
+}
+
+// Another command can remove the tool while it is being verified.
+func TestFailedVerification_ToolRemovedMeanwhile(t *testing.T) {
+	err := &failedVerification{tool: "madeup", version: "2.0.0", stepBackErr: errors.New("switched"), err: errors.New("wrong library")}
+	want := "madeup 2.0.0 failed its verification; no version is active now (tsuku couldn't go back: switched): wrong library"
+	if err.Error() != want {
+		t.Errorf("message = %q, want %q", err, want)
+	}
+}
+
+func TestAlreadyInstalled_ProjectInstallIsSilent(t *testing.T) {
+	b := newBgUpdate(t)
+	loader.CacheRecipe(bgTool, madeupRecipe("true"))
+	if err := b.installByHand(installArgs{}); err != nil {
+		t.Fatal(err)
+	}
+	b.setToolState(func(ts *install.ToolState) { ts.ActiveVersion = "1.0.0" })
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, ".tsuku.toml"), []byte("[tools]\n"+bgTool+" = \"\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(dir)
+	yes := installYes
+	installYes = true
+	t.Cleanup(func() { installYes = yes })
+
+	got := runCommandOutcome(t, func() error {
+		runProjectInstall(installCmd)
+		return nil
+	})
+	if got.exited && got.exit != ExitSuccess || !strings.Contains(got.stdout, "Tools: "+bgTool) {
+		t.Fatalf("outcome = %+v, want the project's tool handled", got)
+	}
+	if strings.Contains(got.stderr, "is active") {
+		t.Errorf("the project install names the active version:\n%s", got.stderr)
 	}
 }
 

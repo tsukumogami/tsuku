@@ -493,8 +493,7 @@ func (m *Manager) Activate(ctx context.Context, name, version string) error {
 
 	// Switching the active version switches which shell.d fragment belongs in
 	// the cache. The hook lives here rather than in cmd/tsuku so that it covers
-	// `tsuku rollback`, which delegates to Activate, and auto-apply's failure
-	// rollback, which calls Activate directly from internal/updates.
+	// `tsuku rollback` too, which delegates to Activate.
 	m.rebuildShellCachesForTool(name, nil)
 
 	return nil

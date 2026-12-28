@@ -240,6 +240,8 @@ func failedLibrary(mgr *install.Manager, libName, version string, wasThere bool,
 			return fmt.Errorf("library %s %s failed its verification and couldn't be removed (%v): %w", libName, version, removeErr, err)
 		}
 	}
+	// No command removes a library, so the message names the folder and the
+	// command that repairs it.
 	return fmt.Errorf("library %s %s failed its verification and is still installed in %s ('tsuku install %s --reinstall' installs it again): %w",
 		libName, version, mgr.LibDir(libName, version), libName, err)
 }

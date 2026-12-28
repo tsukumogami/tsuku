@@ -27,8 +27,10 @@ func (e *failedVerification) Error() string {
 	remove := fmt.Sprintf("'tsuku remove %s@%s' removes it", e.tool, e.version)
 	outcome := fmt.Sprintf("%s %s failed its verification", e.tool, e.version)
 	switch {
+	case e.stepBackErr != nil && e.after.Active == "":
+		outcome += fmt.Sprintf("; no version is active now (tsuku couldn't go back: %v)", e.stepBackErr)
 	case e.stepBackErr != nil:
-		outcome += fmt.Sprintf("; %s is active now, because going back failed (%v)", e.after.Active, e.stepBackErr)
+		outcome += fmt.Sprintf("; %s is active now (tsuku couldn't go back: %v)", e.after.Active, e.stepBackErr)
 	case e.after.Removed:
 		outcome += fmt.Sprintf(" and was removed; %s is active again", e.after.Active)
 	case e.after.Active != e.version:

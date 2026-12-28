@@ -1,6 +1,7 @@
 package install
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -264,6 +265,99 @@ func TestStepBack_AnotherCommandSwitchedAfterTheInstall(t *testing.T) {
 	}
 	if _, ok := c.state("tool").Versions["2.0"]; !ok {
 		t.Error("2.0 was removed")
+	}
+}
+
+// Another command can also switch after StepBack has looked at the state.
+func TestStepBack_AnotherCommandSwitchesDuringTheStepBack(t *testing.T) {
+	c := newStepBackCase(t)
+	s := c.snapshot()
+	c.installNew()
+	now := *c.state("tool")
+	c.update("tool", func(ts *ToolState) { ts.ActiveVersion = "1.5" })
+
+	if err := s.goBack("1.0", "2.0", now); !errors.Is(err, errOtherVersionActive) {
+		t.Fatalf("goBack() = %v, want %v", err, errOtherVersionActive)
+	}
+	if got := c.state("tool").ActiveVersion; got != "1.5" {
+		t.Errorf("active version = %s, want the other command's 1.5", got)
+	}
+	if got := c.read(c.cfg.CurrentSymlink("tool")); got != "two" {
+		t.Errorf("the command is %q, want it as it was found", got)
+	}
+}
+
+// The tool this installation was made for isn't installed either. Other
+// dependents stay, whenever they were recorded.
+func TestStepBack_ForgetsTheParentOfThisInstallation(t *testing.T) {
+	for name, tc := range map[string]struct{ before, want string }{
+		"new parent":   {before: "first", want: "first,second"},
+		"known parent": {before: "first,parent", want: "first,parent,second"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := newStepBackCase(t)
+			c.update("tool", func(ts *ToolState) { ts.RequiredBy = strings.Split(tc.before, ",") })
+			s := c.snapshot()
+			s.Parent = "parent"
+			c.installNew()
+			for _, dependent := range []string{"parent", "second"} {
+				if err := c.m.state.AddRequiredBy("tool", dependent); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := s.StepBack("2.0"); err != nil {
+				t.Fatal(err)
+			}
+			if got := strings.Join(c.state("tool").RequiredBy, ","); got != tc.want {
+				t.Errorf("required by %s, want %s", got, tc.want)
+			}
+		})
+	}
+}
+
+// Menu entries and the app bundle are outside the tool's folder too.
+func TestStepBack_DesktopFilesAndApp(t *testing.T) {
+	c := newStepBackCase(t)
+	apps := t.TempDir()
+	shared, added := filepath.Join(apps, "tsuku-tool.desktop"), filepath.Join(apps, "tsuku-extra.desktop")
+	link, bundle := filepath.Join(apps, "Tool.app"), filepath.Join(c.cfg.HomeDir, "apps", "tool-2.0.app")
+	change := func(version string, set func(*VersionState)) {
+		c.update("tool", func(ts *ToolState) {
+			vs := ts.Versions[version]
+			set(&vs)
+			ts.Versions[version] = vs
+		})
+	}
+	c.write(shared, "entry of 1.0")
+	if err := os.Symlink("bundle of 1.0", link); err != nil {
+		t.Fatal(err)
+	}
+	change("1.0", func(vs *VersionState) { vs.DesktopFiles, vs.ApplicationSymlink = []string{shared}, link })
+	s := c.snapshot()
+	c.installNew()
+	c.write(shared, "entry of 2.0")
+	c.write(added, "entry of 2.0")
+	c.write(filepath.Join(bundle, "program"), "two")
+	if err := AtomicSymlink(bundle, link); err != nil {
+		t.Fatal(err)
+	}
+	change("2.0", func(vs *VersionState) {
+		vs.DesktopFiles, vs.ApplicationSymlink, vs.AppPath = []string{shared, added}, link, bundle
+	})
+
+	if got, err := s.StepBack("2.0"); err != nil || !got.Removed {
+		t.Fatalf("StepBack() = %+v, %v", got, err)
+	}
+	if got := c.read(shared); got != "entry of 1.0" {
+		t.Errorf("the menu entry both versions write holds %q", got)
+	}
+	if got, _ := os.Readlink(link); got != "bundle of 1.0" {
+		t.Errorf("the application link leads to %q", got)
+	}
+	for _, path := range []string{added, bundle} {
+		if _, err := os.Lstat(path); !os.IsNotExist(err) {
+			t.Errorf("%s is still there (%v)", path, err)
+		}
 	}
 }
 

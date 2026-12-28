@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -16,6 +17,11 @@ import (
 // version's file replaces the old one's. And a wrapper in tools/current names
 // the versions of the tool's dependencies, which state doesn't record.
 type ToolSnapshot struct {
+	// Parent is the tool that this installation was made for, if any. Its entry
+	// in RequiredBy goes away with the step back, since its own installation
+	// fails too.
+	Parent string
+
 	m      *Manager
 	name   string
 	before *ToolState // nil if the tool wasn't installed
@@ -154,6 +160,11 @@ func (s *ToolSnapshot) StepBack(version string) (StepBackResult, error) {
 	}
 
 	if err := s.goBack(old, version, now); err != nil {
+		if errors.Is(err, errOtherVersionActive) {
+			if state, loadErr := s.m.state.Load(); loadErr == nil {
+				return StepBackResult{Active: activeVersionOf(state.Installed[s.name])}, err
+			}
+		}
 		return stays, err
 	}
 	failed := now.Versions[version]
@@ -233,8 +244,13 @@ func (s *ToolSnapshot) goBack(old, version string, now ToolState) error {
 		}
 	}
 
-	gone := false
+	gone, switched := false, false
 	err := s.m.state.UpdateTool(s.name, func(ts *ToolState) {
+		// Another command can have switched since StepBack looked.
+		if activeVersionOf(*ts) != version {
+			switched = true
+			return
+		}
 		if _, had := s.before.Versions[old]; had {
 			if _, has := ts.Versions[old]; !has {
 				gone = true
@@ -246,8 +262,14 @@ func (s *ToolSnapshot) goBack(old, version string, now ToolState) error {
 		restored := *s.before
 		restored.Versions = ts.Versions
 		restored.RequiredBy = ts.RequiredBy
+		if s.Parent != "" && !slices.Contains(s.before.RequiredBy, s.Parent) {
+			restored.RequiredBy = slices.DeleteFunc(slices.Clone(ts.RequiredBy), func(t string) bool { return t == s.Parent })
+		}
 		*ts = restored
 	})
+	if err == nil && switched {
+		err = errOtherVersionActive
+	}
 	if err == nil && gone {
 		err = fmt.Errorf("version %s is no longer installed", old)
 	}

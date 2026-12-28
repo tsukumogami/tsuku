@@ -713,6 +713,7 @@ func installWithDependencies(ctx context.Context, args installArgs, visited map[
 
 	// Execute the plan. The steps can already write outside the work directory.
 	snapshot := mgr.SnapshotTool(toolName, before)
+	snapshot.Parent = parent
 	if err := exec.ExecutePlan(globalCtx, plan); err != nil {
 		reporter.Log("❌ %s@%s", toolName, planVersion)
 		recordDependencyInstalls(cfg, mgr, toolName, exec.GetDependencyInstalls(), reporter.Warn)
@@ -898,6 +899,9 @@ func verifyInstalled(r *recipe.Recipe, toolName string, cfg *config.Config, mgr 
 	toolState, err := mgr.GetState().GetToolState(toolName)
 	if err != nil {
 		return fmt.Errorf("failed to get tool state for verification: %w", err)
+	}
+	if toolState == nil {
+		return fmt.Errorf("%s is no longer recorded as installed", toolName)
 	}
 
 	// Load state for dependency validation
