@@ -124,6 +124,14 @@ func (r *Resolver) wrapGitHubRateLimitError(err error, context GitHubRateLimitCo
 	return nil
 }
 
+// isGitHubNotFound reports whether GitHub answered a request with a 404. The
+// error's text doesn't show that: it holds the URL, and so the repository's
+// name.
+func isGitHubNotFound(err error) bool {
+	var answer *github.ErrorResponse
+	return errors.As(err, &answer) && answer.Response != nil && answer.Response.StatusCode == http.StatusNotFound
+}
+
 // ResolveGitHub resolves the latest version from a GitHub repository
 // Falls back to tags API if releases API returns 404 (some repos use tags without releases)
 func (r *Resolver) ResolveGitHub(ctx context.Context, repo string) (*VersionInfo, error) {
@@ -149,7 +157,7 @@ func (r *Resolver) ResolveGitHub(ctx context.Context, repo string) (*VersionInfo
 
 		// If 404, repository may use tags without releases (e.g., golang/go)
 		// Fall back to listing tags
-		if strings.Contains(err.Error(), "404") {
+		if isGitHubNotFound(err) {
 			return r.resolveFromTags(ctx, owner, repoName)
 		}
 
@@ -411,24 +419,11 @@ func (r *Resolver) ListAllGitHubVersions(ctx context.Context, repo string) ([]st
 	return SortVersionsDescending(versions), nil
 }
 
-// ReleaseListError says that a repository's list of releases couldn't be
-// read, so nothing is known about the versions in it. It isn't used for a rate
-// limit, which has GitHubRateLimitError.
-type ReleaseListError struct {
-	repo string
-	err  error
-}
-
-func (e *ReleaseListError) Error() string {
-	return fmt.Sprintf("can't read the list of releases of %s: %v", e.repo, e.err)
-}
-
-func (e *ReleaseListError) Unwrap() error { return e.err }
-
 // ListGitHubReleases lists a repository's releases, 100 per page, reading at
 // most maxPages pages. The listing isn't in version order, and it includes
 // drafts when the caller has push access to the repository. A page that can't
-// be read fails the whole listing.
+// be read fails the whole listing with a ReleaseListError. That includes a
+// 404; what it means is up to the caller (see isGitHubNotFound).
 func (r *Resolver) ListGitHubReleases(ctx context.Context, repo string, maxPages int) ([]*github.RepositoryRelease, error) {
 	owner, repoName, err := parseRepo(repo)
 	if err != nil {

@@ -82,8 +82,8 @@ func TestHold_FailedLookupKeepsThePin(t *testing.T) {
 	}
 }
 
-// The same holds when GitHub names the latest release but can't deliver the
-// list of releases.
+// GitHub names the latest release but can't deliver the list of releases.
+// Offering 19.0.0 without the pin would say that no 18 exists.
 func TestHold_UnreadableReleasesKeepThePin(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasSuffix(r.URL.Path, "/releases/latest") {

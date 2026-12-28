@@ -255,7 +255,7 @@ func TestResolveWithinBoundary_ShortVersionWithUnreadableReleases(t *testing.T) 
 	if err == nil {
 		t.Fatalf("got version %s, want an error", info.Version)
 	}
-	if !strings.Contains(err.Error(), "503") {
-		t.Errorf("error doesn't name the status 503: %v", err)
+	if !strings.Contains(err.Error(), "503 Service Unavailable") {
+		t.Errorf("error doesn't name the status: %v", err)
 	}
 }

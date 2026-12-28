@@ -38,8 +38,9 @@ func ResolveWithinBoundary(ctx context.Context, provider VersionResolver, reques
 		if err != nil {
 			// ResolveVersion looks at tags, which don't say what can be
 			// installed. A version with three parts or more is looked up by its
-			// own tag, so it goes on. A shorter one stops, even if a tag has
-			// that name: "1.7" can also mean the newest 1.7.x.
+			// own tag, so it goes on; without such a tag it isn't found. A
+			// shorter one stops, even if a tag has that name: "1.7" can also
+			// mean the newest 1.7.x.
 			var unread *ReleaseListError
 			if errors.As(err, &unread) && install.PinLevelFromRequested(requested) != install.PinExact {
 				return nil, err

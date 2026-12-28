@@ -245,3 +245,25 @@ func (e *GitHubRateLimitError) Suggestion() string {
 
 	return sb.String()
 }
+
+// ReleaseListError says that a GitHub repository's list of releases couldn't
+// be read. It isn't used for the primary rate limit, which has
+// GitHubRateLimitError.
+type ReleaseListError struct {
+	repo string
+	err  error
+}
+
+// Error implements the error interface
+func (e *ReleaseListError) Error() string {
+	return fmt.Sprintf("can't read the list of releases of %s: %v", e.repo, e.err)
+}
+
+// Unwrap returns the underlying error for error chain support
+func (e *ReleaseListError) Unwrap() error { return e.err }
+
+// Suggestion says how to go on. A full version is looked up by its tag, so it
+// doesn't need the list.
+func (e *ReleaseListError) Suggestion() string {
+	return "Try again in a few minutes, or name a full version, such as 1.2.3"
+}

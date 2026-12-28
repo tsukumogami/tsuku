@@ -2,9 +2,7 @@ package version
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"net/http"
 	"strings"
 
 	"github.com/google/go-github/v57/github"
@@ -93,13 +91,12 @@ func (p *GitHubProvider) ListVersions(ctx context.Context) ([]string, error) {
 	return p.filterPrefix(tags), nil
 }
 
-// listReleases lists up to maxPages pages of releases. A 404 is an answer and
-// reads as "no releases", so the caller falls back to tags. Every other
-// failure is returned.
+// listReleases lists up to maxPages pages of releases. A 404 reads as "no
+// releases", so the caller goes on to the tags. If GitHub doesn't show the
+// repository at all, their request fails too. Every other failure is returned.
 func (p *GitHubProvider) listReleases(ctx context.Context, maxPages int) ([]*github.RepositoryRelease, error) {
 	releases, err := p.resolver.ListGitHubReleases(ctx, p.repo, maxPages)
-	var answer *github.ErrorResponse
-	if errors.As(err, &answer) && answer.Response.StatusCode == http.StatusNotFound {
+	if isGitHubNotFound(err) {
 		return nil, nil
 	}
 	return releases, err
