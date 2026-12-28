@@ -60,6 +60,28 @@ func TestCIJobRunsEveryScenario(t *testing.T) {
 	}
 }
 
+// TestMakefileStartsGoJobs checks that a change to the Makefile alone starts the
+// workflow and passes the filter of its Go jobs: the Makefile decides which
+// scenarios the Functional Tests job runs.
+func TestMakefileStartsGoJobs(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("..", "..", ".github", "workflows", "test.yml"))
+	if err != nil {
+		t.Fatalf("reading the workflow: %v", err)
+	}
+	for _, list := range []struct{ name, pattern string }{
+		{"push", `(?m)^  push:\n(?:    .*\n)*?    paths:\n((?:      - .*\n)+)`},
+		{"pull_request", `(?m)^  pull_request:\n(?:    .*\n)*?    paths:\n((?:      - .*\n)+)`},
+		{"the code filter", `(?m)^            code:\n((?:              - .*\n)+)`},
+	} {
+		m := regexp.MustCompile(list.pattern).FindStringSubmatch(string(data))
+		if m == nil {
+			t.Errorf("%s: found no list of paths", list.name)
+		} else if !strings.Contains(m[1], "- 'Makefile'\n") {
+			t.Errorf("%s doesn't list 'Makefile'", list.name)
+		}
+	}
+}
+
 // fullSuiteCall is what `make test-functional` has to run: every scenario.
 const fullSuiteCall = "test -v ./test/functional/..."
 

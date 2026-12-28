@@ -1,0 +1,66 @@
+name: Documentation Flag Tests
+
+# Runs the one Go test that reads the documents, when only documents changed.
+#
+# TestFlagAdviceNamesRegisteredFlags fails when a document shows a flag that its
+# tsuku command doesn't have. A pull request with Go changes runs it in test.yml's
+# Unit Tests job. The documents aren't in test.yml's paths, because that would
+# start its matrix job as well, and leave the checks a release requires as skipped
+# on a commit that changed only documents.
+#
+# The same test holds this file to itself: the paths below, in both lists, have to
+# be the documents it reads, and TEST has to be its name. To add a document, change
+# flagAdviceGroups in cmd/tsuku/flag_advice_test.go and both lists together.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'README.md'
+      - 'CONTRIBUTING.md'
+      - 'docs/ENVIRONMENT.md'
+      - 'docs/guides/**/*.md'
+      - 'recipes/README.md'
+      - 'plugins/**/*.md'
+      - '.github/workflows/doc-flag-tests.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'README.md'
+      - 'CONTRIBUTING.md'
+      - 'docs/ENVIRONMENT.md'
+      - 'docs/guides/**/*.md'
+      - 'recipes/README.md'
+      - 'plugins/**/*.md'
+      - '.github/workflows/doc-flag-tests.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  doc-flags:
+    name: Flags in Documentation
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
+
+      - name: Set up Go
+        uses: actions/setup-go@7a3fe6cf4cb3a834922a1244abfce67bcef6a0c5  # v6.2.0
+        with:
+          go-version-file: 'go.mod'
+          cache-dependency-path: go.sum
+
+      - name: Check the flags that documents name
+        env:
+          TEST: TestFlagAdviceNamesRegisteredFlags
+        # go test passes when -run matches no test, so the output has to show
+        # that this one ran and passed.
+        run: |
+          set -o pipefail
+          go test -count=1 -v -run "^${TEST}\$" ./cmd/tsuku | tee "$RUNNER_TEMP/doc-flags.txt"
+          if ! grep -q "^--- PASS: ${TEST} " "$RUNNER_TEMP/doc-flags.txt"; then
+            echo "::error::${TEST} didn't run; was it renamed or skipped?"
+            exit 1
+          fi
