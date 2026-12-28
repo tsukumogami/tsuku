@@ -368,6 +368,8 @@ node_cases() {
   nodes "in a subgraph" '    subgraph M5["m"]' '    I1' '    I2["b"]' '    end' '    I1 & I2 --> I3'
   nodes "joined with &, on both sides" '    I1 & I2 --> I3 & M4' '    class M4 ready'
   nodes "after the end of a subgraph" '    subgraph Group' '    I1' '    end I2' '    I3'
+  nodes "a style line after the end of two subgraphs" '    subgraph Group' '    subgraph Part' '    I1' \
+    '    end end style I2 stroke:#e0e0e0' '    I3'
   nodes "after an accDescr" '    accDescr { about I9 } I1' '    accDescr {' '    about I9 } I2' '    I3'
   nodes "edge text without quotes" '    I1 -- a --> I2 == b ==> I3' '    I2 -. c .-> I3'
   nodes "a shape in braces" '    I1@{ shape: rect, label: "see I9" } --> I2@{ shape: rect }' '    I3@{ shape: rect }'

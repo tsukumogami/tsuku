@@ -146,7 +146,7 @@ if [[ "$MERMAID_COUNT" -eq 0 ]]; then
 fi
 
 # node_names : prints the I<number> and M<number> nodes of the diagram text on stdin, one per line and
-# in the order they stand. MM06 to MM09, MM11 and the edges behind MM17 to MM19 ask here.
+# in the order they stand. MM06 to MM09, MM11, MM15 to MM19 and MM21 use its answer.
 #
 # A name counts only where a node may stand: at the start of a line, or after ";", "&", "|", a link,
 # "}" (the end of a directive or an accDescr), "end", or "style" (Mermaid draws a node for that).
@@ -155,9 +155,9 @@ fi
 # these inside a label, or starts a line there, still counts.
 #
 # Whatever isn't printable ASCII counts as a blank before a name, since a no-break space is one to
-# Mermaid; a letter outside ASCII right before a name is dropped with it. A carriage return ends a
-# line, as Mermaid has it. Comment lines hold no nodes. A subgraph's name isn't a node; one with more
-# words behind it is a title, and names nothing.
+# Mermaid. So a letter outside ASCII right before a name is dropped too, and the name counts. A
+# carriage return ends a line, as Mermaid has it. Comment lines hold no nodes. A subgraph's name isn't
+# a node; one with more words behind it is a title, and names nothing.
 node_names() {
     tr '\r' '\n' | LC_ALL=C awk '
         /^[ \t]*%%/ && !/^[ \t]*%%[{]/ { next }
@@ -170,7 +170,7 @@ node_names() {
             parts = split($0, part, /;|&|[|]|[}]%*|--+[->xo]|==+[=>xo]|[.]-[>xo]?|~~~+/)
             for (i = 1; i <= parts; i++) {
                 sub(/^[^!-~]+/, "", part[i])
-                sub(/^(end|style)[^!-~]+/, "", part[i])
+                sub(/^((end|style)[^!-~]+)+/, "", part[i])
                 if (match(part[i], /^[IM][0-9]+/) && substr(part[i], RLENGTH + 1, 1) !~ /[A-Za-z0-9_]/) {
                     names[++count] = substr(part[i], 1, RLENGTH)
                 }
