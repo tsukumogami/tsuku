@@ -107,6 +107,39 @@ func ScanRecipeIdentities(dirs ...string) ([]RecipeIdentity, []string, error) {
 	return ids, warnings, nil
 }
 
+// SolvedDependencies returns the names of the dependencies that no longer block
+// a queue entry: queue entries with status success, recipes in the checkout, and
+// the names that embedded recipes list under [metadata.satisfies].
+//
+// From a recipe, only the names count under which `tsuku create` finds it in a
+// batch run. It looks a recipe up by its file's name. Without the registry's
+// recipe list, which a batch run doesn't fetch, it knows [metadata.satisfies]
+// of embedded recipes only. The "aliases" key never counts for a dependency.
+func SolvedDependencies(queue *UnifiedQueue, registry, embedded []RecipeIdentity) map[string]bool {
+	solved := make(map[string]bool)
+	for _, entry := range queue.Entries {
+		if entry.Status == StatusSuccess {
+			solved[entry.Name] = true
+		}
+	}
+	for _, recipes := range [][]RecipeIdentity{registry, embedded} {
+		for _, r := range recipes {
+			solved[strings.TrimSuffix(filepath.Base(r.Path), ".toml")] = true
+		}
+	}
+	for _, r := range embedded {
+		for key, names := range r.Satisfies {
+			if key == "aliases" {
+				continue
+			}
+			for _, name := range names {
+				solved[name] = true
+			}
+		}
+	}
+	return solved
+}
+
 // NormalizeSource returns a source in the form used for comparison. Recipes
 // install crates with cargo_install, which bootstrap records as "cargo:",
 // while the queue's discovery pipeline records the same crates as
