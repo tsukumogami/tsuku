@@ -1,22 +1,29 @@
 [metadata]
   name = "sdl2"
-  description = "Low-level access to audio, keyboard, mouse, joystick, and graphics"
-  homepage = "https://www.libsdl.org/"
-  version_format = ""
-  requires_sudo = false
-  tier = 0
-  type = ""
-  llm_validation = "skipped"
-supported_libc = ["glibc"]
+  description = "SDL2 library from sdl2-compat, another implementation of SDL2 that runs on SDL3"
+  homepage = "https://github.com/libsdl-org/sdl2-compat"
+  type = "library"
+  dependencies = ["sdl3"]
+  runtime_dependencies = ["sdl3"]
+  supported_libc = ["glibc"]
+  unsupported_platforms = ["darwin/amd64"]
+  unsupported_reason = "Homebrew has no sdl2-compat or sdl3 bottle for Intel Macs, and its Linux bottles need glibc"
 
+# Homebrew removed its sdl2 formula in favour of sdl2-compat.
 [[steps]]
   action = "homebrew"
-  formula = "sdl2"
+  formula = "sdl2-compat"
 
 [[steps]]
   action = "install_binaries"
-  binaries = ["bin/sdl2-config"]
+  install_mode = "directory"
+  outputs = ["lib/libSDL2-2.0.so.0", "lib/libSDL2.so", "lib/pkgconfig/sdl2.pc", "include/SDL2/SDL.h", "bin/sdl2-config"]
+  [steps.when]
+    os = ["linux"]
 
-[verify]
-  command = "sdl2-config --version"
-  pattern = ""
+[[steps]]
+  action = "install_binaries"
+  install_mode = "directory"
+  outputs = ["lib/libSDL2-2.0.0.dylib", "lib/libSDL2.dylib", "lib/pkgconfig/sdl2.pc", "include/SDL2/SDL.h", "bin/sdl2-config"]
+  [steps.when]
+    os = ["darwin"]

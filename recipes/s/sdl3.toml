@@ -6,6 +6,8 @@
   requires_sudo = false
   tier = 0
   type = "library"
+  unsupported_platforms = ["darwin/amd64"]
+  unsupported_reason = "Homebrew has no sdl3 bottle for Intel Macs"
   llm_validation = "skipped"
 
 [version]
@@ -20,6 +22,17 @@
   project_name = ""
   version_separator = ""
   timeline_tag = ""
+
+# The Linux bottle needs glibc 2.38. On an older system it would install and then not load.
+[[steps]]
+  action = "require_system"
+  command = "ldd"
+  version_flag = "--version"
+  version_regex = 'ldd \(.*\) ([0-9.]+)'
+  min_version = "2.38"
+  [steps.when]
+    libc = ["glibc"]
+    os = ["linux"]
 
 [[steps]]
   action = "homebrew"
