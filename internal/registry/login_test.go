@@ -1,0 +1,46 @@
+package registry
+
+import (
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+)
+
+// The registry's address can hold a login. No error prints it, and the kind of
+// the error stays the same.
+func TestRegistry_ErrorsLeaveOutTheLogin(t *testing.T) {
+	gone := httptest.NewServer(http.NotFoundHandler())
+	gone.Close()
+	host := strings.TrimPrefix(gone.URL, "http://")
+
+	for name, tc := range map[string]struct {
+		base     string
+		wantType ErrorType
+	}{
+		"name and password": {"http://example-user:example-password@" + host, ErrTypeConnection},
+		"name alone":        {"http://example-token@" + host, ErrTypeConnection},
+		"query":             {"http://" + host + "/x?token=example-token", ErrTypeConnection},
+		"bad address":       {"http://example-user:example-password/x@localhost", ErrTypeNetwork},
+	} {
+		t.Run(name, func(t *testing.T) {
+			reg := &Registry{BaseURL: tc.base, CacheDir: t.TempDir(), client: &http.Client{}}
+			_, recipeErr := reg.FetchRecipe(t.Context(), "sometool")
+			_, entryErr := reg.FetchDiscoveryEntry(t.Context(), "s/so/sometool.json")
+
+			for _, err := range []error{recipeErr, entryErr} {
+				var regErr *RegistryError
+				if !errors.As(err, &regErr) {
+					t.Fatalf("error = %v, want a *RegistryError", err)
+				}
+				if regErr.Type != tc.wantType {
+					t.Errorf("type = %v, want %v", regErr.Type, tc.wantType)
+				}
+				if strings.Contains(err.Error(), "example-") {
+					t.Errorf("error = %q, want it without the login", err)
+				}
+			}
+		})
+	}
+}

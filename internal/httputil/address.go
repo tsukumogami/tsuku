@@ -1,0 +1,43 @@
+package httputil
+
+import (
+	"errors"
+	"fmt"
+	"net/url"
+	"regexp"
+)
+
+// quotedText matches a piece of text that net/url quotes in its errors.
+var quotedText = regexp.MustCompile(` ?"(?:[^"\\]|\\.)*"`)
+
+// PrintableURL returns u without the parts that can hold a login or a token:
+// the user information, the query and the fragment. Without a host, the path is
+// left out too, since a mistyped address has its login there.
+func PrintableURL(u *url.URL) string {
+	printable := url.URL{Scheme: u.Scheme, Host: u.Host}
+	if u.Host != "" {
+		printable.Path = u.Path
+	}
+	return printable.String()
+}
+
+// HideLogin returns an error from making or sending a request, without the parts
+// of the address that can hold a login or a token. A request that was sent keeps
+// its *url.Error, so callers can still tell a transport fault by its type.
+func HideLogin(err error) error {
+	var urlErr *url.Error
+	if !errors.As(err, &urlErr) {
+		return err
+	}
+	if urlErr.Op == "parse" {
+		// The cause quotes the part of the address it stumbled over.
+		cause := quotedText.ReplaceAllString(urlErr.Err.Error(), "")
+		return fmt.Errorf("the address isn't a valid URL: %s", cause)
+	}
+	hidden := *urlErr
+	hidden.URL = "address left out"
+	if u, parseErr := url.Parse(urlErr.URL); parseErr == nil {
+		hidden.URL = PrintableURL(u)
+	}
+	return &hidden
+}

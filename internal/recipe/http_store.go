@@ -5,12 +5,13 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/tsukumogami/tsuku/internal/httputil"
 )
 
 // HTTPStore is a BackingStore that fetches files via HTTP with a built-in
@@ -145,12 +146,12 @@ func (s *HTTPStore) fetchAndCache(ctx context.Context, key string) ([]byte, erro
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
 	if err != nil {
-		return nil, badAddressError(key, address, err)
+		return nil, fmt.Errorf("creating request for %s: %w", key, httputil.HideLogin(err))
 	}
 
 	resp, err := s.client.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("fetching %s: %w", key, err)
+		return nil, fmt.Errorf("fetching %s: %w", key, httputil.HideLogin(err))
 	}
 	defer resp.Body.Close()
 
@@ -183,7 +184,7 @@ func (s *HTTPStore) conditionalFetch(ctx context.Context, key string, meta *Cach
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
 	if err != nil {
-		return nil, badAddressError(key, address, err)
+		return nil, fmt.Errorf("creating request for %s: %w", key, httputil.HideLogin(err))
 	}
 
 	if meta.ETag != "" {
@@ -195,7 +196,7 @@ func (s *HTTPStore) conditionalFetch(ctx context.Context, key string, meta *Cach
 
 	resp, err := s.client.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("fetching %s: %w", key, err)
+		return nil, fmt.Errorf("fetching %s: %w", key, httputil.HideLogin(err))
 	}
 	defer resp.Body.Close()
 
@@ -268,21 +269,6 @@ func (e *HTTPError) Error() string {
 	return fmt.Sprintf("HTTP %d from %s: %s", e.StatusCode, e.URL, e.Status)
 }
 
-// printableURL is u without the parts that can hold a login or a token.
-func printableURL(u *url.URL) string {
-	return (&url.URL{Scheme: u.Scheme, Host: u.Host, Path: u.Path}).String()
-}
-
-// badAddressError says that no request for key could be made, because address
-// isn't a valid URL. The cause repeats parts of the address, so it's left out
-// when the address can hold a login.
-func badAddressError(key, address string, cause error) error {
-	if strings.Contains(address, "@") {
-		return fmt.Errorf("creating request for %s: the registry's address isn't a valid URL", key)
-	}
-	return fmt.Errorf("creating request for %s: %w", key, cause)
-}
-
 // checkHTTPResponse returns an error for non-2xx status codes.
 func checkHTTPResponse(resp *http.Response) error {
 	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
@@ -292,7 +278,7 @@ func checkHTTPResponse(resp *http.Response) error {
 	httpErr := &HTTPError{
 		StatusCode: resp.StatusCode,
 		Status:     resp.Status,
-		URL:        printableURL(resp.Request.URL),
+		URL:        httputil.PrintableURL(resp.Request.URL),
 	}
 
 	if resp.StatusCode == http.StatusTooManyRequests {

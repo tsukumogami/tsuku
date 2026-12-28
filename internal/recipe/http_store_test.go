@@ -384,10 +384,12 @@ func TestHTTPStore_ErrorsLeaveOutTheLogin(t *testing.T) {
 	host := func(s *httptest.Server) string { return strings.TrimPrefix(s.URL, "http://") }
 
 	for name, tc := range map[string]struct{ base, want string }{
-		"error status": {"http://someone:hunter2@" + host(answering), "HTTP 503 from " + answering.URL + "/recipes/e/example.toml"},
-		"no server":    {"http://someone:hunter2@" + host(gone), "fetching recipes/e/example.toml: "},
-		"bad address":  {"http://someone:hunter2%zz@localhost", "creating request for recipes/e/example.toml: "},
-		"split login":  {"http://someone:hunter2/x@localhost", "creating request for recipes/e/example.toml: "},
+		"error status": {"http://example-user:example-password@" + host(answering), "HTTP 503 from " + answering.URL + "/recipes/e/example.toml"},
+		"no server":    {"http://example-user:example-password@" + host(gone), "fetching recipes/e/example.toml: "},
+		"name alone":   {"http://example-token@" + host(gone), "fetching recipes/e/example.toml: "},
+		"query":        {"http://" + host(gone) + "/x?token=example-token", "fetching recipes/e/example.toml: "},
+		"bad address":  {"http://example-user:example-password%zz@localhost", "creating request for recipes/e/example.toml: "},
+		"split login":  {"http://example-user:example-password/x@localhost", "creating request for recipes/e/example.toml: "},
 	} {
 		t.Run(name, func(t *testing.T) {
 			store := NewHTTPStore(HTTPStoreConfig{BaseURL: tc.base, CacheDir: t.TempDir()})
@@ -398,8 +400,8 @@ func TestHTTPStore_ErrorsLeaveOutTheLogin(t *testing.T) {
 			if !strings.HasPrefix(err.Error(), tc.want) {
 				t.Errorf("error = %q, want it to start with %q", err, tc.want)
 			}
-			if strings.Contains(err.Error(), "hunter2") {
-				t.Errorf("error = %q, want it without the password", err)
+			if strings.Contains(err.Error(), "example-password") || strings.Contains(err.Error(), "example-token") {
+				t.Errorf("error = %q, want it without the login", err)
 			}
 		})
 	}
