@@ -142,7 +142,7 @@ func TestRun_MarkPendingAsFailed(t *testing.T) {
 		},
 	}
 
-	result, err := Run(queue, dir)
+	result, err := Run(queue, dir, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -172,7 +172,7 @@ func TestRun_MarkPendingAsBlocked(t *testing.T) {
 		},
 	}
 
-	result, err := Run(queue, dir)
+	result, err := Run(queue, dir, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -197,7 +197,7 @@ func TestRun_ExpireBackoff(t *testing.T) {
 		},
 	}
 
-	result, err := Run(queue, dir)
+	result, err := Run(queue, dir, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -220,7 +220,7 @@ func TestRun_DoNotExpireActiveBackoff(t *testing.T) {
 		},
 	}
 
-	result, err := Run(queue, dir)
+	result, err := Run(queue, dir, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -245,7 +245,7 @@ func TestRun_Idempotency(t *testing.T) {
 		},
 	}
 
-	result, err := Run(queue, dir)
+	result, err := Run(queue, dir, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -270,7 +270,7 @@ func TestRun_SkipsSuccessEntries(t *testing.T) {
 		},
 	}
 
-	result, err := Run(queue, dir)
+	result, err := Run(queue, dir, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -296,7 +296,7 @@ func TestRun_MixedFailuresPreferBlocked(t *testing.T) {
 		},
 	}
 
-	result, err := Run(queue, dir)
+	result, err := Run(queue, dir, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -360,7 +360,7 @@ func runWith(t *testing.T, records string, entries ...batch.QueueEntry) *batch.U
 	dir := t.TempDir()
 	writeJSONL(t, dir, "failures.jsonl", records)
 	queue := &batch.UnifiedQueue{Entries: entries}
-	if _, err := Run(queue, dir); err != nil {
+	if _, err := Run(queue, dir, nil); err != nil {
 		t.Fatal(err)
 	}
 	return queue

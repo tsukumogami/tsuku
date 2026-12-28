@@ -35,7 +35,7 @@ func TestRun_NoBlockedEntries(t *testing.T) {
 		},
 	}
 
-	result, err := Run(queue, failDir)
+	result, err := Run(queue, failDir, batch.SolvedDependencies(queue, nil, nil))
 	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}
@@ -87,7 +87,7 @@ func TestRun_AllBlockersResolved(t *testing.T) {
 		},
 	}
 
-	result, err := Run(queue, failDir)
+	result, err := Run(queue, failDir, batch.SolvedDependencies(queue, nil, nil))
 	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}
@@ -143,7 +143,7 @@ func TestRun_PartialResolution(t *testing.T) {
 		},
 	}
 
-	result, err := Run(queue, failDir)
+	result, err := Run(queue, failDir, batch.SolvedDependencies(queue, nil, nil))
 	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}
@@ -185,7 +185,7 @@ func TestRun_EmptyFailuresDir(t *testing.T) {
 		},
 	}
 
-	_, err := Run(queue, failDir)
+	_, err := Run(queue, failDir, batch.SolvedDependencies(queue, nil, nil))
 	if err == nil {
 		t.Fatal("expected error for empty failures directory, got nil")
 	}
@@ -217,7 +217,7 @@ func TestRun_MultipleBlockersOneUnresolved(t *testing.T) {
 		},
 	}
 
-	result, err := Run(queue, failDir)
+	result, err := Run(queue, failDir, batch.SolvedDependencies(queue, nil, nil))
 	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}
@@ -254,7 +254,7 @@ func TestRun_BlockedEntryNoFailureRecord(t *testing.T) {
 		},
 	}
 
-	result, err := Run(queue, failDir)
+	result, err := Run(queue, failDir, batch.SolvedDependencies(queue, nil, nil))
 	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}
@@ -292,7 +292,7 @@ func TestRun_QueueModifiedInPlace(t *testing.T) {
 		},
 	}
 
-	_, err := Run(queue, failDir)
+	_, err := Run(queue, failDir, batch.SolvedDependencies(queue, nil, nil))
 	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}
@@ -328,7 +328,7 @@ func TestRun_LegacyBatchFormatFailures(t *testing.T) {
 		},
 	}
 
-	result, err := Run(queue, failDir)
+	result, err := Run(queue, failDir, batch.SolvedDependencies(queue, nil, nil))
 	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}
@@ -367,7 +367,7 @@ func TestRun_ChangeDetailsPopulated(t *testing.T) {
 		},
 	}
 
-	result, err := Run(queue, failDir)
+	result, err := Run(queue, failDir, batch.SolvedDependencies(queue, nil, nil))
 	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}
@@ -410,7 +410,7 @@ func TestRun_BlockersMatchedBySource(t *testing.T) {
 		// Named after the identifier in the record, but not its source.
 		{Name: "github/hub", Source: "homebrew:hub", Priority: 3, Status: batch.StatusBlocked, Confidence: "auto"},
 	}}
-	result, err := Run(queue, dir)
+	result, err := Run(queue, dir, batch.SolvedDependencies(queue, nil, nil))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -17,8 +17,8 @@ decision: |
   cmd/queue-maintain/ Go CLI that performs requeue and reorder in one pass. Make
   update-queue-status.yml the sole writer of priority-queue.json on main by
   removing queue writes from batch-generate.yml's PR creation step. Recipe
-  existence is checked via queue status (entries marked "success") rather than
-  filesystem lookups. A one-time migration re-queues all currently-blocked
+  existence is checked via queue status (entries marked "success") and, since a
+  later change, the recipes in the checkout. A one-time migration re-queues all currently-blocked
   entries to accelerate clearing stale ecosystem name mismatches.
 rationale: |
   Consolidating into Go eliminates the format mismatch and avoids duplicating
@@ -147,6 +147,8 @@ The requeue logic needs to know whether a blocker dependency's recipe now exists
 
 #### Chosen: Queue Status Check
 
+**Changed since:** a recipe in the checkout resolves a dependency too, whether or not the queue has an entry for it. So does a name that an embedded recipe lists under `[metadata.satisfies]`, except `aliases`. The same names from other recipes don't count, because a batch run doesn't fetch the registry's recipe list and can't find them. `batch.SolvedDependencies` builds the set. The rest of this section describes the original check.
+
 A dependency is "resolved" if its name appears in the queue with status "success". The tool loads the full queue and builds a resolved-names set from all "success" entries. For each blocked entry, it checks whether all entries in its `blocked_by` list are in the resolved set. If so, it flips the entry from "blocked" to "pending".
 
 The check is self-contained -- no filesystem access, no recipe loading. `update-queue-status.yml` marks recipes as "success" in the same workflow run before queue-maintain executes, so the queue already reflects the current state.
@@ -193,7 +195,7 @@ Add a mark-failures step to `queue-maintain` that reads failure JSONL data and u
 
 The new step order in `queue-maintain` is:
 
-1. **Mark failures**: for each `pending` entry with more failures in JSONL than its current `failure_count`, set status to `blocked` (if `missing_dep` with `blocked_by`) or `failed` (otherwise). For `failed` entries past their `next_retry_at`, flip back to `pending`.
+1. **Mark failures**: for each `pending` entry with more failures in JSONL than its current `failure_count`, set status to `blocked` (if `missing_dep` with a dependency in `blocked_by` that isn't resolved) or `failed` (otherwise). An entry whose dependencies are all resolved would leave `blocked` in step 2 at once, without any delay. For `failed` entries past their `next_retry_at`, flip back to `pending`.
 2. **Requeue**: blocked -> pending when all blocking deps resolved (existing).
 3. **Reorder**: sort by priority and transitive blocking impact (existing).
 
@@ -215,11 +217,11 @@ The new step order in `queue-maintain` is:
 
 ### Summary
 
-We're replacing `scripts/requeue-unblocked.sh` and `cmd/reorder-queue/` with a single `cmd/queue-maintain/` Go CLI that performs mark-failures, requeue, and reorder in one pass. The tool loads the unified queue and failure JSONL data once, marks entries as failed or blocked based on failure records, scans for blocked entries whose dependencies now have status "success" in the queue and flips them to "pending", then reorders all entries within each priority level by transitive blocking impact. It writes the result back to the unified queue file.
+We're replacing `scripts/requeue-unblocked.sh` and `cmd/reorder-queue/` with a single `cmd/queue-maintain/` Go CLI that performs mark-failures, requeue, and reorder in one pass. The tool loads the unified queue and failure JSONL data once, marks entries as failed or blocked based on failure records, scans for blocked entries whose dependencies now have status "success" in the queue or a recipe in the checkout and flips them to "pending", then reorders all entries within each priority level by transitive blocking impact. It writes the result back to the unified queue file.
 
 The workflow integration makes `update-queue-status.yml` the single owner of `priority-queue.json` on main. After marking merged recipes as "success" (its existing behavior), it builds and runs `queue-maintain`, which requeues any newly-unblockable packages and reorders the queue. The queue modifications from `batch-generate.yml`'s PR creation step are removed -- when batch PRs merge, `update-queue-status.yml` handles the queue state. `batch-generate.yml` still runs `queue-maintain` locally during its generate and merge jobs (replacing the current `requeue-unblocked.sh` calls), but those queue changes stay in the batch working tree and only the recipe files go into the batch PR.
 
-The requeue logic checks recipe existence via queue status: a blocker is "resolved" if its name appears as a "success" entry in the queue. In `update-queue-status.yml`, the status-update step runs first and marks recipes as "success" before `queue-maintain` executes. In `batch-generate.yml`, the batch orchestrator marks generated recipes in its working tree before `queue-maintain` runs.
+The requeue logic checks recipe existence via queue status: a blocker is "resolved" if its name appears as a "success" entry in the queue. Recipes in the checkout count too since a later change, see Decision 3. In `update-queue-status.yml`, the status-update step runs first and marks recipes as "success" before `queue-maintain` executes. In `batch-generate.yml`, the batch orchestrator marks generated recipes in its working tree before `queue-maintain` runs.
 
 Some existing `blocked_by` entries use ecosystem package names (e.g., `"openssl@3"`) that differ from recipe names (e.g., `"openssl"`). The exact-match check won't catch these, but PR #1824's `satisfies` metadata means the recipe loader now resolves these names at install time. Future batch runs won't produce `missing_dep` failures for covered names, so the stale data ages out naturally. To accelerate this, a one-time migration step re-queues all currently-blocked entries so they get retried with the satisfies-aware loader.
 
@@ -249,16 +251,15 @@ type Change struct {
 
 // Run takes the already-loaded queue and failures directory path.
 // It modifies the queue in place (caller controls I/O).
-func Run(queue *batch.UnifiedQueue, failuresDir string) (*Result, error)
+func Run(queue *batch.UnifiedQueue, failuresDir string, resolved map[string]bool) (*Result, error)
 ```
 
 The `Run()` function:
 1. Loads the blocker map via the shared function in `internal/blocker/`
 2. Builds a reverse index: package-to-blockers (inverting the blocker-to-packages map from failure data)
-3. Builds a set of "resolved" dependency names from entries in the queue with status "success"
-4. For each blocked entry, looks up its blockers (from the reverse index) and checks each against the resolved set
-5. If all blockers are resolved, flips status from "blocked" to "pending"
-6. Modifies the queue in place, returns the result
+3. For each blocked entry, looks up its blockers (from the reverse index) and checks each against the resolved set
+4. If all blockers are resolved, flips status from "blocked" to "pending"
+5. Modifies the queue in place, returns the result
 
 ### Modified Package: `internal/reorder/`
 
