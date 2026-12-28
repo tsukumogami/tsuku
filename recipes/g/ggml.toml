@@ -1,0 +1,30 @@
+[metadata]
+name = "ggml"
+description = "Tensor library for machine learning"
+homepage = "https://github.com/ggml-org/ggml"
+type = "library"
+dependencies = ["libgomp"]
+runtime_dependencies = ["libgomp"]
+supported_os = ["linux"]
+supported_libc = ["glibc"]
+unsupported_reason = "Only the Linux package has been tried, and it needs glibc"
+
+# The package needs glibc 2.38. On an older system it would install and then not load.
+[[steps]]
+action = "require_system"
+command = "ldd"
+version_flag = "--version"
+version_regex = 'ldd \(.*\) ([0-9.]+)'
+min_version = "2.38"
+
+[[steps]]
+action = "homebrew"
+formula = "ggml"
+
+# libexec holds one CPU backend for each processor generation. ggml looks for
+# them in Homebrew's own folder and beside the running program, so a tool that
+# uses ggml links them into its bin folder.
+[[steps]]
+action = "install_binaries"
+install_mode = "directory"
+outputs = ["lib/libggml.so", "lib/libggml.so.1", "lib/libggml-base.so", "lib/libggml-base.so.1", "include/ggml.h"]
