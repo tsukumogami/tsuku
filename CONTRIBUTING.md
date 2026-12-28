@@ -110,41 +110,35 @@ gh --version
 
 ### Testing Build Essentials
 
-Build essential recipes (compilers, libraries) require additional validation beyond standard tests. Three validation scripts ensure build essentials work correctly across platforms:
+Build essential recipes (compilers, libraries) require additional validation beyond standard tests. Two validation scripts ensure build essentials work correctly across platforms:
 
 **verify-tool.sh** - Functional verification
 ```bash
 # Ensures the tool runs correctly
-./test/scripts/verify-tool.sh zlib
+./test/scripts/verify-tool.sh cmake
 ./test/scripts/verify-tool.sh make
 ```
 
-**verify-relocation.sh** - Relocation verification
+**verify-binary.sh** - Relocation and dependency verification
 ```bash
-# Ensures no hardcoded paths in binaries
-# Linux: RPATH uses $ORIGIN, no /usr/local or /home/linuxbrew
-# macOS: install_name uses @rpath, no /opt/homebrew hardcoding
-./test/scripts/verify-relocation.sh zlib
+# Fails on hardcoded paths in binaries, such as /usr/local or /home/linuxbrew
+# Linux: checks the RPATH, and also fails on a missing library
+# macOS: checks the library paths that otool -L shows
+# Warns about dependencies that are neither tsuku-provided nor known system libraries
+./test/scripts/verify-binary.sh cmake
 ```
 
-**verify-no-system-deps.sh** - Self-containment verification
-```bash
-# Ensures tool uses only tsuku-provided deps
-# Linux: ldd shows only $TSUKU_HOME paths and libc
-# macOS: otool -L shows only @rpath and system frameworks
-./test/scripts/verify-no-system-deps.sh zlib
-```
+Both scripts look in `$TSUKU_HOME/tools/`. A library recipe such as `zlib` is installed in `$TSUKU_HOME/libs/`, so they don't find it.
 
 Example workflow for testing a build essential recipe:
 ```bash
 # Build and install
 go build -o tsuku ./cmd/tsuku
-./tsuku install zlib
+./tsuku install cmake
 
-# Run all three validation scripts
-./test/scripts/verify-tool.sh zlib
-./test/scripts/verify-relocation.sh zlib
-./test/scripts/verify-no-system-deps.sh zlib
+# Run both validation scripts
+./test/scripts/verify-tool.sh cmake
+./test/scripts/verify-binary.sh cmake
 ```
 
 See `.github/workflows/build-essentials.yml` for the complete validation matrix (2 platforms: Linux x86_64, macOS ARM).
@@ -259,7 +253,7 @@ Tsuku has three recipe directories, each serving a different purpose:
 |-----------|---------|-------------------|-------------|
 | `internal/recipe/recipes/` | Action dependencies | Yes | Only recipes in [EMBEDDED_RECIPES.md](docs/EMBEDDED_RECIPES.md) |
 | `recipes/` | User-installable tools | No (fetched from registry) | Most new recipes |
-| `testdata/recipes/` | CI feature coverage | Yes | Testing package manager actions |
+| `testdata/recipes/` | CI feature coverage | No (read by path) | Testing package manager actions |
 
 ### Choosing the Right Directory
 
@@ -294,7 +288,7 @@ tsuku create bat --from crates.io
 tsuku create jq --from homebrew:jq
 ```
 
-Generated recipes are stored in `$TSUKU_HOME/recipes/` and can be used as a starting point. If you want to contribute the recipe to the registry, copy and adapt it to `internal/recipe/recipes/`.
+Generated recipes are stored in `$TSUKU_HOME/recipes/` and can be used as a starting point. If you want to contribute the recipe to the registry, copy it to `recipes/<first-letter>/` and adapt it there.
 
 For tools not in supported ecosystems, or when you need more control, create a recipe manually.
 
