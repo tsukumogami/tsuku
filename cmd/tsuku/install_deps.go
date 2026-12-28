@@ -857,7 +857,7 @@ func installWithDependencies(ctx context.Context, args installArgs, visited map[
 			reporter.Status(fmt.Sprintf("Verifying %s@%s", toolName, version))
 
 			if err := verifyInstalled(r, toolName, cfg, mgr); err != nil {
-				return stepBackFrom(snapshot, toolName, version, globalCtx.Err() != nil, err)
+				return stepBackFrom(snapshot, toolName, version, canceledMeanwhile(globalCtx), err)
 			}
 		} else {
 			reporter.Log("Note: Recipe has no verify command, skipping verification")

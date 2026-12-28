@@ -1,7 +1,9 @@
 package main
 
 import (
+	"context"
 	"fmt"
+	"time"
 
 	"github.com/tsukumogami/tsuku/internal/install"
 )
@@ -16,6 +18,22 @@ type failedVerification struct {
 	after         install.StepBackResult
 	stepBackErr   error // why going back failed
 	err           error
+}
+
+// cancelGrace is how long a failed verification waits for a cancellation that
+// is still on its way.
+var cancelGrace = 100 * time.Millisecond
+
+// canceledMeanwhile reports whether ctx is canceled, now or within cancelGrace.
+// Ctrl-C in a terminal reaches the verification command and tsuku at the same
+// time, so the command can end before tsuku's signal handler has canceled ctx.
+func canceledMeanwhile(ctx context.Context) bool {
+	select {
+	case <-ctx.Done():
+		return true
+	case <-time.After(cancelGrace):
+		return ctx.Err() != nil
+	}
 }
 
 // stepBackFrom goes back to the version before the one that failed its

@@ -16,6 +16,7 @@ func TestRemove_ForgetsTheFailure(t *testing.T) {
 		stays     bool
 	}{
 		"only version by name":        {arg: "madeup@2.0.0", attempted: "2.0.0", only: true},
+		"only version, other failed":  {arg: "madeup@2.0.0", attempted: "3.0.0", only: true},
 		"all versions":                {arg: "madeup", attempted: "3.0.0"},
 		"the version that failed":     {arg: "madeup@2.0.0", attempted: "2.0.0"},
 		"another version than failed": {arg: "madeup@2.0.0", attempted: "3.0.0", stays: true},

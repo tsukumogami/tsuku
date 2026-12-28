@@ -952,7 +952,9 @@ The manager publishes a success before the new version is verified. So
 `newInstallBus` (`cmd/tsuku/events_wiring.go`) holds the success of a tool or a
 library until the installation has ended, whoever started it. If the verification
 fails, the success is dropped. In a foreground command the bus then publishes the
-failure in its place; in a background update, `MaybeAutoApply` does.
+failure in its place; in a background update, `MaybeAutoApply` does. An update
+that is canceled during the verification publishes neither if the version from
+before is active again.
 
 A new version that fails its verification is taken back first:
 `install.ToolSnapshot` makes the version that was active before active again, with

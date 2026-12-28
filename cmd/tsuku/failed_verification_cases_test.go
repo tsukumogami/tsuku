@@ -579,6 +579,35 @@ func TestFailedVerification_CanceledByHand(t *testing.T) {
 	}
 }
 
+// Ctrl-C can end the verification command before tsuku itself notices it.
+func TestFailedVerification_CancellationArrivesLate(t *testing.T) {
+	grace := cancelGrace
+	cancelGrace = 30 * time.Second // ends as soon as the cancellation arrives
+	t.Cleanup(func() { cancelGrace = grace })
+
+	b := newBgUpdate(t)
+	ctx, cancel := context.WithCancel(globalCtx)
+	t.Cleanup(cancel)
+	globalCtx = ctx
+	ended := filepath.Join(b.cfg.HomeDir, "ended")
+	loader.CacheRecipe(bgTool, madeupUpdate("touch "+ended+"; false"))
+	go func() {
+		for ctx.Err() == nil {
+			if _, err := os.Stat(ended); err == nil {
+				time.Sleep(300 * time.Millisecond)
+				cancel()
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}()
+
+	err := b.installByHand(installArgs{ReqVersion: "2.0.0", VersionConstraint: "2.0.0"})
+	b.wantError(err, "madeup 2.0.0 couldn't be verified because the run was canceled, and was removed; 1.0.0 is active again: ")
+	if n := b.notice(bgTool); n != nil {
+		t.Errorf("stored notice = %+v, want none", n)
+	}
+}
+
 func TestAlreadyInstalled_ProjectInstallIsSilent(t *testing.T) {
 	b := newBgUpdate(t)
 	loader.CacheRecipe(bgTool, madeupRecipe("true"))
