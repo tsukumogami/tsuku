@@ -37,7 +37,7 @@ func HideLogin(err error) error {
 	}
 	hidden := *urlErr
 	hidden.URL = "address left out"
-	if u, parseErr := url.Parse(urlErr.URL); parseErr == nil {
+	if u, parseErr := url.Parse(urlErr.URL); parseErr == nil && u.Host != "" {
 		hidden.URL = PrintableURL(u)
 	}
 	return &hidden

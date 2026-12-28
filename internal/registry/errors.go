@@ -165,7 +165,8 @@ func classifyError(err error) ErrorType {
 
 // WrapNetworkError wraps a network error with the appropriate error type based on classification.
 // This is a convenience function for creating properly typed RegistryErrors from network operations.
-// The registry's address can hold a login, which the wrapped error leaves out.
+// The registry's address can hold a login, which is left out of an err that comes
+// straight from net/http. One that is wrapped already is kept as it is.
 func WrapNetworkError(err error, recipe, message string) *RegistryError {
 	return &RegistryError{
 		Type:    classifyError(err),

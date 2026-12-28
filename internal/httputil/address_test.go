@@ -59,6 +59,12 @@ func TestHideLogin_KeepsTheTypeAndTheCause(t *testing.T) {
 		t.Errorf("HideLogin() = %q, want %q", err, want)
 	}
 
+	// A failed redirect can leave an address without a host.
+	err = HideLogin(&url.Error{Op: "Get", URL: "/example-token", Err: cause})
+	if want := `Get "address left out": connection refused`; err.Error() != want {
+		t.Errorf("HideLogin() = %q, want %q", err, want)
+	}
+
 	if got := HideLogin(cause); got != cause {
 		t.Errorf("HideLogin() = %v, want another kind of error unchanged", got)
 	}

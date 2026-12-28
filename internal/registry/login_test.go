@@ -68,3 +68,18 @@ func TestFetchManifest_ErrorsLeaveOutTheLogin(t *testing.T) {
 		})
 	}
 }
+
+// With a local registry the recipe list is a file. A web address there is an
+// error that says so, and it doesn't repeat the address.
+func TestFetchManifest_WebAddressWithALocalRegistry(t *testing.T) {
+	t.Setenv(EnvRegistryURL, t.TempDir())
+	t.Setenv(EnvManifestURL, "https://example-user:example-password@registry.invalid/recipes.json")
+
+	_, err := New(t.TempDir()).FetchManifest(t.Context())
+	if err == nil {
+		t.Fatal("FetchManifest() succeeded")
+	}
+	if !strings.Contains(err.Error(), "has to be a file path") || strings.Contains(err.Error(), "example-") {
+		t.Errorf("error = %q, want it to ask for a file path, without the login", err)
+	}
+}

@@ -99,6 +99,10 @@ func (r *Registry) FetchManifest(ctx context.Context) (*Manifest, error) {
 	var err error
 
 	if r.isLocal {
+		if !isLocalPath(url) {
+			// The address can hold a login, so the error doesn't repeat it.
+			return nil, fmt.Errorf("%s is a web address, but it has to be a file path while %s is a local folder", EnvManifestURL, EnvRegistryURL)
+		}
 		data, err = os.ReadFile(url)
 		if err != nil {
 			return nil, fmt.Errorf("failed to read manifest from local registry: %w", err)
