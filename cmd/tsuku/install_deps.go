@@ -22,7 +22,7 @@ import (
 // planRetrievalConfig configures the plan retrieval flow.
 type planRetrievalConfig struct {
 	Tool              string               // Tool name
-	VersionConstraint string               // User's version constraint (e.g., "14.1.0", "", "@lts")
+	VersionConstraint string               // The version to install (e.g., "14.1.0", "", "@lts")
 	Fresh             bool                 // If true, skip cache and regenerate plan
 	OS                string               // Target OS (defaults to runtime.GOOS)
 	Arch              string               // Target arch (defaults to runtime.GOARCH)
@@ -85,14 +85,12 @@ func getOrGeneratePlanWith(
 	// Phase 1: Version Resolution (ALWAYS runs)
 	resolvedVersion, err := resolver.ResolveVersion(ctx, cfg.VersionConstraint)
 	if err != nil {
-		// If user requested a specific version, fail with error instead of falling back
-		if cfg.VersionConstraint != "" {
+		// Only a tool that has no version goes on without one.
+		if !errors.Is(err, executor.ErrUnversioned) {
 			return nil, fmt.Errorf("version resolution failed: %w", err)
 		}
-		// Fall back to "dev" version for recipes without proper version sources
-		// This matches the behavior in executor.Execute() for backward compatibility
-		reporter.Warn("version resolution failed: %v, using 'dev'", err)
-		resolvedVersion = "dev"
+		reporter.Warn("%s", executor.UnversionedNotice(cfg.Tool))
+		resolvedVersion = executor.DevVersion
 	}
 
 	// Generate cache key from resolution output
@@ -114,6 +112,11 @@ func getOrGeneratePlanWith(
 		// recipe's source has changed.
 		if cachedPlan != nil && cfg.CachedPlanFits != nil && !cfg.CachedPlanFits(cachedPlan) {
 			reporter.Status("Cached plan comes from another source, regenerating...")
+			cachedPlan = nil
+		}
+		// An older tsuku could store a plan without a version for "dev".
+		if cachedPlan != nil && cachedPlan.Version != resolvedVersion {
+			reporter.Status("Cached plan is for another version, regenerating...")
 			cachedPlan = nil
 		}
 		if err == nil && cachedPlan != nil {
@@ -555,10 +558,9 @@ func installWithDependencies(ctx context.Context, args installArgs, visited map[
 	defer exec.Cleanup()
 
 	// Auto-install eval-time deps during the install path. This is what
-	// makes Executor.ResolveVersion (the cache-key step below) and
-	// resolveVersionWith (later, in plan generation) agree on the
-	// version: both probe the same bundled python-standalone, which is
-	// installed here if missing.
+	// makes Executor.ResolveVersion (the cache-key step below) find a
+	// version that fits the bundled python-standalone, which is installed
+	// here if missing. The plan is then made for that version.
 	exec.SetEvalDepsCallback(installEvalDepsCallback, true)
 
 	// Set tools directory for finding other installed tools
@@ -622,7 +624,7 @@ func installWithDependencies(ctx context.Context, args installArgs, visited map[
 	// Get or generate installation plan (two-phase flow)
 	planCfg := planRetrievalConfig{
 		Tool:              toolName,
-		VersionConstraint: versionConstraint,
+		VersionConstraint: reqVersion,
 		Fresh:             installFresh,
 		DownloadCacheDir:  cfg.DownloadCacheDir,
 		RecipeLoader:      loader,
@@ -641,9 +643,6 @@ func installWithDependencies(ctx context.Context, args installArgs, visited map[
 	}
 
 	planVersion := plan.Version
-	if planVersion == "" {
-		planVersion = "dev"
-	}
 
 	// A recipe that learns its address from the version lookup can be compared
 	// only now, with its plan.
@@ -677,6 +676,13 @@ func installWithDependencies(ctx context.Context, args installArgs, visited map[
 	// replaces the tool directory, so files written by older code are rewritten
 	// by the current code. Nothing else reaches that path -- `--force` only
 	// suppresses security prompts, and `--fresh` only regenerates the plan.
+	//
+	// An active "dev" goes past it as well. It took the place of a version that
+	// couldn't be looked up, so the version found now has to become active,
+	// even when it's still on disk from before.
+	if recorded != nil && recorded.ActiveVersion == executor.DevVersion && planVersion != executor.DevVersion {
+		reinstall = true
+	}
 	if mgr.IsVersionInstalled(toolName, planVersion) && !isHiddenTool(mgr, toolName) && !reinstall {
 		reporter.Status(fmt.Sprintf("%s@%s is already installed", toolName, planVersion))
 		// Not for a project, which uses its own version whichever is active, nor
@@ -731,10 +737,6 @@ func installWithDependencies(ctx context.Context, args installArgs, visited map[
 
 	// Get version from plan (plan always has resolved version)
 	version := plan.Version
-	if version == "" {
-		// Fallback for recipes without dynamic versioning
-		version = "dev"
-	}
 
 	// Install to permanent location
 	// cfg is already loaded

@@ -154,9 +154,6 @@ func installLibrary(ctx context.Context, libName, reqVersion string, reinstall b
 	}
 
 	version := plan.Version
-	if version == "" {
-		version = "dev"
-	}
 
 	// Check if this specific version is already installed
 	if mgr.IsLibraryInstalled(libName, version) && !reinstall {

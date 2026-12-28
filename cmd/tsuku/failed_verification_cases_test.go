@@ -17,6 +17,14 @@ import (
 	"github.com/tsukumogami/tsuku/internal/telemetry"
 )
 
+// madeupUpdate is madeupRecipe with a version source, which an update to a named
+// version needs.
+func madeupUpdate(verify string) *recipe.Recipe {
+	r := madeupRecipe(verify)
+	r.Version = bgSource
+	return r
+}
+
 func madeupRecipe(verify string, steps ...recipe.Step) *recipe.Recipe {
 	return &recipe.Recipe{
 		Metadata: recipe.MetadataSection{Name: bgTool, Binaries: []string{"bin/" + bgTool}},
@@ -176,7 +184,7 @@ func TestFailedVerification_CanceledBackgroundRun(t *testing.T) {
 	b := newBgUpdate(t)
 	b.addPending(bgTool, goodStep)
 	started := filepath.Join(b.cfg.HomeDir, "started")
-	loader.CacheRecipe(bgTool, madeupRecipe("touch "+started+"; sleep 1; false"))
+	loader.CacheRecipe(bgTool, madeupUpdate("touch "+started+"; sleep 1; false"))
 
 	b.cancelOnceThereIs(started)
 	b.applyUpdates()
@@ -194,10 +202,10 @@ func TestFailedVerification_CanceledBackgroundRun(t *testing.T) {
 	}
 
 	globalCtx = lifecycleCtx()
-	loader.CacheRecipe(bgTool, madeupRecipe("true"))
+	loader.CacheRecipe(bgTool, madeupUpdate("true"))
 	b.applyUpdates()
-	if got := b.active(bgTool); got != "dev" {
-		t.Errorf("active version after the next run = %s, want dev", got)
+	if got := b.active(bgTool); got != "2.0.0" {
+		t.Errorf("active version after the next run = %s, want 2.0.0", got)
 	}
 }
 
@@ -243,20 +251,20 @@ func TestFailedVerification_BackgroundStepBackFails(t *testing.T) {
 			})
 			// A folder with something in it can't be replaced by the old file.
 			started := filepath.Join(b.cfg.HomeDir, "started")
-			loader.CacheRecipe(bgTool, madeupRecipe(
+			loader.CacheRecipe(bgTool, madeupUpdate(
 				"rm "+file+"; mkdir -p "+file+"/in-the-way; touch "+started+"; sleep 1; false"))
 			if canceled {
 				b.cancelOnceThereIs(started)
 			}
 			b.applyUpdates()
 
-			if got := b.active(bgTool); got != "dev" {
-				t.Fatalf("active version = %s, want dev, since going back failed", got)
+			if got := b.active(bgTool); got != "2.0.0" {
+				t.Fatalf("active version = %s, want 2.0.0, since going back failed", got)
 			}
 			n := b.stored()
-			b.wantAll("the notice", n.Error, "dev is active now, and 'tsuku rollback madeup' switches back (tsuku couldn't go back: ")
-			if n.ActiveVersion != "dev" {
-				t.Errorf("the notice names %q as active, want dev", n.ActiveVersion)
+			b.wantAll("the notice", n.Error, "2.0.0 is active now, and 'tsuku rollback madeup' switches back (tsuku couldn't go back: ")
+			if n.ActiveVersion != "2.0.0" {
+				t.Errorf("the notice names %q as active, want 2.0.0", n.ActiveVersion)
 			}
 		})
 	}
@@ -266,8 +274,8 @@ func TestFailedVerification_BackgroundStepBackFails(t *testing.T) {
 // has to say so, or the tool would stay at the old version without a word.
 func TestAlreadyInstalled_BackgroundRunSaysWhyNothingChanged(t *testing.T) {
 	b := newBgUpdate(t)
-	loader.CacheRecipe(bgTool, madeupRecipe("true"))
-	if err := b.installByHand(installArgs{}); err != nil {
+	loader.CacheRecipe(bgTool, madeupUpdate("true"))
+	if err := b.installByHand(installArgs{ReqVersion: "2.0.0", VersionConstraint: "2.0.0"}); err != nil {
 		t.Fatal(err)
 	}
 	b.setToolState(func(ts *install.ToolState) { ts.ActiveVersion = "1.0.0" })
@@ -279,7 +287,7 @@ func TestAlreadyInstalled_BackgroundRunSaysWhyNothingChanged(t *testing.T) {
 	if got := b.active(bgTool); got != "1.0.0" {
 		t.Errorf("active version = %s, want 1.0.0", got)
 	}
-	b.wantAll("the next command", b.nextCommand(), "madeup dev is installed, but 1.0.0 is active", "tsuku activate madeup dev")
+	b.wantAll("the next command", b.nextCommand(), "madeup 2.0.0 is installed, but 1.0.0 is active", "tsuku activate madeup 2.0.0")
 }
 
 // A project uses its own version whichever one is active.
@@ -422,6 +430,12 @@ func TestFailedVerification_UpdateAllGoesOn(t *testing.T) {
 	b := newBgUpdate(t)
 	const other = "zother" // comes after bgTool
 	b.addPending(other, stepFor(other))
+	// Without a version source, so that nothing is looked up online.
+	loader.CacheRecipe(other, &recipe.Recipe{
+		Metadata: recipe.MetadataSection{Name: other, Binaries: []string{"bin/" + other}},
+		Steps:    []recipe.Step{{Action: "run_command", Params: map[string]any{"command": stepFor(other)}}},
+		Verify:   &recipe.VerifySection{Command: "true"},
+	})
 	loader.CacheRecipe(bgTool, madeupRecipe("echo wrong library; false"))
 
 	got := runCommandOutcome(t, func() error {

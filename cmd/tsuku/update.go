@@ -9,11 +9,13 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/tsukumogami/tsuku/internal/config"
+	"github.com/tsukumogami/tsuku/internal/executor"
 	"github.com/tsukumogami/tsuku/internal/install"
 	"github.com/tsukumogami/tsuku/internal/installevents"
 	"github.com/tsukumogami/tsuku/internal/progress"
 	"github.com/tsukumogami/tsuku/internal/telemetry"
 	"github.com/tsukumogami/tsuku/internal/toolsource"
+	"github.com/tsukumogami/tsuku/internal/version"
 )
 
 var (
@@ -96,19 +98,6 @@ Examples:
 			loader.CacheRecipe(toolName, r)
 		}
 
-		if updateDryRun {
-			if held := heldUpdate(globalCtx, toolName, state, r); held != nil {
-				logHeld(printStderrf, held)
-				exitWithCode(ExitSourceChanged)
-			}
-			printInfof("Checking updates for %s...\n", toolName)
-			if err := runDryRun(toolName, ""); err != nil {
-				printError(err)
-				exitWithCode(ExitInstallFailed)
-			}
-			return
-		}
-
 		// Read the Requested field to respect install-time version constraint.
 		// This ensures "tsuku update node" after "tsuku install node@18" stays
 		// within 18.x.y instead of jumping to the absolute latest.
@@ -121,6 +110,19 @@ Examples:
 			}
 		}
 
+		if updateDryRun {
+			if held := heldUpdate(globalCtx, toolName, state, r); held != nil {
+				logHeld(printStderrf, held)
+				exitWithCode(ExitSourceChanged)
+			}
+			printInfof("Checking updates for %s...\n", toolName)
+			if err := runDryRun(toolName, reqVersion); err != nil {
+				printError(err)
+				exitWithCode(ExitInstallFailed)
+			}
+			return
+		}
+
 		// Create a reporter here so that both the install progress and the
 		// outcome line share the same stream (stderr). This lets the TTY
 		// spinner be replaced in-place by the permanent outcome line via
@@ -131,12 +133,13 @@ Examples:
 		var inactive string // the version asked for, if it is installed but not active
 		newVersion, err := updateInstalledTool(mgr, toolName, reporter.Warn, func() error {
 			return runInstallWithReporter(installevents.WithSource(globalCtx, installevents.SourceManual), installArgs{
-				Tool:            toolName,
-				ReqVersion:      reqVersion,
-				IsExplicit:      true,
-				TelemetryClient: telemetryClient,
-				Reporter:        reporter,
-				Inactive:        &inactive,
+				Tool:              toolName,
+				ReqVersion:        reqVersion,
+				VersionConstraint: reqVersion, // stays recorded for the new version
+				IsExplicit:        true,
+				TelemetryClient:   telemetryClient,
+				Reporter:          reporter,
+				Inactive:          &inactive,
 			})
 		})
 		var held *toolsource.Held
@@ -333,14 +336,20 @@ func runUpdateAll(cmd *cobra.Command) {
 			}
 		}
 
-		// Skip exact-pinned tools
-		if install.PinLevelFromRequested(requested) == install.PinExact {
+		// Skip exact-pinned tools, unless "dev" was installed in place of the
+		// version they name.
+		exact := install.PinLevelFromRequested(requested) == install.PinExact
+		if exact && tool.Version != executor.DevVersion {
 			skipped++
 			continue
 		}
 
 		// Load recipe from correct source
 		r, loadErr := loadRecipeForTool(context.Background(), tool.Name, state, cfg)
+		if exact && loadErr == nil && !version.HasVersionSource(r) {
+			skipped++
+			continue
+		}
 		if loadErr == nil && r != nil {
 			loader.CacheRecipe(tool.Name, r)
 		}
@@ -351,7 +360,7 @@ func runUpdateAll(cmd *cobra.Command) {
 				logHeld(printStderrf, held)
 				continue
 			}
-			if err := runDryRun(tool.Name, ""); err != nil {
+			if err := runDryRun(tool.Name, requested); err != nil {
 				printError(err)
 				failed++
 			}
@@ -367,12 +376,13 @@ func runUpdateAll(cmd *cobra.Command) {
 		var inactive string // the version asked for, if it is installed but not active
 		newVersion, err := updateInstalledTool(mgr, tool.Name, toolReporter.Warn, func() error {
 			return runInstallWithReporter(installevents.WithSource(globalCtx, installevents.SourceManual), installArgs{
-				Tool:            tool.Name,
-				ReqVersion:      requested,
-				IsExplicit:      true,
-				TelemetryClient: telemetryClient,
-				Reporter:        toolReporter,
-				Inactive:        &inactive,
+				Tool:              tool.Name,
+				ReqVersion:        requested,
+				VersionConstraint: requested, // stays recorded for the new version
+				IsExplicit:        true,
+				TelemetryClient:   telemetryClient,
+				Reporter:          toolReporter,
+				Inactive:          &inactive,
 			})
 		})
 		// A tool whose source changed waits for its owner. The others go on.
