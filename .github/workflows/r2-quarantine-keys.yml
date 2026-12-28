@@ -31,6 +31,7 @@ on:
           - 2026-09-29-D-unregenerable-retained-versions
           - 2026-09-29-E-superseded-after-regeneration
           - 2026-10-30-F-orphan-recipes
+          - 2026-12-28-G-sentry-cli-snapshot
       dry_run:
         description: 'Report only; move nothing'
         type: boolean
@@ -69,6 +70,7 @@ jobs:
             [2026-09-29-D-unregenerable-retained-versions]=3
             [2026-09-29-E-superseded-after-regeneration]=86
             [2026-10-30-F-orphan-recipes]=28
+            [2026-12-28-G-sentry-cli-snapshot]=3
           )
           lists=(scripts/r2-delete-lists/*.txt)
           if [ "${#lists[@]}" -ne "${#EXPECT[@]}" ]; then
@@ -105,6 +107,7 @@ jobs:
             [2026-09-29-D-unregenerable-retained-versions]=3
             [2026-09-29-E-superseded-after-regeneration]=86
             [2026-10-30-F-orphan-recipes]=28
+            [2026-12-28-G-sentry-cli-snapshot]=3
           )
           ./scripts/r2-quarantine-keys.sh --list "scripts/r2-delete-lists/$LIST.txt" --expect "${EXPECT[$LIST]}" \
             | tee -a "$GITHUB_STEP_SUMMARY"
@@ -133,6 +136,7 @@ jobs:
             [2026-09-29-D-unregenerable-retained-versions]=3
             [2026-09-29-E-superseded-after-regeneration]=86
             [2026-10-30-F-orphan-recipes]=28
+            [2026-12-28-G-sentry-cli-snapshot]=3
           )
           ./scripts/r2-quarantine-keys.sh --list "scripts/r2-delete-lists/$LIST.txt" --expect "${EXPECT[$LIST]}" --execute \
             | tee -a "$GITHUB_STEP_SUMMARY"
