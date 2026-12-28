@@ -280,9 +280,9 @@ func (r *Runner) Run(ctx context.Context, command string, args []string, mode Mo
 
 	// The terminal check. It asks whether *this* command needs a prompt, and
 	// it asks here because here is the first place that question has an
-	// answer: below the declaration lookup, below the two fast paths that
-	// return without prompting, and below every gate that can lower a raised
-	// mode back to confirm.
+	// answer: below the declaration lookup, below the three returns that run an
+	// installed version without prompting, and below every gate that can lower a
+	// raised mode back to confirm.
 	//
 	// There is deliberately no declaredness term in the predicate. The command
 	// layer's check had one -- it asked whether the configuration declared

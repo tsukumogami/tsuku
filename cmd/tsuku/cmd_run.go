@@ -131,10 +131,7 @@ runs the installed version if that fits the project file, and says so once.`,
 		// declared anything at all.
 		runner.IsTerminal = func() bool { return term.IsTerminal(int(os.Stdin.Fd())) }
 		runner.SourceRegistered = sourceRegisteredIn(userCfg)
-		installer := &runInstaller{cfg: cfg, command: command}
-		runner.BeforeInstall = installer.checkSource
-		runner.BeforeDeclared = installer.checkDeclared
-		runner.Installer = installer
+		(&runInstaller{cfg: cfg, command: command}).attach(runner)
 		runner.Exec = func(binary string, execArgs []string, env []string) error {
 			return syscall.Exec(binary, execArgs, env)
 		}
@@ -237,6 +234,13 @@ func newRunWiring(cfg *config.Config, cwd string) runWiring {
 type runInstaller struct {
 	cfg     *config.Config
 	command string
+}
+
+// attach makes the runner ask i before it runs or installs a tool.
+func (i *runInstaller) attach(runner *autoinstall.Runner) {
+	runner.BeforeInstall = i.checkSource
+	runner.BeforeDeclared = i.checkDeclared
+	runner.Installer = i
 }
 
 func (i *runInstaller) Install(ctx context.Context, recipeName, version string) error {
