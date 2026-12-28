@@ -114,31 +114,31 @@ Build essential recipes (compilers, libraries) require additional validation bey
 
 **verify-tool.sh** - Functional verification
 ```bash
-# Ensures the tool runs correctly
-./test/scripts/verify-tool.sh cmake
+# Runs the tool's own test, or only asks for its version if the script has no test for it
+./test/scripts/verify-tool.sh pkg-config
 ./test/scripts/verify-tool.sh make
 ```
 
 **verify-binary.sh** - Relocation and dependency verification
 ```bash
-# Fails on hardcoded paths in binaries, such as /usr/local or /home/linuxbrew
+# Fails on hardcoded library paths, such as /usr/local or /home/linuxbrew
 # Linux: checks the RPATH, and also fails on a missing library
 # macOS: checks the library paths that otool -L shows
 # Warns about dependencies that are neither tsuku-provided nor known system libraries
-./test/scripts/verify-binary.sh cmake
+./test/scripts/verify-binary.sh pkg-config
 ```
 
-Both scripts look in `$TSUKU_HOME/tools/`. A library recipe such as `zlib` is installed in `$TSUKU_HOME/libs/`, so they don't find it.
+Neither script can test a library recipe such as `zlib`. Libraries are installed in `$TSUKU_HOME/libs/`, where the scripts don't look, and for some of them `verify-tool.sh` passes without testing anything.
 
 Example workflow for testing a build essential recipe:
 ```bash
-# Build and install
+# Build and install (pkg-config's recipe is embedded, so the build includes your edit)
 go build -o tsuku ./cmd/tsuku
-./tsuku install cmake
+./tsuku install pkg-config
 
 # Run both validation scripts
-./test/scripts/verify-tool.sh cmake
-./test/scripts/verify-binary.sh cmake
+./test/scripts/verify-tool.sh pkg-config
+./test/scripts/verify-binary.sh pkg-config
 ```
 
 See `.github/workflows/build-essentials.yml` for the complete validation matrix (2 platforms: Linux x86_64, macOS ARM).
@@ -453,6 +453,8 @@ CGO_ENABLED=0 go build -o tsuku ./cmd/tsuku
 ```
 
 Pass the path of your recipe file with `--recipe`, because a recipe's name doesn't lead to the file under `recipes/` in your checkout. An embedded recipe, under `internal/recipe/recipes/`, is built into tsuku, so its name gives you your edit only after you build tsuku again. `--recipe` works for it too.
+
+With `--recipe`, `--sandbox` asks for confirmation before it starts. In a script, add `--force`.
 
 Supported families: `debian`, `rhel`, `arch`, `suse`, `alpine`. Alpine uses musl libc instead of glibc, so pre-built glibc binaries won't work there.
 
@@ -962,7 +964,7 @@ The sandbox is always a Linux container, so it can't test `brew_install` or `bre
 ./tsuku verify-deps <recipe>
 ```
 
-Both commands take only a recipe's name, so they can't check the file under `recipes/` in your checkout. To list the recipes that such a file depends on, use:
+Both commands take a recipe's name and have no `--recipe` option, so by default they don't check the file under `recipes/` in your checkout. To list the recipes that such a file depends on, use:
 
 ```bash
 ./tsuku info --deps-only --recipe recipes/<first-letter>/<recipe>.toml
