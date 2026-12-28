@@ -35,7 +35,6 @@ still takes precedence if set.
 To configure your shell for the dev binary (so installed tools are on PATH):
 
 ```bash
-export TSUKU_HOME="$PWD/.tsuku-dev"
 eval "$(./tsuku shellenv)"
 ```
 
@@ -642,7 +641,7 @@ go build -o tsuku ./cmd/tsuku
 git diff testdata/golden/plans/
 
 # Test execution locally (current platform only)
-./tsuku install --plan testdata/golden/plans/embedded/<recipe>/<version>-<os>[-<family>]-<arch>.json --sandbox [--target-family <family>]
+./tsuku install --plan testdata/golden/plans/embedded/<recipe>/<version>-<os>[-<family>]-<arch>.json --sandbox
 
 # Commit both recipe and golden file changes
 git add internal/recipe/recipes/<recipe>.toml testdata/golden/plans/embedded/<recipe>/
