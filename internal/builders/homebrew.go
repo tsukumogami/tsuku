@@ -600,7 +600,7 @@ func (s *HomebrewSession) ensureLLMProvider(ctx context.Context) error {
 	s.provider = provider
 
 	// Emit generation started event now that we're using LLM
-	s.builder.telemetryClient.SendLLM(telemetry.NewLLMGenerationStartedEvent(provider.Name(), s.req.Package, "homebrew:"+s.formula))
+	s.builder.telemetryClient.SendLLM(telemetry.NewLLMGenerationStartedEvent(s.req.Package))
 
 	return nil
 }
