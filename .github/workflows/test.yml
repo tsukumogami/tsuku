@@ -161,8 +161,9 @@ jobs:
         run: go mod download
 
       # Copied into .claude/shirabe-extensions/verification-map.json (the /work-on verification map), with any deliberate differences noted in work-on.md beside it; change all three together.
+      # -count=1 so that every run scans for vulnerabilities: the restored build cache can hold an earlier pass, which go test could print again.
       - name: Run lint tests
-        run: go test -v -run 'Test(GolangCILint|GoFmt|GoModTidy|GoVet|Govulncheck)' .
+        run: go test -count=1 -v -run 'Test(GolangCILint|GoFmt|GoModTidy|GoVet|Govulncheck|NoStdlibLog)' .
 
   functional-tests:
     name: Functional Tests
@@ -189,16 +190,11 @@ jobs:
       - name: Run functional tests
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        # The full suite on a push, on a dispatch (as much as a push, since
-        # the release runs a missing required check that way) and when the
-        # functional tests changed; the critical set otherwise. No check guards
-        # the dispatch branch, as with Run tests above.
-        run: |
-          if [ "${{ github.event_name }}" = "push" ] || [ "${{ github.event_name }}" = "workflow_dispatch" ] || [ "${{ needs.matrix.outputs.functional }}" = "true" ]; then
-            make test-functional
-          else
-            make test-functional-critical
-          fi
+        # Every scenario, on every event that starts this job. The check has one
+        # name, so a green one has to mean the same everywhere. If a run ever
+        # leaves scenarios out, say so in the job's name or its summary, and
+        # change test/functional/ci_job_test.go, which requires the whole suite.
+        run: make test-functional
 
   # Build and test tsuku-dltest Rust binary
   rust-test:
@@ -413,8 +409,6 @@ jobs:
       recipes: ${{ steps.filter.outputs.recipes }}
       # true when validator code is modified
       validator: ${{ steps.filter.outputs.validator }}
-      # true when functional test files or infra change
-      functional: ${{ steps.filter.outputs.functional }}
 
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
@@ -448,8 +442,6 @@ jobs:
             validator:
               - 'internal/recipe/validator.go'
               - 'internal/recipe/validator_test.go'
-            functional:
-              - 'test/functional/**'
 
       - name: Generate test matrices
         id: matrix

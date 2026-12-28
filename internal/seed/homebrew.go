@@ -82,7 +82,7 @@ func (s *HomebrewSource) Fetch(limit int) ([]Package, error) {
 		tier := assignTier(item.Formula, count)
 		packages = append(packages, Package{
 			ID:      "homebrew:" + item.Formula,
-			Source:  "homebrew",
+			Source:  "homebrew:" + item.Formula,
 			Name:    item.Formula,
 			Tier:    tier,
 			Status:  "pending",

@@ -98,8 +98,8 @@ func main() {
 		os.Exit(1)
 	}
 
-	fmt.Fprintf(os.Stderr, "Batch complete: %d succeeded, %d failed, %d blocked (%d total)\n",
-		result.Succeeded, result.Failed, result.Blocked, result.Total)
+	fmt.Fprintf(os.Stderr, "Batch complete: %d succeeded, %d failed, %d blocked (%d total), %d refused by name\n",
+		result.Succeeded, result.Failed, result.Blocked, result.Total, result.Refused)
 
 	// Write summary for use in PR body.
 	summaryPath := filepath.Join(*outputDir, "..", "data", "batch-summary.md")

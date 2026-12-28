@@ -479,9 +479,8 @@ optional decoration: `nvm alias default` is named explicitly in the issue's acce
 criteria. **Adding the job is its own step**, with `TSUKU_REGISTRY_URL` pointed at the
 head ref the way the existing jobs do — otherwise the modified recipe is never fetched
 and the test passes against the old one. It does not belong in a
-`@critical` Gherkin scenario, which would put a multi-minute network download on every PR
-in the repo; and an untagged scenario runs only on PRs touching `test/functional/**`, so
-it would pass green once and lie dormant.
+Gherkin scenario: the Functional Tests job runs every scenario, so that would put a
+multi-minute network download on every PR that changes Go code.
 
 Every guard added is mutation-tested by hand: apply a one-line defect, confirm the test
 fails, revert. The repo has no mutation-testing tooling, so this is a manual discipline

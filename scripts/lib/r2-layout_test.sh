@@ -23,7 +23,12 @@ source "$HERE/r2-layout.sh"
 PASS=0
 FAIL=0
 TMP=$(mktemp -d)
-trap 'rm -rf "$TMP"' EXIT
+# A failed clean-up is reported but never decides the result: under set -e a failing
+# command in an EXIT trap would replace the exit status of the test itself.
+cleanup() {
+    rm -rf -- "$TMP" || echo "WARNING: could not remove temporary folder $TMP" >&2
+}
+trap cleanup EXIT
 
 ok()   { PASS=$((PASS + 1)); echo "ok   $1"; }
 bad()  { FAIL=$((FAIL + 1)); echo "FAIL $1"; }

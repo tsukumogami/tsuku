@@ -63,8 +63,8 @@ func TestHomebrewSource_Fetch(t *testing.T) {
 		if p.Status != "pending" {
 			t.Errorf("%s status = %q, want pending", p.Name, p.Status)
 		}
-		if p.Source != "homebrew" {
-			t.Errorf("%s source = %q, want homebrew", p.Name, p.Source)
+		if p.Source != "homebrew:"+p.Name {
+			t.Errorf("%s source = %q, want homebrew:%s", p.Name, p.Source, p.Name)
 		}
 	}
 }

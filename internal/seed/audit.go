@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 
 	"github.com/tsukumogami/tsuku/internal/batch"
@@ -48,37 +47,13 @@ func WriteAuditEntry(dir string, entry AuditEntry) error {
 	}
 	data = append(data, '\n')
 
-	path := filepath.Join(dir, entry.Tool+".json")
-
+	path, err := auditPath(dir, entry.Tool)
+	if err != nil {
+		return err
+	}
 	// A scoped package name such as "@scope/pkg" puts the entry in a
 	// subdirectory, which MkdirAll above does not create -- it makes the audit
-	// root, not the leaf. Confine the result to the audit root first: nothing
-	// constrains entry.Tool, so a name containing ".." would otherwise write
-	// outside it.
-	//
-	// This check is LEXICAL. It compares cleaned absolute paths and does not
-	// resolve symlinks, so it stops a traversing name and nothing else. A
-	// symlink that already exists inside the audit root and points out of it
-	// redirects the write, and this function returns nil -- the caller is told
-	// the entry was recorded while the file landed elsewhere. Verified, not
-	// assumed: with `<root>/esc` symlinked outside, a tool named "esc/pwned"
-	// writes to the symlink target and WriteAuditEntry reports success.
-	//
-	// That is acceptable here because the audit root is created by tsuku in a
-	// path it controls, so a symlink under it implies write access to that
-	// directory already. It is recorded rather than silently accepted, because
-	// the word "guard" invites the assumption that it covers the symlink case.
-	absDir, err := filepath.Abs(dir)
-	if err != nil {
-		return fmt.Errorf("resolve audit dir: %w", err)
-	}
-	absPath, err := filepath.Abs(path)
-	if err != nil {
-		return fmt.Errorf("resolve audit path: %w", err)
-	}
-	if absPath != absDir && !strings.HasPrefix(absPath, absDir+string(os.PathSeparator)) {
-		return fmt.Errorf("audit entry for %q would write outside the audit directory", entry.Tool)
-	}
+	// root, not the leaf.
 	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
 		return fmt.Errorf("create audit entry dir: %w", err)
 	}
@@ -89,10 +64,23 @@ func WriteAuditEntry(dir string, entry AuditEntry) error {
 	return nil
 }
 
+// auditPath returns the audit file for a tool, or an error if it isn't inside
+// the audit directory. It compares cleaned paths; symlinks are not resolved.
+func auditPath(dir, tool string) (string, error) {
+	path, err := batch.PathInside(dir, tool+".json")
+	if err != nil {
+		return "", fmt.Errorf("audit entry for %q isn't inside the audit directory", tool)
+	}
+	return path, nil
+}
+
 // ReadAuditEntry reads and parses an audit file for the given tool name.
 // Returns (nil, nil) if the file doesn't exist.
 func ReadAuditEntry(dir, toolName string) (*AuditEntry, error) {
-	path := filepath.Join(dir, toolName+".json")
+	path, err := auditPath(dir, toolName)
+	if err != nil {
+		return nil, err
+	}
 	data, err := os.ReadFile(path)
 	if os.IsNotExist(err) {
 		return nil, nil

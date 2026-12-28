@@ -42,5 +42,6 @@ func main() {
 	fmt.Fprintf(os.Stderr, "  Recipes:  %d entries (status: success)\n", result.RecipeEntries)
 	fmt.Fprintf(os.Stderr, "  Curated:  %d entries (status: pending)\n", result.CuratedEntries)
 	fmt.Fprintf(os.Stderr, "  Homebrew: %d entries (status: pending)\n", result.HomebrewEntries)
+	fmt.Fprintf(os.Stderr, "  Refused:  %d entries (name doesn't fit the registry's pattern)\n", result.RefusedEntries)
 	fmt.Fprintf(os.Stderr, "  Total:    %d entries\n", result.TotalEntries)
 }
