@@ -6,7 +6,7 @@ Thank you for your interest in contributing to tsuku! This document provides gui
 
 ### Prerequisites
 
-- Go 1.24 or later (check `go.mod` for exact version)
+- Go 1.26 or later (check `go.mod` for exact version)
 - Git
 - golangci-lint (optional, for local linting)
 
