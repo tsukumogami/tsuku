@@ -168,5 +168,66 @@ expect "no labels field counts as no label" "MM16b" --pr 7
 printf '{"state": "OPEN", "labels": [{"name": "needs-design"}, "x"]}\n' > "$SCRATCH/issue.json"
 expect "labels jq fails on count as no label" "MM16b" --pr 7
 
+# says <name> <text the messages must hold> <option>...
+says() {
+  local name="$1" text="$2" out; shift 2
+  out=$(STUB_DIR="$SCRATCH" PATH="$SCRATCH/bin:$PATH" \
+        bash "$SCRATCH/checks/mermaid.sh" "$@" "$SCRATCH/doc.md" 2>&1)
+  if [[ "$out" == *"$text"* ]]; then report PASS "$name"; else
+    report FAIL "$name" "not said: $text; $HINT ${out:0:300}"
+  fi
+}
+
+# chain <even number> : one line with that many edges and one more, from I1 to I2
+chain() {
+  local pairs
+  printf -v pairs '%*s' "$(($1 / 2))" ''
+  printf '    I1 --> I2%s' "${pairs// / --> I1 --> I2}"
+}
+
+# An assignment whose pipeline fails ends mermaid.sh under set -e: nothing says why, and no
+# later rule is checked. Each case names a rule that comes after the place it stopped at.
+echo "Diagrams that once ended the script"
+HINT="the script stops there, with no rule named (#2902):"
+
+doc 'graph LR' '    I1["one"]' '    I1 --> M2'
+expect "no class line at all" "MM11 MM11" --skip-status-check
+
+doc 'graph LR' '    subgraph Group["g"]' '    I1["one"] --> M2' '    end' '    class I1 done'
+expect "an edge from a labelled node in a subgraph" "MM03 MM11" --skip-status-check
+says "an edge from a labelled node is shown whole" "'I1[\"one\"] --> M2'" --skip-status-check
+doc 'graph LR' '    subgraph Group["g"]' '    I1["one"]' '    I1 --> M2["two"]' '    end' '    class I1,M2 done'
+says "an edge between plain names is shown alone" "'I1 --> M2'" --skip-status-check
+
+doc 'graph LR' '    subgraph Group["g"]' '    I1["one"]' '    -->' '    end' '    class I1 done'
+expect "an arrow with no nodes in a subgraph" "MM03" --skip-status-check
+
+# The script takes the first match of a line with head -1, which leaves after one line. The
+# grep before it died of SIGPIPE when it still had more to write than a pipe holds (65,536
+# characters). 30,000 edges make it write 90,000 or more, so the old script always stopped.
+table 1 2
+doc 'graph LR' '    subgraph Group["g"]' "$(chain 30000)" '    end' '    class I1 done'
+expect "30,000 edges on a line in a subgraph" "MM03 MM11" --skip-status-check
+printf '{"I1": {"state": "OPEN"}, "I2": {"state": "OPEN"}}\n' > "$SCRATCH/state.json"
+doc 'graph LR' "$(chain 30000)" '    class I1 ready' '    class I2 blocked'
+expect "30,000 edges on a line, nothing wrong" clean --github-state "$SCRATCH/state.json"
+doc 'graph LR' "$(chain 30000)" '    class I1 ready' '    class I2 ready'
+expect "30,000 edges on a line, a blocked node marked ready" "MM18" --github-state "$SCRATCH/state.json"
+table 1
+
+# The class name was once part of a sed pattern, which these three break
+printf '{"I1": {"state": "CLOSED"}}\n' > "$SCRATCH/state.json"
+for class in 'a/b' '[x' '*'; do
+  doc 'graph LR' '    I1["one"]' "    class I1 $class"
+  expect "class name $class, the GitHub state is still checked" "MM05 MM11 MM15" --github-state "$SCRATCH/state.json"
+  printf '%s\n' '| [#1: one](u/1) | None |' '| ^_Child: [DESIGN-c.md](c.md)_ | |' >> "$SCRATCH/doc.md"
+  expect "class name $class, child rows are still checked" "MM05 MM11 MM21" --skip-status-check
+done
+table 1 2
+printf '{"I1": {"state": "OPEN"}, "I2": {"state": "CLOSED"}}\n' > "$SCRATCH/state.json"
+doc 'graph LR' '    I1["one"]' '    I2["two"]' '    class I1 a/b' '    class I2 ready'
+expect "class name a/b, a fault in another node is reported too" "MM05 MM11 MM15" --github-state "$SCRATCH/state.json"
+table 1
+
 echo "mermaid self-test: $pass passed, $fail failed."
 [ "$fail" -eq 0 ]
