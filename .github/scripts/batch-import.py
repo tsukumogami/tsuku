@@ -12,6 +12,9 @@ those and reports every other one with a warning. Nothing from an artifact is ru
 A recipe or record that doesn't fit is left out and the run goes on. A validation result
 that doesn't fit stops the run: left out, a failed platform would go unreported.
 
+`results` also decides which recipes stay: those that installed on Debian on x86_64. It
+takes the others out of the checkout again and records the installs that failed there.
+
 Needs only Python's standard library. `recipes --parse` needs Python 3.11 for tomllib; the
 validation jobs don't pass it, so they run on the older Python of a macOS runner too.
 """
@@ -22,6 +25,7 @@ import os
 import re
 import stat
 import sys
+from datetime import datetime, timezone
 
 # Every ecosystem a queue entry's source can name. The self-test holds this list to the
 # queue file.
@@ -53,9 +57,12 @@ RESULT_FILES = {
     "darwin-arm64": ("darwin-arm64",),
     "darwin-x86_64": ("darwin-x86_64",),
 }
-# The platform `generate` runs on. A recipe reaches this script only after it installed
-# there, so its result follows from the list of recipes.
-GENERATE_PLATFORM = "linux-debian-glibc-x86_64"
+# A recipe goes further only if it passed here. The validation starts with this platform.
+REQUIRED_PLATFORM = "linux-debian-glibc-x86_64"
+# The failure categories by an install's exit code. Any other code is install_failed.
+CATEGORIES = {3: "recipe_not_found", 5: "network_error", 7: "verify_failed", 8: "missing_dep"}
+# The batch counts these as blocked instead of failed.
+BLOCKED = ("recipe_not_found", "missing_dep")
 
 MAX_RECIPE = 256 * 1024
 MAX_DATA = 4 * 1024 * 1024
@@ -294,7 +301,7 @@ def clean_result(result, platforms):
     clean = {"recipe": recipe, "platform": platform, "status": status}
     if status != "skipped":
         exit_code, attempts = result.get("exit_code"), result.get("attempts")
-        # -1 is what the sandbox reports for a container that never started.
+        # -1 is what the sandbox reports for a container it stopped.
         require(type(exit_code) is int and -1 <= exit_code <= 255, "exit_code doesn't fit")
         require(is_count(attempts, 10), "attempts doesn't fit")
         require((status == "pass") == (exit_code == 0), "status and exit_code disagree")
@@ -303,9 +310,78 @@ def clean_result(result, platforms):
     return clean
 
 
+def install_failure(source, result, time):
+    """The record of a recipe that didn't install on the required platform."""
+    code = result["exit_code"]
+    category = CATEGORIES.get(code, "install_failed")
+    how = {124: "ran into the time limit", -1: "the container was stopped"}.get(
+        code, "exit code %d" % code)
+    failure = {"package_id": source, "category": category}
+    if result["blocked_by"]:
+        failure["blocked_by"] = result["blocked_by"]
+    failure["message"] = "install on %s failed: %s" % (REQUIRED_PLATFORM, how)
+    failure["timestamp"] = time
+    return failure
+
+
+def drop_uninstalled(args, recipes, required):
+    """Take the recipes that didn't pass on the required platform out of the batch.
+
+    One that failed there gets a failure record. One without a result gets none, and the
+    next run finds it unchanged. The counts follow. Returns the recipes that stay.
+    """
+    with open(args.queue, encoding="utf-8") as f:
+        sources = {e["name"]: e["source"] for e in json.load(f)["entries"]}
+    with open(args.counts, encoding="utf-8") as f:
+        counts = json.load(f)
+    now = datetime.now(timezone.utc)
+    kept, left_out, failures = {}, [], {}
+    for name, path in recipes.items():
+        result = required.get(name)
+        if result and result["status"] == "pass":
+            kept[name] = path
+            continue
+        os.remove(os.path.join(args.checkout, path))
+        source = sources.get(name, "")
+        ecosystem = source.partition(":")[0]
+        numbers = counts["per_ecosystem"].get(ecosystem)
+        if numbers and numbers["succeeded"]:
+            numbers["succeeded"] -= 1
+        if result and result["status"] == "fail" and ecosystem in ECOSYSTEMS:
+            failure = install_failure(source, result, now.strftime("%Y-%m-%dT%H:%M:%SZ"))
+            failures.setdefault(ecosystem, []).append(failure)
+            if numbers and failure["category"] not in BLOCKED:
+                numbers["failed"] += 1
+            left_out.append("- **%s**: %s" % (name, failure["message"]))
+            print("left out %s: %s" % (name, failure["message"]))
+            continue
+        # Nothing is known about the package, so it doesn't count for its ecosystem.
+        if numbers and numbers["total"]:
+            numbers["total"] -= 1
+            if not numbers["total"]:
+                del counts["per_ecosystem"][ecosystem]
+        reason = "no result on " + REQUIRED_PLATFORM if source else "not in the queue"
+        left_out.append("- **%s**: %s" % (name, reason))
+        warn("left out %s: %s" % (name, reason))
+    file_time = now.strftime("%Y-%m-%dT%H-%M-%SZ")
+    for ecosystem, records in failures.items():
+        write_new(
+            os.path.join(args.checkout, "data/failures/%s-%s.jsonl" % (ecosystem, file_time)),
+            dump_line({"schema_version": 1, "ecosystem": ecosystem,
+                       "environment": "linux-glibc-x86_64", "updated_at": file_time,
+                       "failures": records}).encode("utf-8"))
+    with open(args.counts, "w", encoding="utf-8") as f:
+        json.dump(counts, f, indent=2)
+    write_lines(args.left_out, left_out)
+    write_lines(args.list, kept.values())
+    return kept
+
+
 def cmd_results(args):
     with open(args.list, encoding="utf-8") as f:
-        recipes = [recipe_path_name(line.rstrip("\n")) for line in f]
+        paths = f.read().splitlines()
+    recipes = {recipe_path_name(path): path for path in paths}
+    by_job = {}
     for job, platforms in RESULT_FILES.items():
         name = "validation-results-%s.json" % job
         path = os.path.join(args.source, job, name)
@@ -330,10 +406,22 @@ def cmd_results(args):
                 return 1
         else:
             warn("no results from %s" % job)
-        write_results(args.into, job, results)
-    write_results(args.into, GENERATE_PLATFORM, [
-        {"recipe": r, "platform": GENERATE_PLATFORM, "status": "pass", "exit_code": 0,
-         "attempts": 1} for r in recipes])
+        by_job[job] = results
+    required = {r["recipe"]: r for results in by_job.values() for r in results
+                if r["platform"] == REQUIRED_PLATFORM}
+    if recipes and not required:
+        # The run is at fault then, not the packages.
+        print("::error::no recipe has a result on %s, so none is taken or recorded"
+              % REQUIRED_PLATFORM)
+        return 1
+    kept = drop_uninstalled(args, recipes, required)
+    seen = {(r["recipe"], r["platform"]) for results in by_job.values() for r in results}
+    expected = [p for platforms in RESULT_FILES.values() for p in platforms]
+    missing = {name: [p for p in expected if (name, p) not in seen] for name in kept}
+    write_lines(args.incomplete, ["- **%s**: %s" % (name, ", ".join(platforms))
+                                  for name, platforms in missing.items() if platforms])
+    for job, results in by_job.items():
+        write_results(args.checkout, job, [r for r in results if r["recipe"] in kept])
     return 0
 
 
@@ -366,8 +454,15 @@ def main(argv=None):
 
     p = commands.add_parser("results", help="read the validation jobs' results")
     p.add_argument("--from", dest="source", required=True, help="folder with one folder of results per job")
-    p.add_argument("--list", required=True, help="the paths `recipes` wrote")
-    p.add_argument("--into", default=".", help="folder to write the checked results to")
+    p.add_argument("--list", required=True,
+                   help="the paths `recipes` wrote, written again without the ones left out")
+    p.add_argument("--counts", required=True, help="the counts `records` wrote, corrected in place")
+    p.add_argument("--left-out", required=True, help="write one line for each recipe left out")
+    p.add_argument("--incomplete", required=True,
+                   help="write one line for each recipe that stays without a result from every platform")
+    p.add_argument("--queue", default="data/queues/priority-queue.json",
+                   help="the queue, for the source of a recipe")
+    p.add_argument("--checkout", default=".")
     p.set_defaults(run=cmd_results)
 
     args = parser.parse_args(argv)

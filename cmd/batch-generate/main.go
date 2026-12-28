@@ -6,9 +6,11 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/tsukumogami/tsuku/internal/batch"
+	"github.com/tsukumogami/tsuku/internal/toolchain"
 )
 
 // batchControlFile represents the structure of batch-control.json, used to
@@ -47,7 +49,20 @@ func main() {
 	outputDir := flag.String("output-dir", "recipes", "directory for generated recipes")
 	failuresDir := flag.String("failures-dir", "data/failures", "directory for failure records")
 	controlFile := flag.String("control-file", "batch-control.json", "path to batch-control.json")
+	exclusionsPath := flag.String("exclusions", "testdata/golden/execution-exclusions.json", "list of recipes the validation doesn't install")
 	flag.Parse()
+
+	// Without its program, tsuku create would install the ecosystem's toolchain.
+	if err := checkPrograms(); err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		os.Exit(1)
+	}
+
+	excluded, err := loadExclusions(*exclusionsPath)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error loading exclusions: %v\n", err)
+		os.Exit(1)
+	}
 
 	queue, err := batch.LoadUnifiedQueue(*queuePath)
 	if err != nil {
@@ -84,6 +99,7 @@ func main() {
 		ControlFile:     *controlFile,
 		BreakerState:    breakerState,
 		FilterEcosystem: *filterEcosystem,
+		ExcludedRecipes: excluded,
 	}
 
 	orch := batch.NewOrchestrator(cfg, queue)
@@ -98,14 +114,50 @@ func main() {
 		os.Exit(1)
 	}
 
-	fmt.Fprintf(os.Stderr, "Batch complete: %d succeeded, %d failed, %d blocked (%d total), %d refused by name\n",
-		result.Succeeded, result.Failed, result.Blocked, result.Total, result.Refused)
+	fmt.Fprintf(os.Stderr, "Batch complete: %d succeeded, %d failed, %d blocked (%d total), %d refused by name, %d skipped\n",
+		result.Succeeded, result.Failed, result.Blocked, result.Total, result.Refused, result.Skipped)
 
 	// Write summary for use in PR body.
 	summaryPath := filepath.Join(*outputDir, "..", "data", "batch-summary.md")
 	if err := os.WriteFile(summaryPath, []byte(result.Summary()), 0644); err != nil {
 		fmt.Fprintf(os.Stderr, "warning: could not write summary: %v\n", err)
 	}
+}
+
+// checkPrograms reports every program that tsuku create needs for one of the
+// ecosystems and that isn't on PATH.
+func checkPrograms() error {
+	var missing []string
+	for _, eco := range toolchain.Ecosystems() {
+		if !toolchain.IsAvailable(eco) {
+			missing = append(missing, fmt.Sprintf("%s (for %s)", toolchain.GetInfo(eco).Binary, eco))
+		}
+	}
+	if len(missing) > 0 {
+		return fmt.Errorf("not on PATH: %s", strings.Join(missing, ", "))
+	}
+	return nil
+}
+
+// loadExclusions reads the names of the recipes the validation doesn't install.
+func loadExclusions(path string) (map[string]bool, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	var file struct {
+		Exclusions []struct {
+			Recipe string `json:"recipe"`
+		} `json:"exclusions"`
+	}
+	if err := json.Unmarshal(data, &file); err != nil {
+		return nil, fmt.Errorf("parse %s: %w", path, err)
+	}
+	names := make(map[string]bool, len(file.Exclusions))
+	for _, e := range file.Exclusions {
+		names[e.Recipe] = true
+	}
+	return names, nil
 }
 
 // transitionOpenBreakers checks each ecosystem's circuit breaker state and

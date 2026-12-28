@@ -33,7 +33,7 @@ Current
 
 ## Upstream Design Reference
 
-This design implements part of [DESIGN-registry-scale-strategy.md](../DESIGN-registry-scale-strategy.md).
+This design implements part of [DESIGN-registry-scale-strategy.md](DESIGN-registry-scale-strategy.md).
 
 **Relevant sections:**
 - Decision 1: Fully deterministic batch generation
@@ -321,7 +321,7 @@ The following changes emerged during implementation and represent improvements o
 
 ### Trigger Model: Manual → Scheduled + Manual
 
-The design chose Option 1A (manual dispatch only) with the note that "a cron trigger can be added once success rates are validated." After the pipeline proved reliable, an hourly `schedule` trigger was added alongside manual `workflow_dispatch`. This matches Option 1B from the original analysis. The manual dispatch still supports ecosystem, batch_size, and tier parameters for targeted runs.
+The design chose Option 1A (manual dispatch only) with the note that "a cron trigger can be added once success rates are validated." After the pipeline proved reliable, an hourly `schedule` trigger was added alongside manual `workflow_dispatch`. This matches Option 1B from the original analysis. The manual dispatch still supports ecosystem, batch_size, and tier parameters for targeted runs. A manual run opens its pull request and leaves the merge to a person, unless it's started with `auto_merge`. The scheduled run enables auto-merge. In both cases a batch with a recipe that has no result from one of the platforms is left to a person.
 
 ### Job Architecture: Per-Ecosystem Jobs → Single Orchestrator
 
@@ -337,6 +337,10 @@ The design described 5 target environments. The implementation validates across 
 - **Linux arm64**: 4 families (debian, fedora, opensuse, alpine) on `ubuntu-24.04-arm`
 - **macOS arm64**: native on `macos-14`
 - **macOS x86_64**: native on `macos-15-intel`
+
+### Installs: Only in the Validation Jobs
+
+The design has the generate jobs validate each recipe on Linux x86_64 and pass on only the ones that installed. The generate job now writes recipes and installs none. Every recipe goes to all validation jobs, and the merge job takes the ones that passed on `linux-debian-glibc-x86_64`. So a recipe that fails there is still tried on the other platforms, which the flow below rules out.
 
 ### CLI Building: Build-from-Source is Permanent
 

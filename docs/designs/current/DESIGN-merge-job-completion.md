@@ -161,6 +161,8 @@ Enable `gh pr merge --auto --squash` only when:
 1. All included recipes passed on >= 1 platform (already enforced by exclusion logic)
 2. No recipes were excluded due to `run_command` (the PR itself is clean, but the exclusion signals elevated risk)
 3. The `EXCLUDED_COUNT` is 0 (no recipes were dropped for any reason)
+4. The `INCOMPLETE_COUNT` is 0 (each included recipe has a result from every platform)
+5. The run was scheduled, or started by hand with `auto_merge`
 
 If any gate fails, the PR is left open with a comment explaining why auto-merge was skipped. This is fail-open: the pipeline creates the PR regardless, but only enables auto-merge for clean batches.
 
