@@ -155,22 +155,23 @@ MILESTONE_NODES=""
 # Use a unique separator that won't appear in mermaid diagrams
 BLOCK_SEP="__MERMAID_BLOCK_SEP_$$__"
 
-# Extract all blocks separated by the unique separator
+# Extract all blocks, each followed by the unique separator and the line the block closes on
 ALL_BLOCKS=$(awk -v sep="$BLOCK_SEP" '
     /^```mermaid/ { in_mermaid = 1; block = ""; next }
     /^```/ && in_mermaid {
         in_mermaid = 0
         print block
-        print sep
+        print sep, NR
         next
     }
     in_mermaid { block = block (block ? "\n" : "") $0 }
 ' "$DOC_PATH")
 
 # Process each block
+DIAGRAM_END=0  # The line the dependency diagram closes on
 current_block=""
 while IFS= read -r line; do
-    if [[ "$line" == "$BLOCK_SEP" ]]; then
+    if [[ "$line" == "$BLOCK_SEP "* ]]; then
         # End of block, process it
         if [[ -n "$current_block" ]]; then
             # Check if this block contains I<number> nodes
@@ -196,6 +197,7 @@ while IFS= read -r line; do
                 DEPENDENCY_DIAGRAM_CONTENT="$current_block"
                 ISSUE_NODES="$block_issue_nodes"
                 MILESTONE_NODES="$block_milestone_nodes"
+                DIAGRAM_END="${line##* }"
                 break  # Only validate the first dependency diagram found
             fi
         fi
@@ -298,6 +300,13 @@ if [[ -n "$GRAPH_LINE" ]]; then
     fi
 fi
 
+# empty_labels - Print stdin with the text of quoted node labels taken out, so that an arrow in
+# one isn't read as an edge. Only quotes directly inside their own brackets count, with no such
+# bracket in the text: in I1["one] --> I2[two"] the arrow stays.
+empty_labels() {
+    sed -E 's/\["[^]["]*"\]/[""]/g; s/\("[^()"]*"\)/("")/g; s/\{"[^{}"]*"\}/{""}/g'
+}
+
 # MM03: Check for edges inside subgraph blocks
 # Track subgraph depth and detect edges (-->, ---)
 IN_SUBGRAPH=0
@@ -317,9 +326,10 @@ while IFS= read -r line; do
 
     # Check for edge while inside subgraph
     if [[ $IN_SUBGRAPH -gt 0 ]]; then
-        if grep -qE -- '-->|---' <<< "$line"; then
+        BARE_LINE=$(empty_labels <<< "$line")
+        if grep -qE -- '-->|---' <<< "$BARE_LINE"; then
             # Extract the edge for error message
-            EDGE=$(echo "$line" | grep -oE -- '[A-Za-z0-9_]+\s*(-->|---)\s*[A-Za-z0-9_]+' | head -1 || true)
+            EDGE=$(echo "$BARE_LINE" | grep -oE -- '[A-Za-z0-9_]+\s*(-->|---)\s*[A-Za-z0-9_]+' | head -1 || true)
             # An edge from a labelled node doesn't match: show the whole line instead
             [[ -n "$EDGE" ]] || EDGE=$(echo "$line" | sed 's/^\s*//; s/\s*$//')
             emit_fail "MM03: Mermaid edge inside subgraph will not render: '$EDGE'. See: .github/scripts/docs/MM03.md"
@@ -343,7 +353,7 @@ while IFS= read -r line; do
             FIRST_CLASS_LINE=$LINE_NUM
         fi
     fi
-done <<< "$MERMAID_CONTENT"
+done <<< "$(empty_labels <<< "$MERMAID_CONTENT")"
 
 if [[ $FIRST_CLASS_LINE -gt 0 && $LAST_EDGE_LINE -gt $FIRST_CLASS_LINE ]]; then
     emit_fail "MM04: Class definition before diagram edges. See: .github/scripts/docs/MM04.md"
@@ -444,7 +454,7 @@ fi
 # MM11: Every node must have a class assigned
 # Extract all nodes that have class assignments
 CLASSED_NODES=$(echo "$MERMAID_CONTENT" | grep -E '^\s*class\s+' | \
-    sed 's/^\s*class\s*//' | sed 's/\s*[a-zA-Z]*$//' | tr ',' '\n' | tr -d ' ' | sort -u || true)
+    sed 's/^\s*class\s*//; s/\s*$//' | sed 's/\s*[a-zA-Z]*$//' | tr ',' '\n' | tr -d ' ' | sort -u || true)
 
 if [[ -n "$DIAGRAM_NODES" ]]; then
     while IFS= read -r node; do
@@ -476,12 +486,11 @@ while IFS= read -r line; do
 done <<< "$MERMAID_CONTENT"
 
 # MM14: Legend line required after diagram
-# Look for "**Legend**:" pattern after the mermaid block
-LEGEND_LINE=$(awk '
-    /^```mermaid/ { in_mermaid = 1; next }
-    /^```/ && in_mermaid { in_mermaid = 0; after_mermaid = 1; next }
-    after_mermaid && /^\*\*Legend\*\*:/ { found = 1; exit }
-    after_mermaid && /^##/ { exit }  # Hit next section
+# Look for "**Legend**:" pattern after the issue dependency diagram
+LEGEND_LINE=$(awk -v diagram_end="$DIAGRAM_END" '
+    NR <= diagram_end { next }
+    /^\*\*Legend\*\*:/ { found = 1; exit }
+    /^##/ { exit }  # Hit next section
     END { print found ? "found" : "" }
 ' "$DOC_PATH")
 
