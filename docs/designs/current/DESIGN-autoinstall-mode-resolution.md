@@ -821,6 +821,22 @@ The count is over the points the row *accounts for*, so a row that is a whole
 function counts the calls to it and not what its body does — an edit inside
 `elevate` is not a new site.
 
+**The third exec point needs no consent, because it installs nothing.** The
+consent question is about an install. Here no program is downloaded or
+installed: `Run` starts what is already on the machine, as it does for the
+globally active version. The root guard still comes first. The path is the
+directory of active commands joined with the command's name, the same as for the
+globally active version. The version from the project's file is compared with the
+active one, and it can narrow the lookup of what the recipe offers, but it's
+never part of that path. That is the difference from the first point, where the
+declared version goes into the path, as "Security Considerations" describes. The
+point is reached only if the active version fits what the project declares, or
+was installed for the same channel, and only if the command is in that directory
+and in the active version's stored list of commands. A version stored without
+such a list can't show whose command it is, so there it's enough that the
+command exists. If the active version can't be used, the run ends and starts
+nothing.
+
 **This table is machine-read too.** `lint_derivation_test.go` at the repository
 root finds it by the bold sentence above it, reads the columns by their
 headings rather than by position, and takes the anchor from the backticks and
