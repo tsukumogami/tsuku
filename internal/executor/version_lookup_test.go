@@ -209,8 +209,12 @@ func TestRecipesNameKnownVersionSources(t *testing.T) {
 				continue
 			}
 			provider, err := version.NewProviderFactory().ProviderFromRecipe(resolver, r)
-			if err != nil {
+			if errors.Is(err, version.ErrNoVersionSource) {
 				continue // TestRecipesWithoutAVersionSource covers these.
+			}
+			if err != nil {
+				t.Errorf("%s: %v", file, err)
+				continue
 			}
 			custom, ok := provider.(*version.CustomProvider)
 			if !ok {

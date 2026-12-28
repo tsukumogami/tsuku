@@ -480,7 +480,9 @@ again.
 When a version can't be looked up, install and update stop with the reason, and the
 installed version stays. Up to v0.17.0 they could install a version called `dev` instead.
 `tsuku outdated` lists such a tool, and `tsuku update` replaces it, also when you
-had asked for an exact version.
+had asked for an exact version. `pipx` is the exception: its recipe has also moved
+to PyPI, so `tsuku update` leaves it alone and `tsuku install pipx` replaces it (see
+the next section).
 
 ### When a recipe's source changes
 
