@@ -9,7 +9,7 @@ problem: >
 decision: >
   We'll use godog (official Cucumber for Go) with Gherkin feature files in
   test/functional/, isolated via Makefile ldflags that build a test binary with a
-  dedicated home directory. Scenarios run sequentially in CI with tag-based filtering.
+  dedicated home directory. Scenarios run sequentially in CI; tags filter local runs.
 rationale: >
   godog's maturity and community support outweigh gocuke's ergonomic advantages for a
   small step definition library. ldflags isolation reuses the existing dev workflow
@@ -443,18 +443,18 @@ functional-tests:
       run: make test-functional
 ```
 
-**Tag-based CI strategy:**
-- **On every PR**: `@critical` scenarios only (fast feedback, ~30 seconds)
-- **On merge to main**: full suite including `@regression` (complete coverage)
-- **Nightly**: full suite with `@slow` scenarios (network-dependent tests, if any)
+**CI strategy:**
+- **On every PR that starts the job**: full suite
+- **On merge to main**: full suite
+- **Nightly**: full suite
 
-This means the PR workflow adds minimal time while main-branch builds catch regressions. The tag taxonomy:
+PRs first ran the `@critical` scenarios only, for fast feedback. That hid regressions in the other scenarios until after the merge, under a check with the same name, so CI no longer filters by tag (#2930). The tags remain for local runs. The tag taxonomy:
 
-| Tag | Meaning | When it runs |
-|-----|---------|-------------|
-| `@critical` | Core functionality (install, remove, list) | Every PR |
-| `@regression` | Bug-fix coverage, edge cases | Merge to main |
-| `@slow` | Scenarios that take >10 seconds | Nightly |
+| Tag | Meaning | Use |
+|-----|---------|-----|
+| `@critical` | Core functionality (install, remove, list) | `make test-functional-critical` |
+| `@regression` | Bug-fix coverage, edge cases | Manual filtering |
+| `@slow` | Scenarios that take >10 seconds | Manual filtering |
 | `@install`, `@remove`, etc. | Feature category (for selective runs) | Manual filtering |
 
 ### godog Suite Setup
@@ -523,7 +523,7 @@ func InitializeScenario(ctx *godog.ScenarioContext) {
 ### Phase 3: CI Integration
 
 - Add functional test job to `.github/workflows/test.yml`
-- Configure tag-based filtering (critical on PRs, full on main)
+- Run the full suite on PRs and on main (the first version ran only `@critical` on PRs)
 - Verify test output format works with CI reporting
 
 ### Phase 4: Coverage Expansion
@@ -566,7 +566,7 @@ Not applicable. Functional tests run in isolated directories with no access to t
 - Every tsuku command gets explicit test coverage from the user's perspective
 - New features require a corresponding `.feature` file, making test expectations visible
 - Gherkin format makes test intent readable to non-Go contributors
-- Tag-based CI filtering keeps PR builds fast while main builds are thorough
+- PRs and main run the same scenarios, so a green check means the same on both
 - The step definition library is reusable -- adding scenarios is mostly writing `.feature` files
 
 ### Negative

@@ -23,11 +23,11 @@ type featureStep struct {
 // TestEveryFeatureStepIsDefined checks that every step in every feature file
 // matches exactly one registered step definition.
 //
-// The functional suite runs only @critical scenarios on a pull request and needs
-// a built binary, so an unbound step in an untagged scenario would otherwise go
-// unnoticed until someone read a push-CI log. This test parses the feature files
-// directly -- no binary, no tsuku invocation -- so it runs in the ordinary
-// unit-test job on every pull request that touches Go code or test/functional/.
+// The functional suite needs a built binary and takes minutes, and a plain
+// `go test ./...` skips it, so an unbound step would otherwise show up only in
+// the functional job. This test parses the feature files directly -- no binary,
+// no tsuku invocation -- so it runs with the ordinary unit tests, on every pull
+// request that touches Go code or test/functional/.
 func TestEveryFeatureStepIsDefined(t *testing.T) {
 	defs := stepDefinitions()
 	patterns := make([]*regexp.Regexp, len(defs))
