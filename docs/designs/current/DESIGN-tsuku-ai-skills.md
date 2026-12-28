@@ -280,7 +280,7 @@ Select recipes that are human-authored (not LLM-generated with `llm_validation =
 **recipe-test** (~80-100 lines):
 - Frontmatter
 - Testing workflow steps: validate -> eval -> sandbox -> golden (with exact commands)
-- Test infrastructure pointers: `docker-dev.sh` for container setup, `make build-test` for local builds, `tsuku doctor` for environment checks, `TSUKU_HOME` isolation for safe local testing
+- Test infrastructure pointers: `tsuku install --sandbox` for container runs, `make build-test` for local builds, `tsuku doctor` for environment checks, `TSUKU_HOME` isolation for safe local testing
 - Cross-family testing script (condensed from CONTRIBUTING.md)
 - Common failure patterns and exit codes (exit code 6 = container failure, 8 = verification failure)
 - Known issues (e.g., --recipe post-install bug #2218)

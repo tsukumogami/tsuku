@@ -239,17 +239,12 @@ Valid tuples:
 - `darwin/amd64`
 - `darwin/arm64`
 
-## Consistency with install_guide
+## Instructions for One Platform
 
-The `when` clause uses the same platform tuple format as `install_guide` in `require_system` actions. Both support:
-
-- Platform tuples: `darwin/arm64`, `linux/amd64`
-- OS-only keys: `darwin`, `linux`
-
-Difference: `install_guide` uses hierarchical fallback (lookup table), while `when` clauses use exact matching (boolean filter).
+`when` also decides which system dependency instructions tsuku shows, through steps such as `apt_install`, `brew_cask` or `manual`. It replaces the `install_guide` parameter of `require_system`, which tsuku no longer accepts. `when` has no fallback: tsuku shows every step that matches the platform and skips the rest. See [Installation Instructions per Platform](platform-tuple-support.md).
 
 ## See Also
 
 - [Hybrid Libc Recipes Guide](guides/GUIDE-hybrid-libc-recipes.md) - How to write recipes for glibc and musl
-- [Platform Tuple Support in install_guide](platform-tuple-support.md)
+- [Installation Instructions per Platform](platform-tuple-support.md)
 - [Design: When Clause Platform Tuples](designs/current/DESIGN-when-clause-platform-tuples.md)

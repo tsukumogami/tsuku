@@ -1,188 +1,81 @@
-# Platform Tuple Support in install_guide
+# Installation Instructions per Platform
 
-Platform tuple support allows recipes to provide platform-specific installation guides at the OS/architecture level, not just the OS level. This enables more precise guidance for system dependencies.
+Some tools have to come from the system's package manager or a vendor's installer. A recipe can carry separate instructions for each operating system, Linux family or architecture, and tsuku shows only the ones for the user's machine.
 
-## Overview
+Recipes used to do this with an `install_guide` table on `require_system`. That parameter was removed: `tsuku validate` rejects a recipe that has it. Write one step per platform instead.
 
-When using `require_system` actions, you can now specify installation guides using:
-- **Platform tuples** (e.g., `darwin/arm64`, `linux/amd64`)
-- **OS-only keys** (e.g., `darwin`, `linux`)
-- **Fallback key** (`fallback`)
+## Writing the Steps
 
-The system uses hierarchical fallback to find the most specific guide available.
+Use the step type that matches how the tool is installed:
 
-## Hierarchical Fallback
+- **Package managers**: `apt_install`, `dnf_install`, `pacman_install`, `apk_install`, `zypper_install`, `brew_install`, `brew_cask`. Each one already applies only to its own platform, so it needs no `when` clause for that.
+- **Anything else**: `manual`, with the instruction in `text`. It applies everywhere unless a `when` clause limits it.
 
-When looking up installation guidance for a platform, tsuku checks in this order:
-
-1. **Exact platform tuple** - e.g., `darwin/arm64`
-2. **OS-only key** - e.g., `darwin`
-3. **Generic fallback** - `fallback`
-
-This allows you to provide specific guidance where needed while falling back to broader instructions.
-
-## Examples
-
-### OS-only keys (backwards compatible)
+Add a `when` clause with platform tuples (`os/arch`) where the architecture matters. End with `require_command`, which checks that the command is there:
 
 ```toml
+[metadata]
+name = "mytool"
+description = "Example tool installed by the system package manager"
+
 [[steps]]
-action = "require_system"
-command = "docker"
+action = "brew_cask"
+packages = ["mytool"]
+when = { platform = ["darwin/arm64"] }
 
-[steps.params.install_guide]
-darwin = "brew install docker"
-linux = "sudo apt install docker.io"
-```
-
-**Result:** All darwin platforms (darwin/amd64, darwin/arm64) use the darwin guide.
-
-### Platform tuples for architecture-specific guidance
-
-```toml
 [[steps]]
-action = "require_system"
-command = "docker"
+action = "manual"
+text = "Download the Intel build from https://example.com/mytool"
+when = { platform = ["darwin/amd64"] }
 
-[steps.params.install_guide]
-"darwin/arm64" = "brew install docker (optimized for Apple Silicon)"
-"darwin/amd64" = "brew install docker (Intel Mac)"
-"linux/amd64" = "sudo apt install docker.io"
-"linux/arm64" = "sudo apt install docker.io"
-```
-
-**Result:** Each platform gets architecture-specific guidance.
-
-### Mixed keys (tuple + OS)
-
-```toml
 [[steps]]
-action = "require_system"
-command = "docker"
+action = "apt_install"
+packages = ["mytool"]
 
-[steps.params.install_guide]
-"darwin/arm64" = "brew install docker (Apple Silicon optimizations available)"
-darwin = "brew install docker"
-linux = "sudo apt install docker.io"
-```
-
-**Result:**
-- `darwin/arm64` uses the tuple-specific guide
-- `darwin/amd64` falls back to the OS-only guide
-- All linux platforms use the OS-only guide
-
-### Generic fallback
-
-```toml
 [[steps]]
-action = "require_system"
-command = "docker"
+action = "dnf_install"
+packages = ["mytool"]
 
-[steps.params.install_guide]
-fallback = "See https://docker.com/install for installation instructions"
-```
-
-**Result:** All platforms use the fallback guide.
-
-### Partial coverage with fallback
-
-```toml
 [[steps]]
-action = "require_system"
-command = "cuda"
+action = "require_command"
+command = "mytool"
 
-[steps.params.install_guide]
-"linux/amd64" = "sudo apt install nvidia-cuda-toolkit"
-fallback = "CUDA is not supported on this platform"
+[verify]
+command = "mytool --version"
+mode = "output"
+pattern = "."
+reason = "The system package manager decides the version"
 ```
 
-**Result:**
-- `linux/amd64` gets specific installation instructions
-- All other platforms (darwin/arm64, darwin/amd64, linux/arm64) use the fallback
+What each platform gets from the package and `manual` steps:
 
-## Validation
+| Platform | Step |
+|----------|------|
+| `darwin/arm64` | `brew_cask` |
+| `darwin/amd64` | `manual` |
+| Linux, Debian family | `apt_install` |
+| Linux, RHEL family | `dnf_install` |
 
-Recipes are validated at load time to ensure install_guide coverage:
+## No Fallback
 
-1. **Tuple keys must exist in supported platforms**
-   - If you specify `darwin/arm64`, the recipe must support that platform
+`install_guide` looked for the most specific entry and fell back to a general one. Steps don't work that way: tsuku shows every step that matches. Two consequences:
 
-2. **OS-only keys must exist in supported OS set**
-   - If you specify `darwin`, the recipe must support at least one darwin platform
+- A `manual` step without a `when` clause appears on every platform, beside the specific steps, not in place of them.
+- A platform that no step names gets no installation instruction. In the example, that's Arch Linux, Alpine and openSUSE.
 
-3. **All platforms must have coverage**
-   - Each supported platform must be covered by an exact tuple, OS key, or fallback
+## Moving a Recipe off install_guide
 
-### Validation Examples
+| `install_guide` key | Replacement |
+|---------------------|-------------|
+| `darwin` | `brew_install` or `brew_cask` |
+| `linux` | One package manager step for each Linux family you support |
+| `"darwin/arm64"` | A step with `when = { platform = ["darwin/arm64"] }` |
+| `fallback` | A `manual` step, with a `when` clause if some platforms have their own step |
 
-**Valid - complete OS coverage:**
-```toml
-supported_os = ["linux", "darwin"]
-# supported_arch defaults to ["amd64", "arm64"]
-
-[steps.params.install_guide]
-darwin = "brew install tool"
-linux = "apt install tool"
-```
-
-**Valid - tuple + fallback:**
-```toml
-supported_os = ["linux", "darwin"]
-
-[steps.params.install_guide]
-"darwin/arm64" = "brew install tool (optimized)"
-fallback = "brew install tool"
-```
-
-**Invalid - missing coverage:**
-```toml
-supported_os = ["linux", "darwin"]
-
-[steps.params.install_guide]
-"darwin/arm64" = "brew install tool"
-"linux/amd64" = "apt install tool"
-# Error: darwin/amd64 and linux/arm64 not covered
-```
-
-**Invalid - unsupported tuple:**
-```toml
-supported_os = ["linux"]
-
-[steps.params.install_guide]
-"linux/amd64" = "apt install tool"
-"darwin/arm64" = "brew install tool"  # Error: darwin not supported
-```
-
-## TOML Syntax Notes
-
-Platform tuples contain `/` which requires quoting in TOML:
-
-```toml
-# Correct
-"darwin/arm64" = "guide text"
-
-# Incorrect (will be parsed as nested table)
-darwin/arm64 = "guide text"
-```
-
-The BurntSushi/toml library correctly handles quoted keys with slashes.
-
-## Migration Guide
-
-Existing recipes using OS-only keys continue to work without changes. Platform tuple support is fully backwards compatible.
-
-To add architecture-specific guidance:
-
-1. **Identify platforms needing different guidance**
-   - Check if ARM vs Intel requires different instructions
-
-2. **Add tuple keys for specific platforms**
-   - Keep OS-only keys for common guidance
-
-3. **Test validation**
-   - Run `tsuku validate <recipe>` to ensure all platforms are covered
+Then run `tsuku validate <recipe>`.
 
 ## Related
 
-- Platform constraints: `supported_os`, `supported_arch`, `unsupported_platforms`
-- Step-level when clause support: Tracked in issue #690
+- [When Clause Usage](when-clause-usage.md) - Every way to match a platform
+- [System Dependencies Guide](guides/GUIDE-system-dependencies.md) - What users see
+- [Actions and Primitives Guide](guides/GUIDE-actions-and-primitives.md) - All system dependency actions

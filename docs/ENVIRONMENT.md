@@ -218,12 +218,12 @@ This variable is set automatically inside sandbox containers. Recipes or scripts
 
 ### TSUKU_NO_UPDATE_CHECK
 
-Disable all update checking and notifications.
+Disable update checks and update notifications.
 
 - **Default:** (unset)
 - **Example:** `export TSUKU_NO_UPDATE_CHECK=1`
 
-When set to `1`, tsuku won't check for updates, auto-apply updates, or show update notifications. Takes precedence over all other update settings except `TSUKU_AUTO_UPDATE`.
+When set to `1`, tsuku won't check for updates in the background or show update notifications, whatever `updates.enabled` says. It doesn't stop tsuku from installing updates that an earlier check already found; to stop that, run `tsuku config set updates.auto_apply false`. If `TSUKU_AUTO_UPDATE=1` is set too, notifications are shown, but the checks stay off.
 
 ### TSUKU_AUTO_UPDATE
 
@@ -232,7 +232,12 @@ Force update behavior in environments where it's normally suppressed.
 - **Default:** (unset)
 - **Example:** `export TSUKU_AUTO_UPDATE=1`
 
-When set to `1`, tsuku runs update checks and shows notifications even in CI, non-TTY, or quiet mode. This is an explicit opt-in that overrides all suppression signals. Use this when you want update behavior in CI pipelines or automated scripts.
+When set to `1`:
+
+- tsuku shows update notifications even in CI, without a terminal, with `--quiet`, or with `TSUKU_NO_UPDATE_CHECK=1`.
+- tsuku installs the updates it has found without asking, even in CI and even when `updates.auto_apply` is `false`.
+
+It has no effect on update checks. They run in CI, without a terminal and with `--quiet` anyway, and `TSUKU_NO_UPDATE_CHECK=1` or `updates.enabled = false` still turns them off.
 
 ### TSUKU_UPDATE_CHECK_INTERVAL
 
@@ -315,7 +320,7 @@ Limit log messages to errors.
 - **Example:** `export TSUKU_QUIET=1`
 - **Related flag:** `--quiet`, `-q`
 
-The flag does more than the variable: `-q` also hides normal status output, which `TSUKU_QUIET` leaves on. [`TSUKU_VERBOSE`](#tsuku_verbose) says which setting wins when several are set.
+The flag does more than the variable: `-q` also hides some of tsuku's normal output, which `TSUKU_QUIET` leaves on. The progress and result lines of an install still appear with either. [`TSUKU_VERBOSE`](#tsuku_verbose) says which setting wins when several are set.
 
 ### GITHUB_TOKEN
 
@@ -399,7 +404,7 @@ The environment variable is checked first. If unset, tsuku falls back to `brave_
 | `TSUKU_LLM_MODEL` | (unset) | Override addon model selection |
 | `TSUKU_LLM_BACKEND` | (unset) | Override addon backend detection |
 | `TSUKU_NO_UPDATE_CHECK` | (unset) | Disable update checks and notifications when `1` |
-| `TSUKU_AUTO_UPDATE` | (unset) | Force updates in suppressed environments when `1` |
+| `TSUKU_AUTO_UPDATE` | (unset) | Show notifications and install found updates even where that's normally off, when `1` |
 | `TSUKU_UPDATE_CHECK_INTERVAL` | `24h` | Time between background update checks |
 | `TSUKU_NO_SELF_UPDATE` | (unset) | Stop tsuku updating itself in the background when `1` |
 | `TSUKU_AUTO_INSTALL_MODE` | (unset) | What `tsuku run` does when a tool isn't installed |

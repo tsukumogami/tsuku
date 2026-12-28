@@ -46,7 +46,9 @@ because the hook builds the command line itself and there is nowhere to put a
 
 1. `TSUKU_AUTO_INSTALL_MODE` in your environment
 2. `auto_install_mode` in `$TSUKU_HOME/config.toml`
-3. Otherwise the default, `confirm`
+3. Otherwise the default: `confirm`, or `auto` for a tool that your project's
+   `.tsuku.toml` declares (see
+   [Projects that declare their tools](#projects-that-declare-their-tools))
 
 | Mode | What the hook does |
 |------|--------------------|

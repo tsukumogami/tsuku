@@ -88,22 +88,25 @@ golangci-lint run --timeout=5m ./...
 
 ## Development
 
-### Docker Development (Recommended)
+### Development Build
+
+`make build` builds a `tsuku` binary that keeps its data in `.tsuku-dev` in the current directory, so your own installation stays as it is. If `TSUKU_HOME` is set, it wins.
 
 ```bash
-# Start interactive development container
-./docker-dev.sh shell
+make build
 
-# Inside container:
-go build -o tsuku ./cmd/tsuku
-./tsuku install serve
+# Install a tool in a clean container (needs Docker or Podman)
+./tsuku install serve --sandbox
 ```
 
 ### Integration Tests
 
 ```bash
 # Build tsuku first
-go build -o tsuku ./cmd/tsuku
+make build
+
+# Put the tools this build installs on PATH
+eval "$(./tsuku shellenv)"
 
 # Run integration test
 ./tsuku install gh

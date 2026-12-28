@@ -74,7 +74,7 @@ System dependency primitives generate instructions for platform package managers
 | `apt_repo` | apt sources | `when.linux_family = "debian"` |
 | `apk_install` | apk | `when.linux_family = "alpine"` |
 | `brew_cask` | Homebrew Cask | `when.platform = "darwin/*"` |
-| `brew_install` | Homebrew | (none - works on macOS and Linux) |
+| `brew_install` | Homebrew | `when.platform = "darwin/*"` |
 | `dnf_install` | dnf | `when.linux_family = "rhel"` |
 | `dnf_repo` | dnf config-manager | `when.linux_family = "rhel"` |
 | `pacman_install` | pacman | `when.linux_family = "arch"` |

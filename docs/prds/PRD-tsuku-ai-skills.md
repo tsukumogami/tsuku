@@ -186,7 +186,7 @@ full testing workflow with exact commands: tsuku validate, tsuku eval,
 tsuku install --sandbox, and golden file validation.
 
 **R16** -- recipe-test SKILL.md must include test infrastructure pointers:
-docker-dev.sh for container setup, make build-test for local builds, tsuku doctor
+tsuku install --sandbox for container runs, make build-test for local builds, tsuku doctor
 for environment checks, TSUKU_HOME isolation for safe local testing.
 
 **R17** -- recipe-test SKILL.md must document at least exit codes 6 (container
@@ -302,7 +302,7 @@ arbitrary commands on their machines is not acceptable.
 
 - [ ] plugins/tsuku-recipes/skills/recipe-test/SKILL.md exists
 - [ ] SKILL.md contains exact commands for validate, eval, sandbox install workflow
-- [ ] SKILL.md references docker-dev.sh, make build-test, tsuku doctor, TSUKU_HOME
+- [ ] SKILL.md references tsuku install --sandbox, make build-test, tsuku doctor, TSUKU_HOME
 - [ ] SKILL.md documents exit codes 6 and 8
 - [ ] SKILL.md contains a pointer to CONTRIBUTING.md
 
