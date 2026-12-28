@@ -208,7 +208,10 @@ func (gc *GitHubClient) FetchRecipe(ctx context.Context, owner, repo, name, down
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("fetching recipe %q from %s/%s: unexpected status %d", name, owner, repo, resp.StatusCode)
+		return nil, &ErrUnexpectedStatus{
+			Operation:  fmt.Sprintf("fetching recipe %q from %s/%s:", name, owner, repo),
+			StatusCode: resp.StatusCode,
+		}
 	}
 
 	data, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20)) // 1MB limit
@@ -258,7 +261,10 @@ func (gc *GitHubClient) listViaContentsAPI(ctx context.Context, owner, repo stri
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("Contents API for %s/%s returned unexpected status %d", owner, repo, resp.StatusCode)
+		return nil, &ErrUnexpectedStatus{
+			Operation:  fmt.Sprintf("Contents API for %s/%s returned", owner, repo),
+			StatusCode: resp.StatusCode,
+		}
 	}
 
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))

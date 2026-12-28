@@ -66,3 +66,14 @@ func (e *ErrNetwork) Error() string {
 func (e *ErrNetwork) Unwrap() error {
 	return e.Err
 }
+
+// ErrUnexpectedStatus indicates GitHub answered with a status that has no
+// error type of its own.
+type ErrUnexpectedStatus struct {
+	Operation  string
+	StatusCode int
+}
+
+func (e *ErrUnexpectedStatus) Error() string {
+	return fmt.Sprintf("%s unexpected status %d", e.Operation, e.StatusCode)
+}
