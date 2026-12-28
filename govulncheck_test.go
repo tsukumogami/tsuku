@@ -105,7 +105,8 @@ func runGovulncheck(ctx context.Context, bin string) scanOutput {
 		cmd := exec.CommandContext(ctx, name, args...)
 		cmd.Env = append(os.Environ(), "GOBIN="+bin)
 		cmd.Stdout, cmd.Stderr = &stdout, &stderr
-		// A child that outlives the command keeps the pipes open. Don't wait for it.
+		// A child that outlives the command keeps the pipes open. Wait
+		// at most five seconds for it.
 		cmd.WaitDelay = 5 * time.Second
 		err := cmd.Run()
 		if err != nil {
@@ -199,9 +200,10 @@ func completeScan(scan func(context.Context) scanOutput, limits scanLimits) (*vu
 	}
 }
 
-// releasedGo matches versions such as go1.26.12 and go1.27rc1. Go experiments
-// follow after a space.
-var releasedGo = regexp.MustCompile(`^go1\.\d+(\.\d+|(beta|rc)\d+)?( |$)`)
+// releasedGo matches versions such as go1.26.12 and go1.27rc1. A toolchain built
+// with an experiment has a name such as go1.26.12-X:name, which the scanner can't
+// read either.
+var releasedGo = regexp.MustCompile(`^go1\.\d+(\.\d+|(beta|rc)\d+)?$`)
 
 // parseScan reads the scanner's JSON output and returns an error unless it
 // comes from a complete scan. The output has no end marker, so that takes all of
@@ -287,7 +289,9 @@ func shorten(output []byte) []byte {
 // judgeFindings sorts the vulnerabilities the code calls into those that have to
 // be fixed and those in the standard library that wait for a newer Go minor
 // version. Moving to one is a decision of its own, while a patch release of the
-// Go version in go.mod is a small step, so a fix in one isn't waited for.
+// Go version in go.mod is a small step, so a fix in one isn't waited for. Each
+// vulnerability gets one line for a module, however many symbols are called: the
+// scanner sends a finding for every one, which can be hundreds.
 func judgeFindings(findings []vulnFinding, goMod []byte) (toFix, waiting []string, err error) {
 	match := regexp.MustCompile(`(?m)^go (\S+)`).FindSubmatch(goMod)
 	if match == nil {
@@ -298,6 +302,7 @@ func judgeFindings(findings []vulnFinding, goMod []byte) (toFix, waiting []strin
 		return nil, nil, fmt.Errorf("the go line in go.mod: %w", err)
 	}
 
+	fixCalls, waitCalls := map[string][]string{}, map[string][]string{}
 	for _, f := range findings {
 		// The scanner also reports vulnerable modules and packages whose affected
 		// code isn't called. Those findings have no function.
@@ -313,25 +318,37 @@ func judgeFindings(findings []vulnFinding, goMod []byte) (toFix, waiting []strin
 		if called.Receiver != "" {
 			symbol = "(" + called.Receiver + ")." + symbol
 		}
-		line := fmt.Sprintf("%s in %s %s, %s: calls %s.%s, see https://pkg.go.dev/vuln/%s",
-			f.OSV, called.Module, called.Version, fix, called.Package, symbol, f.OSV)
+		vuln := fmt.Sprintf("%s in %s %s, %s, see https://pkg.go.dev/vuln/%s",
+			f.OSV, called.Module, called.Version, fix, f.OSV)
 
-		list := &toFix
+		calls := fixCalls
 		if called.Module == "stdlib" && f.FixedVersion != "" {
 			fixed, err := semver.NewVersion(f.FixedVersion)
 			if err != nil {
 				return nil, nil, fmt.Errorf("the fixed version of %s: %w", f.OSV, err)
 			}
 			if fixed.Minor() > ours.Minor() {
-				list = &waiting
+				calls = waitCalls
 			}
 		}
-		*list = append(*list, line)
+		calls[vuln] = append(calls[vuln], called.Package+"."+symbol)
 	}
-	// Sorted, because the scanner's order varies.
-	slices.Sort(toFix)
-	slices.Sort(waiting)
-	return toFix, waiting, nil
+	return vulnLines(fixCalls), vulnLines(waitCalls), nil
+}
+
+// vulnLines returns a line for each vulnerability, with one of the symbols that
+// are called. All of it is sorted, because the scanner's order varies.
+func vulnLines(calls map[string][]string) []string {
+	var lines []string
+	for vuln, symbols := range calls {
+		line := vuln + ": calls " + slices.Min(symbols)
+		if more := len(symbols) - 1; more > 0 {
+			line += fmt.Sprintf(" and %d more", more)
+		}
+		lines = append(lines, line)
+	}
+	slices.Sort(lines)
+	return lines
 }
 
 // Made-up scanner output, with the fields of v1.11.0's that are read here. Modules
@@ -383,6 +400,10 @@ func TestVulnScanDecision(t *testing.T) {
 			want: []string{"example.test/parser", "fixed in v1.30.0"}},
 		{name: "third-party method", stdout: vulnClean + strings.Replace(vulnCalled, `"function":"Parse"`, `"function":"Parse","receiver":"*Reader"`, 1),
 			want: []string{"calls example.test/parser.(*Reader).Parse"}},
+		{name: "several symbols of one vulnerability", stdout: vulnClean + strings.Replace(vulnCalled, "Parse", "Scan", 1) + vulnCalled + strings.Replace(vulnCalled, "Parse", "Read", 1),
+			want: []string{"calls example.test/parser.Parse and 2 more"}, wantNot: []string{"parser.Scan", "parser.Read"}},
+		{name: "one vulnerability in two modules", stdout: vulnClean + vulnCalled + strings.ReplaceAll(vulnCalled, "example.test/parser", "example.test/fork"),
+			want: []string{"in example.test/parser v1.2.0", "in example.test/fork v1.2.0"}, wantNot: []string{"more"}},
 		{name: "third-party code without a fix", stdout: vulnClean + noFix,
 			want: []string{"example.test/parser v1.2.0", "GO-0000-0001", "no fixed version known"}},
 		{name: "standard library, newer minor version", stdout: vulnClean + stdlibFinding("GO-0000-0002", "v1.27.3"), pass: true,
@@ -420,7 +441,9 @@ func TestVulnScanDecision(t *testing.T) {
 			want: []string{"didn't complete a scan", "ended before it checked the code"}},
 		{name: "custom Go build", stdout: strings.Replace(vulnClean, "go1.26.12", "go1.26.12-custom", 1),
 			want: []string{"didn't complete a scan", "standard library wasn't checked", "go1.26.12-custom"}},
-		{name: "release candidate of Go with an experiment", stdout: strings.Replace(vulnClean, "go1.26.12", "go1.27rc1 X:made-up", 1), pass: true,
+		{name: "Go built with an experiment", stdout: strings.Replace(vulnClean, "go1.26.12", "go1.26.12-X:made-up", 1),
+			want: []string{"didn't complete a scan", "go1.26.12-X:made-up"}},
+		{name: "release candidate of Go", stdout: strings.Replace(vulnClean, "go1.26.12", "go1.27rc1", 1), pass: true,
 			want: []string{passed}},
 		{name: "empty vulnerability data", stdout: vulnConfig + vulnFetching + vulnChecking,
 			want: []string{"didn't complete a scan", "data was empty"}},
