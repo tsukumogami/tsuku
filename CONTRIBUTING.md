@@ -110,41 +110,36 @@ gh --version
 
 ### Testing Build Essentials
 
-Build essential recipes (compilers, libraries) require additional validation beyond standard tests. Three validation scripts ensure build essentials work correctly across platforms:
+Build essential recipes (compilers, build tools) require additional validation beyond standard tests. Two validation scripts ensure build essentials work correctly across platforms:
 
 **verify-tool.sh** - Functional verification
 ```bash
-# Ensures the tool runs correctly
-./test/scripts/verify-tool.sh zlib
+# Runs the tool's own test, or only asks for its version if the script has no test for it
+./test/scripts/verify-tool.sh pkg-config
 ./test/scripts/verify-tool.sh make
 ```
 
-**verify-relocation.sh** - Relocation verification
+**verify-binary.sh** - Relocation and dependency verification
 ```bash
-# Ensures no hardcoded paths in binaries
-# Linux: RPATH uses $ORIGIN, no /usr/local or /home/linuxbrew
-# macOS: install_name uses @rpath, no /opt/homebrew hardcoding
-./test/scripts/verify-relocation.sh zlib
+# Fails on hardcoded library paths, such as /usr/local or /home/linuxbrew
+# Linux: checks the RPATH, and also fails on a missing library
+# macOS: checks the library paths that otool -L shows
+# Warns about dependencies that are neither tsuku-provided nor known system libraries
+./test/scripts/verify-binary.sh pkg-config
 ```
 
-**verify-no-system-deps.sh** - Self-containment verification
-```bash
-# Ensures tool uses only tsuku-provided deps
-# Linux: ldd shows only $TSUKU_HOME paths and libc
-# macOS: otool -L shows only @rpath and system frameworks
-./test/scripts/verify-no-system-deps.sh zlib
-```
+Neither script can test a library recipe such as `zlib`. Libraries are installed in `$TSUKU_HOME/libs/`, where the scripts don't look, and for some of them `verify-tool.sh` passes without testing anything.
 
 Example workflow for testing a build essential recipe:
 ```bash
-# Build and install
+# Build and install, on Linux x86_64 or macOS
+# (pkg-config's recipe is embedded, so the build includes your edit)
 go build -o tsuku ./cmd/tsuku
-./tsuku install zlib
+./tsuku install pkg-config
 
-# Run all three validation scripts
-./test/scripts/verify-tool.sh zlib
-./test/scripts/verify-relocation.sh zlib
-./test/scripts/verify-no-system-deps.sh zlib
+# Run both validation scripts
+./test/scripts/verify-tool.sh pkg-config
+./test/scripts/verify-binary.sh pkg-config
 ```
 
 See `.github/workflows/build-essentials.yml` for the complete validation matrix (2 platforms: Linux x86_64, macOS ARM).
@@ -259,7 +254,7 @@ Tsuku has three recipe directories, each serving a different purpose:
 |-----------|---------|-------------------|-------------|
 | `internal/recipe/recipes/` | Action dependencies | Yes | Only recipes in [EMBEDDED_RECIPES.md](docs/EMBEDDED_RECIPES.md) |
 | `recipes/` | User-installable tools | No (fetched from registry) | Most new recipes |
-| `testdata/recipes/` | CI feature coverage | Yes | Testing package manager actions |
+| `testdata/recipes/` | CI feature coverage | No (read by path) | Testing package manager actions |
 
 ### Choosing the Right Directory
 
@@ -294,7 +289,7 @@ tsuku create bat --from crates.io
 tsuku create jq --from homebrew:jq
 ```
 
-Generated recipes are stored in `$TSUKU_HOME/recipes/` and can be used as a starting point. If you want to contribute the recipe to the registry, copy and adapt it to `internal/recipe/recipes/`.
+Generated recipes are stored in `$TSUKU_HOME/recipes/` and can be used as a starting point. If you want to contribute the recipe to the registry, copy it to `recipes/<first-letter>/` and adapt it there.
 
 For tools not in supported ecosystems, or when you need more control, create a recipe manually.
 
@@ -452,11 +447,15 @@ The `--sandbox` flag runs the install inside an isolated Docker container:
 CGO_ENABLED=0 go build -o tsuku ./cmd/tsuku
 
 # Test in default container (Debian)
-./tsuku install <tool-name> --sandbox
+./tsuku install --sandbox --recipe recipes/d/diskus.toml
 
 # Test against a specific Linux family
 ./tsuku install --sandbox --recipe recipes/d/diskus.toml --target-family alpine
 ```
+
+Pass the path of your recipe file with `--recipe`, because a recipe's name doesn't lead to the file under `recipes/` in your checkout. An embedded recipe, under `internal/recipe/recipes/`, is built into tsuku, so its name gives you your edit only after you build tsuku again. `--recipe` works for it too.
+
+With `--recipe`, `--sandbox` asks for confirmation before it starts. Run such commands one at a time, or add `--force` to skip the question.
 
 Supported families: `debian`, `rhel`, `arch`, `suse`, `alpine`. Alpine uses musl libc instead of glibc, so pre-built glibc binaries won't work there.
 
@@ -605,9 +604,11 @@ cat /tmp/tsuku-recipe-test/results/diskus-alpine.json    # Structured result
    ```bash
    make build
    export TSUKU_HOME="$(mktemp -d)"  # Keeps it apart from your own installation
-   ./tsuku install <tool-name>
-   ./tsuku install <tool-name> --sandbox  # Test in isolated container (on macOS, see Testing Recipes)
+   ./tsuku install --recipe recipes/<first-letter>/<tool-name>.toml
+   # Test in isolated container (on macOS, see Testing Recipes)
+   ./tsuku install --sandbox --recipe recipes/<first-letter>/<tool-name>.toml
    ```
+   Use `--recipe` with the file's path, because the tool's name doesn't lead to the file under `recipes/` in your checkout. For an embedded recipe, pass `internal/recipe/recipes/<tool-name>.toml`.
 4. Submit a PR to this repository
 
 See the existing recipes in `recipes/` for examples of registry recipes.
@@ -937,19 +938,21 @@ Test recipes with system dependencies using the `--sandbox` flag with family spe
 CGO_ENABLED=0 go build -o tsuku ./cmd/tsuku
 
 # Test on different Linux families
-./tsuku install <recipe> --sandbox --target-family debian
-./tsuku install <recipe> --sandbox --target-family rhel
-./tsuku install <recipe> --sandbox --target-family arch
-./tsuku install <recipe> --sandbox --target-family alpine
-./tsuku install <recipe> --sandbox --target-family suse
+./tsuku install --sandbox --recipe recipes/<first-letter>/<recipe>.toml --target-family debian
+./tsuku install --sandbox --recipe recipes/<first-letter>/<recipe>.toml --target-family rhel
+./tsuku install --sandbox --recipe recipes/<first-letter>/<recipe>.toml --target-family arch
+./tsuku install --sandbox --recipe recipes/<first-letter>/<recipe>.toml --target-family alpine
+./tsuku install --sandbox --recipe recipes/<first-letter>/<recipe>.toml --target-family suse
 ```
+
+Use `--recipe` here too, because a recipe's name doesn't lead to the file under `recipes/` in your checkout. For an embedded recipe, pass its path under `internal/recipe/recipes/`. Each command asks for confirmation, so run them one at a time or add `--force`.
 
 The sandbox has no access to a GPU, so a recipe that verifies with `nvidia-smi`, like the driver example above, can't pass there.
 
 The sandbox is always a Linux container, so it can't test `brew_install` or `brew_cask`. To check those, run the recipe on macOS without `--sandbox`. tsuku prints the Homebrew commands and doesn't run them:
 
 ```bash
-./tsuku install <recipe>
+./tsuku install --recipe recipes/<first-letter>/<recipe>.toml
 ```
 
 **Verification commands:**
@@ -960,6 +963,12 @@ The sandbox is always a Linux container, so it can't test `brew_install` or `bre
 
 # Verify installed dependencies
 ./tsuku verify-deps <recipe>
+```
+
+Both commands take a recipe's name and have no `--recipe` option, so by default they don't check the file under `recipes/` in your checkout. To list the recipes that such a file depends on, use:
+
+```bash
+./tsuku info --deps-only --recipe recipes/<first-letter>/<recipe>.toml
 ```
 
 ## Troubleshooting
