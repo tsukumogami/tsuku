@@ -183,9 +183,13 @@ for family in "${FAMILIES[@]}"; do
     if [ "$code" -ne 0 ]; then
       # A container can outlive a `podman run` that was killed, and would slow
       # the next family down. Two calls of 30 seconds at most, which the jobs'
-      # timeout-minutes count on.
+      # timeout-minutes count on. Their output goes to files: a helper that podman
+      # leaves behind would keep a pipe, or this script's output, open past that.
       timeout --kill-after=5 25 "$REAL_PODMAN" ps --quiet --filter label=io.tsuku.sandbox=true \
-        | xargs -r timeout --kill-after=5 25 "$REAL_PODMAN" rm --force > /dev/null || true
+        > "$WORK/containers" 2> "$WORK/cleanup" || true
+      xargs -r timeout --kill-after=5 25 "$REAL_PODMAN" rm --force \
+        < "$WORK/containers" > /dev/null 2>> "$WORK/cleanup" || true
+      head -c 4000 "$WORK/cleanup" >&2
     fi
   fi
   echo "::endgroup::"
