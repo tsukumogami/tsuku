@@ -55,7 +55,8 @@ six commands.
   run holds the tool's host-wide lock, which the private cache does not isolate: cannot-verify,
   not a failed change.
 - `no-stdlib-log`: the one lint gate `-short` skips that no other command covers. govulncheck is
-  left out because it passes having checked nothing when it cannot fetch.
+  left out because it fails when it cannot fetch its data or a new vulnerability is published,
+  neither of which the change caused.
 - `unit-tests`: the unit suite inside CI's test-artifact tripwire. Unlike CI: Docker is hidden,
   because the hook container tests install packages from the network and take minutes; fish
   cases skip where fish is not installed, since `TSUKU_REQUIRE_FISH` is not set; telemetry is
@@ -132,7 +133,8 @@ six commands.
 - The functional suite: it installs real tools over the network.
 - The golden-plan comparison: needs credentials. The structural exclusion checks do not replace
   it.
-- CI's govulncheck step: it passes having checked nothing whenever it cannot fetch its data.
+- CI's govulncheck step: it can fail with no change in the repository, when it cannot fetch its
+  data or a new vulnerability is published. CI runs it on every change to the Go code.
 - CI's queue-data check: it watches a path the queue no longer lives at (tsukumogami/tsuku#2578).
 - CI's intermediate-artifact check: a `/work-on` run still holds its staging directory when the
   gate runs, so copying it would fail runs whose correct verdict is passed. It stays a pre-merge

@@ -120,6 +120,10 @@ jobs:
       # on purpose, and each row asserts the step stops and gh's error text reaches the log.
       - name: Check a failed gh read stops the step and shows its error
         run: .github/scripts/checks/gh-failures_test.sh
+      # What batch-generate.yml's jobs hand each other, and which access each job has.
+      # Hermetic: made-up artifacts, plus the repository's own recipes and records.
+      - name: Check the batch's import and each job's access
+        run: .github/scripts/checks/batch-import_test.py
       # The cleanup after a failed family in the sandbox jobs. A helper that podman leaves
       # behind once held the script's pipe open, so no other family ran. Hermetic: `podman`
       # and `tsuku` are stand-ins, and a hang fails its case after ten seconds.
