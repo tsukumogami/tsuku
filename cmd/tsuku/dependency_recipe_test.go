@@ -330,6 +330,58 @@ func TestDependencyRecipeFailureNamesMissingSource(t *testing.T) {
 	}
 }
 
+// A background update has nobody to show its error to, so its notice has to name
+// the dependency and the cause.
+func TestApplyUpdates_DependencyRecipeLoadFailure(t *testing.T) {
+	metadata := recipe.MetadataSection{Name: bgTool, Binaries: []string{"bin/" + bgTool}}
+	declared, runtime := metadata, metadata
+	declared.Dependencies = []string{"dep"}
+	runtime.RuntimeDependencies = []string{"dep"}
+
+	for _, tt := range []struct {
+		name     string
+		metadata recipe.MetadataSection
+		stepDeps []any
+		want     string
+	}{
+		{"named in a step", metadata, []any{"dep"}, `recipe of dependency "dep" could not be loaded: `},
+		{"declared", declared, nil, `failed to install dependency 'dep': recipe "dep" could not be fetched: `},
+		{"runtime", runtime, nil, `failed to install runtime dependency 'dep': recipe "dep" could not be fetched: `},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			b := newBgUpdate(t)
+			loader = recipe.NewLoader(registryAnswering(t, http.StatusServiceUnavailable))
+			for count := 1; count <= 2; count++ {
+				params := map[string]any{"command": goodStep}
+				if tt.stepDeps != nil {
+					params["dependencies"] = tt.stepDeps
+				}
+				b.runRecipe(&recipe.Recipe{
+					Metadata: tt.metadata,
+					Steps:    []recipe.Step{{Action: "run_command", Params: params}},
+					Verify:   &recipe.VerifySection{Command: "true"},
+				})
+
+				n := b.stored()
+				if n.AttemptedVersion != "2.0.0" || n.ActiveVersion != "1.0.0" || n.ConsecutiveFailures != count {
+					t.Errorf("stored notice = %+v, want failure %d of 2.0.0 with 1.0.0 active", n, count)
+				}
+				b.wantAll("the stored error", n.Error, tt.want, "503")
+				b.wantAll("the next command", b.nextCommand(), "Update failed: "+bgTool+" -> 2.0.0", tt.want, "503", "1.0.0 is still active")
+				b.wantAll("tsuku notices", b.noticesCommand(), tt.want, "503")
+
+				state, err := install.New(b.cfg).GetState().GetToolState(bgTool)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if state.ActiveVersion != "1.0.0" || len(state.Versions) != 1 {
+					t.Errorf("state = %+v, want only 1.0.0, and active", state)
+				}
+			}
+		})
+	}
+}
+
 func TestRecipeFailureSubcategory(t *testing.T) {
 	for _, tt := range []struct {
 		name string
