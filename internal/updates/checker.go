@@ -235,6 +235,21 @@ func compareSource(entry *UpdateCheckEntry, state *install.State) {
 	}
 }
 
+// NoMoreUpdates says why recipe r has no update to offer for an installed tool,
+// whatever its version source still names. It returns "" for a recipe that can
+// have one.
+func NoMoreUpdates(r *recipe.Recipe) string {
+	switch {
+	case r.Retired():
+		return r.Metadata.UnsupportedReason
+	case r.IsLibrary():
+		// Libraries are kept apart from tools, so installing it would leave
+		// the tool as it is.
+		return "Its recipe now installs a library, which tsuku adds by itself for the tools that need it."
+	}
+	return ""
+}
+
 // resolveTool loads a tool's recipe and looks up its latest versions.
 func resolveTool(
 	ctx context.Context,
@@ -261,9 +276,7 @@ func resolveTool(
 		entry.Error = fmt.Sprintf("load recipe: %v", err)
 		return entry
 	}
-	// A retired recipe has no update to offer, whatever its version source
-	// still names.
-	if r.Retired() {
+	if NoMoreUpdates(r) != "" {
 		return entry
 	}
 	entry.recipe = r

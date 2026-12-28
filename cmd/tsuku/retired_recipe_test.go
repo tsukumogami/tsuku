@@ -146,8 +146,8 @@ func TestUpdateAll_GoesOnPastARetiredRecipe(t *testing.T) {
 	retire(first, noPlatforms["empty list"])
 
 	got := b.update(true)
-	if got.exited {
-		t.Errorf("update --all ended with exit code %d", got.exit)
+	if got.exited || !strings.Contains(got.stdout+got.stderr, "Updated 1, up to date 1.") {
+		t.Errorf("update --all: exit code %d, want one update and no failure:\n%s%s", got.exit, got.stdout, got.stderr)
 	}
 	if !strings.Contains(got.stderr, retiredReason) {
 		t.Errorf("the reason isn't in:\n%s", got.stderr)

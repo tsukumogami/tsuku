@@ -364,6 +364,13 @@ func installWithDependencies(ctx context.Context, args installArgs, visited map[
 		return err
 	}
 
+	// The recipe of an installed tool may have become a library's. Only
+	// somebody who asks for it, or a tool that needs it, gets the library: for
+	// an update it would be something else than what is installed.
+	if isInstalled && r.IsLibrary() && !args.MaySwitchSource && !args.AsDependency {
+		return noUpdatesFor(toolName, r)
+	}
+
 	// An update stops here when the recipe installs from another source than
 	// the active version came from. This comes before anything that warns or
 	// installs, so a stopped update leaves no trace of its own.
@@ -427,7 +434,13 @@ func installWithDependencies(ctx context.Context, args installArgs, visited map[
 
 	// Check if this is a library recipe
 	if r.IsLibrary() {
-		return installLibrary(ctx, toolName, reqVersion, reinstall, mgr, telemetryClient, reporter)
+		if err := installLibrary(ctx, toolName, reqVersion, reinstall, mgr, telemetryClient, reporter); err != nil {
+			return err
+		}
+		if isInstalled && !args.AsDependency {
+			reporter.Log("%s is a library now. The tool of that name stays installed too. To remove it, run: tsuku remove %s", toolName, toolName)
+		}
+		return nil
 	}
 
 	// Check and display system dependency instructions (for explicit installs only)

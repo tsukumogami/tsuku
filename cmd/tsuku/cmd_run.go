@@ -293,7 +293,7 @@ func (i *runInstaller) checkSource(ctx context.Context, recipeName, version stri
 		return nil // the install reports it
 	}
 	loader.CacheRecipe(recipeName, r)
-	if err := r.RetiredError(); err != nil {
+	if err := noUpdatesFor(recipeName, r); err != nil {
 		if i.canRun(ts, version) == "" {
 			return autoinstall.ErrUseInstalled
 		}

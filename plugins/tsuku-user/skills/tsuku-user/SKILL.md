@@ -136,8 +136,14 @@ the recipe is kept only to say why the tool is gone and what to use instead, if 
 a successor. No flag or version gets around it, and a tool that depends on it can't be
 installed either. A version you already have keeps working, and `tsuku run` still uses
 it. `tsuku outdated` says that it gets no more updates (not with `--json`), `tsuku
-update <tool>` exits 6 with the reason, and `tsuku update --all` counts the tool as
-failed and goes on with the others. `tsuku remove <tool>` removes it.
+update <tool>` exits 6 with the reason, and `tsuku update --all` names it, counts the
+tool as up to date and goes on with the others. `tsuku remove <tool>` removes it.
+
+**A tool that became a library**: when a recipe changes from a tool to a library, the
+version you installed as a tool stays and gets no more updates; `update` and `outdated`
+say so, as for a retired recipe. Tools that need the library get it by themselves.
+`tsuku install <tool>` installs the library next to the old tool, and `tsuku remove
+<tool>` removes only the old tool.
 
 **Switching versions**: `activate` and `rollback` both re-point everything tsuku
 owns for that tool — the `$TSUKU_HOME/bin` symlinks and the shell integration.
