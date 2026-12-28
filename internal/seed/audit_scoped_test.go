@@ -29,21 +29,28 @@ func TestWriteAuditEntryCreatesScopeDirectory(t *testing.T) {
 	}
 }
 
-// Nothing constrains the tool name, so a traversal attempt must be refused
-// rather than writing outside the audit root.
-func TestWriteAuditEntryRefusesEscapingName(t *testing.T) {
+// An entry outside the audit directory is neither written nor read.
+func TestAuditEntryOutsideTheDirectory(t *testing.T) {
 	root := t.TempDir()
 	dir := filepath.Join(root, "audit")
 	entry := AuditEntry{
-		DisambiguationRecord: batch.DisambiguationRecord{Tool: "../escaped"},
+		DisambiguationRecord: batch.DisambiguationRecord{Tool: "../other"},
 		DisambiguatedAt:      time.Now(),
 		SeedingRun:           time.Now(),
 	}
 
 	if err := WriteAuditEntry(dir, entry); err == nil {
-		t.Fatal("expected an error for a name escaping the audit directory")
+		t.Fatal("WriteAuditEntry() = nil, want an error")
 	}
-	if _, err := os.Stat(filepath.Join(root, "escaped.json")); !os.IsNotExist(err) {
-		t.Fatal("a traversing name wrote outside the audit directory")
+	other := filepath.Join(root, "other.json")
+	if _, err := os.Stat(other); !os.IsNotExist(err) {
+		t.Fatal("an entry was written for a refused name")
+	}
+
+	if err := os.WriteFile(other, []byte("{}"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := ReadAuditEntry(dir, "../other"); err == nil {
+		t.Errorf("ReadAuditEntry() = %+v, want an error", got)
 	}
 }

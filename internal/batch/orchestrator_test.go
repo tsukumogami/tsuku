@@ -607,9 +607,9 @@ func TestRecipeOutputPath(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := recipeOutputPath(tt.dir, tt.toolName)
-			if got != tt.want {
-				t.Errorf("recipeOutputPath(%q, %q) = %q, want %q", tt.dir, tt.toolName, got, tt.want)
+			got, err := recipeOutputPath(tt.dir, tt.toolName)
+			if err != nil || got != tt.want {
+				t.Errorf("recipeOutputPath(%q, %q) = %q, %v, want %q", tt.dir, tt.toolName, got, err, tt.want)
 			}
 		})
 	}
@@ -854,7 +854,10 @@ esac
 			}
 
 			// Recipe file should be cleaned up
-			recipePath := recipeOutputPath(filepath.Join(tmpDir, "recipes"), tc.pkgName)
+			recipePath, err := recipeOutputPath(filepath.Join(tmpDir, "recipes"), tc.pkgName)
+			if err != nil {
+				t.Fatal(err)
+			}
 			if _, err := os.Stat(recipePath); !os.IsNotExist(err) {
 				t.Errorf("expected recipe file to be removed after validation failure")
 			}

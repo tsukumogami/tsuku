@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -82,6 +83,13 @@ type Config struct {
 type Orchestrator struct {
 	cfg   Config
 	queue *UnifiedQueue
+
+	// refused holds the indices of entries whose name or source doesn't fit
+	// its registry's pattern. They are skipped and stay in the queue as they are.
+	refused map[int]bool
+
+	// log receives the refusals. Nil means stderr.
+	log io.Writer
 }
 
 // NewOrchestrator creates an orchestrator with the given config and unified queue.
@@ -94,12 +102,14 @@ func NewOrchestrator(cfg Config, queue *UnifiedQueue) *Orchestrator {
 // rate limiting, and collects results. Queue entries are updated in place with
 // status changes, failure counts, and backoff timestamps.
 func (o *Orchestrator) Run() (*BatchResult, error) {
+	o.refuseUnfitNames()
 	candidates := o.selectCandidates()
 	if len(candidates) == 0 {
 		return &BatchResult{
 			BatchID:      generateBatchID(),
 			Ecosystems:   map[string]int{},
 			PerEcosystem: map[string]EcosystemResult{},
+			Refused:      len(o.refused),
 		}, nil
 	}
 
@@ -119,6 +129,12 @@ func (o *Orchestrator) Run() (*BatchResult, error) {
 		pkg := &o.queue.Entries[idx]
 		eco := pkg.Ecosystem()
 
+		recipePath, err := recipeOutputPath(o.cfg.OutputDir, pkg.Name)
+		if err != nil {
+			o.refuse(idx, err)
+			continue
+		}
+
 		// Per-entry rate limiting using the entry's ecosystem.
 		rateLimit := ecosystemRateLimits[eco]
 		if rateLimit == 0 {
@@ -131,7 +147,6 @@ func (o *Orchestrator) Run() (*BatchResult, error) {
 		// Track ecosystem entry counts.
 		result.Ecosystems[eco]++
 
-		recipePath := recipeOutputPath(o.cfg.OutputDir, pkg.Name)
 		genResult := o.generate(bin, *pkg, recipePath)
 		result.Total++
 
@@ -176,7 +191,36 @@ func (o *Orchestrator) Run() (*BatchResult, error) {
 		o.recordSuccess(idx)
 	}
 
+	result.Refused = len(o.refused)
 	return result, nil
+}
+
+// refuseUnfitNames marks the entries waiting to be processed whose name or
+// source doesn't fit its registry's pattern. It looks at the whole queue,
+// whatever ecosystem or priority the run is limited to.
+func (o *Orchestrator) refuseUnfitNames() {
+	for i := range o.queue.Entries {
+		entry := &o.queue.Entries[i]
+		if entry.Status != StatusPending && entry.Status != StatusFailed {
+			continue
+		}
+		if err := entry.CheckNames(); err != nil {
+			o.refuse(i, err)
+		}
+	}
+}
+
+// refuse logs an entry and leaves it out of this run.
+func (o *Orchestrator) refuse(idx int, reason error) {
+	if o.refused == nil {
+		o.refused = make(map[int]bool)
+	}
+	o.refused[idx] = true
+	log := o.log
+	if log == nil {
+		log = os.Stderr
+	}
+	fmt.Fprintf(log, "refused %q: %v\n", o.queue.Entries[idx].Name, reason)
 }
 
 // SaveResults writes the batch result JSON, per-ecosystem failure records, and
@@ -217,7 +261,8 @@ func (o *Orchestrator) SaveResults(result *BatchResult) error {
 
 // selectCandidates returns indices into queue.Entries for entries that are
 // eligible for processing: pending/failed status, within priority limit,
-// not in a backoff window, and not blocked by circuit breaker state.
+// not in a backoff window, not blocked by circuit breaker state, and not
+// refused for its name.
 // When Config.FilterEcosystem is set, only entries matching that ecosystem
 // are selected.
 //
@@ -239,6 +284,9 @@ func (o *Orchestrator) selectCandidates() []int {
 	probeFallback := make(map[string]int) // eco -> first failed entry index
 	for i, entry := range o.queue.Entries {
 		if entry.Status != StatusPending && entry.Status != StatusFailed {
+			continue
+		}
+		if o.refused[i] {
 			continue
 		}
 		eco := entry.Ecosystem()
@@ -280,6 +328,9 @@ func (o *Orchestrator) selectCandidates() []int {
 			break
 		}
 		if entry.Status != StatusPending && entry.Status != StatusFailed {
+			continue
+		}
+		if o.refused[i] {
 			continue
 		}
 		eco := entry.Ecosystem()
@@ -499,13 +550,14 @@ func generateBatchID() string {
 	return nowFunc().Format("2006-01-02")
 }
 
-// recipeOutputPath computes the recipe file path: recipes/{first-letter}/{name}.toml
-func recipeOutputPath(outputDir, name string) string {
+// recipeOutputPath computes the recipe file path: recipes/{first-letter}/{name}.toml.
+// It returns an error if the path doesn't lie inside outputDir.
+func recipeOutputPath(outputDir, name string) (string, error) {
 	if name == "" {
-		return filepath.Join(outputDir, "unknown.toml")
+		return filepath.Join(outputDir, "unknown.toml"), nil
 	}
 	first := string(unicode.ToLower(rune(name[0])))
-	return filepath.Join(outputDir, first, name+".toml")
+	return PathInside(outputDir, first, name+".toml")
 }
 
 func exitCodeFrom(err error) int {

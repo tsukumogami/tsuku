@@ -478,7 +478,10 @@ The JSON summary written to stdout contains these fields:
 | `source_changes` | object[] | Entries where re-disambiguation selected a different source |
 | `curated_skipped` | number | Curated entries that were skipped |
 | `curated_invalid` | string[] | Curated entries with invalid upstream sources |
+| `names_refused` | number | Packages skipped because their name or source doesn't fit the registry's pattern (each is named once in the log) |
 | `errors` | string[] | Error messages from failed operations |
+
+A refused queue entry stays in the queue unchanged, and the batch skips it too (see the "refused" lines in its log). Correct its name or source in the queue, or remove it. If the log names another source than the entry's own, the entry itself fits: only the new source was refused, and there's nothing to correct. A refused curated entry isn't in `curated_skipped` or `curated_invalid`.
 
 Each `source_changes` entry contains: `package`, `old_source`, `new_source`, `priority`, and `auto_accepted` (true for priority 3, false for priority 1-2).
 

@@ -2,6 +2,8 @@ package seed
 
 import (
 	"encoding/json"
+	"errors"
+	"strings"
 	"testing"
 	"time"
 )
@@ -96,6 +98,7 @@ func TestSeedingSummary_JSONAllFieldsPresent(t *testing.T) {
 			{Package: "tokei", Old: "homebrew:tokei", New: "cargo:tokei", Priority: 3, AutoAccepted: true},
 		},
 		CuratedSkipped: 277,
+		NamesRefused:   4,
 		CuratedInvalid: []CuratedInvalid{
 			{Package: "example-tool", Source: "homebrew:example-tool", Error: "404 Not Found"},
 		},
@@ -116,7 +119,7 @@ func TestSeedingSummary_JSONAllFieldsPresent(t *testing.T) {
 	expectedKeys := []string{
 		"sources_processed", "sources_failed", "new_packages",
 		"stale_refreshed", "source_changes", "curated_skipped",
-		"curated_invalid", "errors",
+		"curated_invalid", "names_refused", "errors",
 	}
 	for _, key := range expectedKeys {
 		if _, ok := raw[key]; !ok {
@@ -133,6 +136,21 @@ func TestSeedingSummary_JSONAllFieldsPresent(t *testing.T) {
 	}
 	if raw["curated_skipped"].(float64) != 277 {
 		t.Errorf("curated_skipped = %v, want 277", raw["curated_skipped"])
+	}
+	if raw["names_refused"].(float64) != 4 {
+		t.Errorf("names_refused = %v, want 4", raw["names_refused"])
+	}
+}
+
+func TestSeedingSummary_RefuseName(t *testing.T) {
+	s := NewSeedingSummary()
+	var log strings.Builder
+	for range 2 {
+		s.RefuseName(&log, "line\nbreak", errors.New("doesn't fit"))
+	}
+	want := `refused "line\nbreak": doesn't fit` + "\n"
+	if log.String() != want || s.NamesRefused != 1 {
+		t.Errorf("log = %q, count = %d, want %q and 1", log.String(), s.NamesRefused, want)
 	}
 }
 
