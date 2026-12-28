@@ -239,8 +239,8 @@ also() {
 }
 first() { doc 'graph LR' '    I1["one"]' '    I1 --> M2["two"]' '    class I1,M2 done'; }
 
-# awk programs differ in what a pattern means: \b is a word edge in none of them, though it
-# is in grep. The count of diagrams is therefore tried with each awk this machine has.
+# \b is a word edge in grep, but a backspace in GNU awk and mawk. The count of diagrams is
+# therefore tried with each of the two that is installed.
 echo "More than one diagram"
 HINT="the count of issue diagrams is wrong (#2912):"
 awks=0

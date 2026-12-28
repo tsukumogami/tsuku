@@ -10,7 +10,7 @@
 #   MM05: Valid class names (done, ready, blocked, needsDesign, needsPrd, needsSpike, needsDecision, tracksDesign, tracksPlan)
 #   MM06: Issue in table must appear in diagram
 #   MM07: Diagram only allowed in "Planned" status
-#   MM08: Only one mermaid diagram per document
+#   MM08: Only one issue dependency diagram per document
 #   MM09: Issue in diagram must appear in table (no orphans)
 #   MM10: Node naming convention: I<number> or M<number>
 #   MM11: Every node must have a class assigned
@@ -240,7 +240,8 @@ fi
 
 # MM08: Only one issue dependency diagram per doc
 # Count mermaid blocks that contain I<number> or M<number> nodes (not just any diagram)
-# awk has no portable word edge (\b is a backspace there), so each line is split into words.
+# Each line is split into words, so that a name can be compared with the subgraph names and no
+# word edge is needed: awk has no portable one, and \b is a backspace in GNU awk and mawk.
 ISSUE_DIAGRAM_COUNT=$(awk '
     /^```mermaid/ { in_mermaid = 1; split("", nodes); split("", subgraphs); next }
     /^```/ && in_mermaid {
