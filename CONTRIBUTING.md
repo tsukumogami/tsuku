@@ -106,7 +106,7 @@ eval "$(./tsuku shellenv)"
 gh --version
 ```
 
-`TSUKU_HOME` stays set in this shell. Open a new shell before you use your own tsuku again.
+`TSUKU_HOME` stays set in this shell. Open a new shell before you use your own tsuku again or run the Go tests.
 
 ### Testing Build Essentials
 
