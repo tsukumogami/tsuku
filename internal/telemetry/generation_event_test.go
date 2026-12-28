@@ -87,8 +87,7 @@ func TestEventToolName(t *testing.T) {
 	}
 }
 
-// The longer spellings the backend's tests cover, in every field that a person
-// types.
+// The longer spellings the backend's tests cover, in every name and version field.
 func TestEventsKeepNoPartOfLongerSpellings(t *testing.T) {
 	for _, spelling := range []string{
 		"https://github.com/owner/repo/",

@@ -31,15 +31,17 @@ const removed = "(removed)"
 
 const maxTextLength = 64
 
-// The backend checks stored text with the same patterns, in
-// telemetry/src/index.ts. Change both.
+// The backend checks stored text with the same patterns, length limit and
+// replacement text, in telemetry/src/index.ts. Change both.
 var (
 	namePattern = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
 	// Also a constraint, such as "@LTS" or ">=1.0", and build data ("1.2.3+4").
 	versionPattern = regexp.MustCompile(`^@?[<>=~^]{0,2}[A-Za-z0-9._-]+(\+[A-Za-z0-9._-]+)?$`)
 )
 
-// keep returns text as it is when it fits pattern, and removed otherwise.
+// keep returns text as it is when it fits pattern, and removed otherwise. For a
+// name, it's for callers that pass a recipe's or library's own name. A name that
+// may be as it was typed goes through eventToolName.
 func keep(text string, pattern *regexp.Regexp) string {
 	if text == "" || len(text) <= maxTextLength && pattern.MatchString(text) {
 		return text
