@@ -944,12 +944,6 @@ func resolveRuntimeDeps(r *recipe.Recipe, mgr *install.Manager, reporter progres
 	return result
 }
 
-// recordInstallRelationship records the explicit-install and required-by
-// relationship for a tool via Manager's semantic methods. When isExplicit
-// is true, MarkExplicit sets IsExplicit and, if parent is non-empty,
-// appends parent to RequiredBy. When isExplicit is false but parent is
-// non-empty, only the required-by edge is recorded via AddRequiredBy.
-// Both branches are no-ops when there is nothing to record.
 // isHiddenTool reports whether the tool is recorded as somebody's hidden
 // dependency rather than something the user installed.
 func isHiddenTool(mgr *install.Manager, toolName string) bool {
@@ -973,6 +967,12 @@ func recordedCleanupFor(mgr *install.Manager, toolName, version string) []instal
 	return vs.CleanupActions
 }
 
+// recordInstallRelationship records the explicit-install and required-by
+// relationship for a tool via Manager's semantic methods. When isExplicit
+// is true, MarkExplicit sets IsExplicit and, if parent is non-empty,
+// appends parent to RequiredBy. When isExplicit is false but parent is
+// non-empty, only the required-by edge is recorded via AddRequiredBy.
+// Both branches are no-ops when there is nothing to record.
 func recordInstallRelationship(mgr *install.Manager, toolName, parent string, isExplicit bool) error {
 	if isExplicit {
 		return mgr.MarkExplicit(toolName, parent)

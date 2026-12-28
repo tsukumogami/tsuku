@@ -299,7 +299,7 @@ The `InboxReporter` is passed as the `Reporter` on the `EvalContext` constructed
 
 **`internal/updates/apply.go`** (modified)
 
-`MaybeAutoApply` writes a success notice on the success branch (line 149 currently only calls `RemoveNotice` for failure cleanup):
+The notices subscriber writes this notice now, when the install publishes its success (see `DESIGN-notices-install-event-bus.md`); `MaybeAutoApply` no longer writes it. As designed here, `MaybeAutoApply` writes a success notice on the success branch:
 
 ```go
 _ = notices.RemoveNotice(noticesDir, entry.Tool)

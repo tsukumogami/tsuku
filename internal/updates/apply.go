@@ -27,6 +27,8 @@ type InstallFunc func(toolName, version, constraint string) error
 
 // ErrCanceled marks an installation that ended because the whole background run
 // was canceled, for example by a shutdown. It says nothing about the tool.
+// Should the run ever get a time limit, running into it mustn't count as this: a
+// tool that always takes too long would be tried again forever, unreported.
 var ErrCanceled = errors.New("background run canceled")
 
 // ApplyResult captures the outcome of a single auto-apply attempt.
@@ -85,8 +87,8 @@ func effectivePin(tool string, entry UpdateCheckEntry, projectCfg *project.Confi
 // subscriber turns the event into a notice in $TSUKU_HOME/notices/.
 //
 // A canceled run ends at the tool it was installing. That tool and the ones
-// after it keep their entries, get no result and no event, and are tried again
-// by the next run.
+// after it keep their entries, get no result and no event from here, and are
+// tried again by the next run.
 func MaybeAutoApply(cfg *config.Config, userCfg *userconfig.Config, projectCfg *project.ConfigResult, installFn InstallFunc, bus *installevents.Bus) []ApplyResult {
 	if userCfg == nil || !userCfg.UpdatesAutoApplyEnabled() {
 		return nil

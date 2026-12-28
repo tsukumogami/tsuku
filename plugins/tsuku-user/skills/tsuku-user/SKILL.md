@@ -110,6 +110,21 @@ describes the old steps. Add `--fresh` to regenerate the plan from the current
 recipe: `tsuku install <tool> --fresh --reinstall`. Repairing modified files is
 the case where you want the stored plan, since it is what produced the originals.
 
+**When a new version fails its check**: after an install or update, tsuku runs the
+recipe's verification command. If that fails and another version was active before,
+tsuku makes that one active again and removes the new one: `gh 2.0.0 failed its
+verification and was removed; 1.9.0 is active again: <reason>`. It keeps the new
+version if it was installed before this run or another tool uses it, and then prints
+the `tsuku remove` command for it. With nothing to go back to (a first install, or
+`--reinstall` of the active version) the unverified version stays installed and
+active, and the message says how to remove it. The exit code is 6. If the reason
+shows that the recipe's own check is wrong, retrying doesn't help: that tool can't
+be updated until the recipe is fixed, so report it.
+
+`tsuku install <tool>@<version>` for a version that is already installed doesn't
+switch to it. If another version is active, tsuku says so and names the
+`tsuku activate` command.
+
 **Generating a recipe**: `tsuku install <tool> --from <builder>` writes a recipe to
 `$TSUKU_HOME/recipes/<tool>.toml` and installs it. Running the same command again
 works as long as it generates the same recipe. If the file has any other content, the
@@ -461,7 +476,8 @@ By default, tsuku checks for updates in the background and applies them within y
 2. If `updates.auto_apply` is enabled, updates within pin boundaries are installed automatically.
 3. A later tsuku command shows which updates were installed or failed, with any
    warnings they gave. For a failed update it names the error and the version that
-   is still active; `tsuku notices` shows the same until the tool is updated. If
+   is still active; `tsuku notices` shows the same until the tool is updated. An
+   update whose new version fails its check goes back the same way as by hand. If
    `updates.auto_apply` is off, tsuku shows a summary of available updates instead.
    An update that a shutdown interrupts isn't a failure: tsuku says nothing about it
    and tries it again in the next background run.
