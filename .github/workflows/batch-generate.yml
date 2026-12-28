@@ -54,8 +54,8 @@ permissions:
   contents: read
 
 jobs:
-  # Looks for open batch pull requests and builds the programs the other jobs run. No
-  # package is installed here.
+  # Ends a scheduled run if those are paused, looks for open batch pull requests, and
+  # builds the programs the other jobs run. No package is installed here.
   prepare:
     runs-on: ubuntu-latest
     permissions:
@@ -69,8 +69,15 @@ jobs:
         with:
           persist-credentials: false
 
+      # `enabled` in batch-control.json pauses the scheduled runs. A run started by hand
+      # goes on either way.
+      - name: Check whether scheduled runs are paused
+        id: schedule
+        run: .github/scripts/batch-schedule.sh "$GITHUB_EVENT_NAME"
+
       - name: Check for open batch PRs
         id: check-open-prs
+        if: steps.schedule.outputs.paused == 'false'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
