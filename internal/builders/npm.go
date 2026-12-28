@@ -285,6 +285,7 @@ func parseBinField(bin any, packageName string) []string {
 				executables = append(executables, name)
 			}
 		}
+		sortExecutables(executables, unscopedPackageName(packageName))
 		return executables
 	}
 

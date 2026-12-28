@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -274,6 +275,7 @@ func (b *PyPIBuilder) discoverExecutables(ctx context.Context, pkgInfo *pypiPack
 	executables, wheelWarnings := b.discoverFromWheel(ctx, pkgInfo)
 	warnings = append(warnings, wheelWarnings...)
 	if len(executables) > 0 {
+		ownNameFirst(executables, pkgInfo.Info.Name)
 		return executables, warnings, true
 	}
 
@@ -449,6 +451,22 @@ func parseConsoleScripts(r io.Reader) ([]string, error) {
 	return executables, nil
 }
 
+// ownNameFirst moves the executable named like the package to the front,
+// because the verify command uses the first one. The others keep their order.
+func ownNameFirst(executables []string, packageName string) {
+	own := normalizePyPIName(packageName)
+	slices.SortStableFunc(executables, func(a, b string) int {
+		isA, isB := normalizePyPIName(a) == own, normalizePyPIName(b) == own
+		switch {
+		case isA && !isB:
+			return -1
+		case isB && !isA:
+			return 1
+		}
+		return 0
+	})
+}
+
 // normalizePyPIName normalizes a PyPI package name per PEP 503:
 // lowercase, runs of hyphens/underscores/periods replaced with a single underscore.
 func normalizePyPIName(name string) string {
@@ -499,7 +517,7 @@ func (b *PyPIBuilder) discoverFromPyproject(ctx context.Context, pkgInfo *pypiPa
 	}
 
 	// Fetch and parse pyproject.toml
-	executables, err := b.fetchPyprojectExecutables(ctx, pyprojectURL)
+	executables, err := b.fetchPyprojectExecutables(ctx, pyprojectURL, pkgInfo.Info.Name)
 	if err != nil {
 		warnings = append(warnings, fmt.Sprintf("Could not fetch pyproject.toml: %v; using package name as executable", err))
 		return []string{pkgInfo.Info.Name}, warnings
@@ -546,7 +564,7 @@ func (b *PyPIBuilder) buildPyprojectURL(sourceURL string) string {
 }
 
 // fetchPyprojectExecutables fetches pyproject.toml and extracts executable names
-func (b *PyPIBuilder) fetchPyprojectExecutables(ctx context.Context, pyprojectURL string) ([]string, error) {
+func (b *PyPIBuilder) fetchPyprojectExecutables(ctx context.Context, pyprojectURL, packageName string) ([]string, error) {
 	// Create context with timeout for pyproject.toml fetch
 	ctx, cancel := context.WithTimeout(ctx, pyprojectFetchTimeout)
 	defer cancel()
@@ -600,6 +618,8 @@ func (b *PyPIBuilder) fetchPyprojectExecutables(ctx context.Context, pyprojectUR
 		}
 	}
 
+	slices.Sort(executables)
+	ownNameFirst(executables, packageName)
 	return executables, nil
 }
 
