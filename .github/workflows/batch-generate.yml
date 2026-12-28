@@ -41,35 +41,33 @@ concurrency:
   group: queue-operations
   cancel-in-progress: false
 
+# Every job can read. Only `merge` can write, with the app's token it creates. The other
+# jobs check out without storing a token and hand over artifacts, which `merge` reads
+# through .github/scripts/batch-import.py.
+# .github/scripts/checks/batch-import_test.py holds this file to that.
 permissions:
-  contents: write
-  pull-requests: write
+  contents: read
 
 jobs:
-  generate:
+  # Looks for open batch pull requests and builds the programs the other jobs run. No
+  # package is installed here.
+  prepare:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
     outputs:
-      has_recipes: ${{ steps.check.outputs.changes }}
-      exit_code: ${{ steps.exit-code-default.outputs.exit_code }}
+      should_skip: ${{ steps.check-open-prs.outputs.should_skip }}
+      binaries_id: ${{ steps.binaries.outputs.artifact-id }}
     steps:
-      # Generate short-lived GitHub App token for PR creation and git operations.
-      # Provides automatic rotation (60min expiry), scoped permissions, and audit trail.
-      # Replaces long-lived PAT to reduce credential exposure risk.
-      - name: Generate GitHub App token
-        id: app-token
-        uses: actions/create-github-app-token@1b10c78c7865c340bc4f6099eb2f838309f1e8c3  # v2
-        with:
-          app-id: ${{ secrets.TSUKU_BATCH_GENERATOR_APP_ID }}
-          private-key: ${{ secrets.TSUKU_BATCH_GENERATOR_APP_PRIVATE_KEY }}
-
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
         with:
-          token: ${{ steps.app-token.outputs.token }}
+          persist-credentials: false
 
       - name: Check for open batch PRs
         id: check-open-prs
         env:
-          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           # Query for open PRs from batch branches (using search for prefix matching).
           #
@@ -97,155 +95,135 @@ jobs:
           fi
 
       - uses: actions/setup-go@7a3fe6cf4cb3a834922a1244abfce67bcef6a0c5  # v6.2.0
+        if: steps.check-open-prs.outputs.should_skip == 'false'
         with:
           go-version-file: go.mod
+          cache: false
 
       - name: Build binaries
-        if: steps.check-open-prs.outputs.should_skip != 'true'
+        if: steps.check-open-prs.outputs.should_skip == 'false'
         run: |
-          go build -o batch-generate ./cmd/batch-generate
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o batch-generate ./cmd/batch-generate
           CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o tsuku-linux-amd64 ./cmd/tsuku
           CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -o tsuku-linux-arm64 ./cmd/tsuku
           CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -o tsuku-darwin-arm64 ./cmd/tsuku
           CGO_ENABLED=0 GOOS=darwin GOARCH=amd64 go build -o tsuku-darwin-amd64 ./cmd/tsuku
-          cp tsuku-linux-amd64 tsuku
-          echo "$PWD" >> "$GITHUB_PATH"
 
-      - name: Run batch generation
-        if: steps.check-open-prs.outputs.should_skip != 'true'
-        id: batch
-        run: |
-          ARGS=(-batch-size "${{ env.BATCH_SIZE }}" -tier "${{ env.TIER }}")
-          if [ -n "${{ inputs.ecosystem }}" ]; then
-            ARGS+=(-filter-ecosystem "${{ inputs.ecosystem }}")
-          fi
-          set +e
-          ./batch-generate "${ARGS[@]}"
-          EXIT_CODE=$?
-          set -e
-          echo "exit_code=$EXIT_CODE" >> "$GITHUB_OUTPUT"
-          exit $EXIT_CODE
-
-      - name: Set default exit code if batch was skipped
-        if: always()
-        id: exit-code-default
-        run: |
-          # If batch step was skipped (open PRs exist), set exit code to 0
-          # This ensures circuit breaker gets a valid exit code
-          if [ -z "${{ steps.batch.outputs.exit_code }}" ]; then
-            echo "exit_code=0" >> "$GITHUB_OUTPUT"
-          else
-            echo "exit_code=${{ steps.batch.outputs.exit_code }}" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Build and run queue maintenance
-        if: steps.check-open-prs.outputs.should_skip != 'true'
-        run: |
-          go build -o queue-maintain ./cmd/queue-maintain
-          ./queue-maintain
-
-      - name: Check for generated recipes
-        if: steps.check-open-prs.outputs.should_skip != 'true'
-        id: check
-        run: |
-          if git diff --quiet && [ -z "$(git ls-files --others --exclude-standard recipes/)" ]; then
-            echo "changes=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "changes=true" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Generate validation results for generation environment
-        if: steps.check.outputs.changes == 'true'
-        run: |
-          # Create validation results for recipes that passed generation
-          # These are all recipes that were successfully created and validated
-          RESULTS="[]"
-
-          # Find new/modified recipe files
-          for recipe_path in $(git diff --name-only HEAD -- recipes/ && git ls-files --others --exclude-standard recipes/); do
-            if [[ "$recipe_path" == *.toml ]]; then
-              recipe_name=$(basename "$recipe_path" .toml)
-              RESULTS=$(echo "$RESULTS" | jq --arg r "$recipe_name" \
-                '. + [{"recipe": $r, "platform": "linux-debian-glibc-x86_64", "status": "pass", "exit_code": 0, "attempts": 1}]')
-            fi
-          done
-
-          echo "$RESULTS" > validation-results-linux-debian-glibc-x86_64.json
-          echo "Generated validation results for $(echo "$RESULTS" | jq length) recipes"
-          cat validation-results-linux-debian-glibc-x86_64.json
-
-      - name: Upload generation environment validation results
-        if: steps.check.outputs.changes == 'true'
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
-        with:
-          name: validation-results-linux-debian-glibc-x86_64
-          path: validation-results-linux-debian-glibc-x86_64.json
-          retention-days: 1
-
-      - name: Upload passing recipes
-        if: steps.check.outputs.changes == 'true'
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
-        with:
-          name: passing-recipes
-          path: |
-            recipes/
-            data/
-          retention-days: 1
-
-      - name: Upload tsuku binaries
-        if: steps.check.outputs.changes == 'true'
+      # The other jobs fetch each artifact by its ID.
+      - name: Upload binaries
+        id: binaries
+        if: steps.check-open-prs.outputs.should_skip == 'false'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
         with:
           name: tsuku-binaries
           path: |
+            batch-generate
             tsuku-linux-amd64
             tsuku-linux-arm64
             tsuku-darwin-arm64
             tsuku-darwin-amd64
           retention-days: 1
 
+  # Generates recipes and installs them once. It can only read, and hands over files.
+  generate:
+    needs: prepare
+    # No answer from the look for open pull requests means nothing is generated.
+    if: needs.prepare.outputs.should_skip == 'false'
+    runs-on: ubuntu-latest
+    outputs:
+      has_recipes: ${{ steps.check.outputs.changes }}
+      output_id: ${{ steps.output.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c  # v8.0.1
+        with:
+          artifact-ids: ${{ needs.prepare.outputs.binaries_id }}
+          path: batch-bin
+
+      - name: Put tsuku on PATH
+        run: |
+          mv batch-bin/tsuku-linux-amd64 batch-bin/tsuku
+          chmod +x batch-bin/tsuku batch-bin/batch-generate
+          echo "$PWD/batch-bin" >> "$GITHUB_PATH"
+
+      - name: Run batch generation
+        env:
+          ECOSYSTEM: ${{ inputs.ecosystem }}
+        run: |
+          ARGS=(-batch-size "$BATCH_SIZE" -tier "$TIER")
+          if [ -n "$ECOSYSTEM" ]; then
+            ARGS+=(-filter-ecosystem "$ECOSYSTEM")
+          fi
+          batch-bin/batch-generate "${ARGS[@]}"
+
+      - name: Check for generated recipes
+        id: check
+        run: |
+          if [ -z "$(git status --porcelain -- recipes/ data/ batch-control.json)" ]; then
+            echo "changes=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "changes=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      # New recipes, new failure records and the batch's counts. `merge` checks each file.
+      - name: Collect the batch's output
+        if: steps.check.outputs.changes == 'true'
+        run: |
+          mkdir -p "$RUNNER_TEMP/batch-output/data/queues"
+          git ls-files -z --others --exclude-standard recipes/ data/failures/ |
+            xargs -0 -r cp --parents -t "$RUNNER_TEMP/batch-output"
+          cp data/queues/batch-results.json "$RUNNER_TEMP/batch-output/data/queues/"
+
+      - name: Upload the batch's output
+        id: output
+        if: steps.check.outputs.changes == 'true'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
+        with:
+          name: batch-output
+          path: ${{ runner.temp }}/batch-output
+          retention-days: 1
+
   validate-linux-x86_64:
-    needs: generate
+    needs: [prepare, generate]
     if: needs.generate.outputs.has_recipes == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 120
+    outputs:
+      results_id: ${{ steps.results.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
+        with:
+          persist-credentials: false
 
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c  # v8.0.1
         with:
-          name: passing-recipes
-          path: artifacts
+          artifact-ids: ${{ needs.generate.outputs.output_id }}
+          path: ${{ runner.temp }}/batch-output
 
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c  # v8.0.1
         with:
-          name: tsuku-binaries
+          artifact-ids: ${{ needs.prepare.outputs.binaries_id }}
 
       - name: Make binary executable
         run: chmod +x tsuku-linux-amd64
 
-      - name: Collect new recipe list
-        id: recipes
-        run: |
-          # Find recipes that were generated (in artifacts but not in checkout)
-          shopt -s nullglob  # Empty glob expands to empty list, not literal pattern
-          RECIPE_LIST=""
-          for f in artifacts/recipes/*/*.toml; do
-            basename_path="${f#artifacts/}"
-            if [ ! -f "$basename_path" ]; then
-              RECIPE_LIST="$RECIPE_LIST $basename_path"
-            fi
-          done
-          echo "list=$RECIPE_LIST" >> "$GITHUB_OUTPUT"
-
       - name: Copy new recipes into working tree
-        run: cp -r artifacts/recipes/* recipes/
+        run: >-
+          python3 -I .github/scripts/batch-import.py recipes
+          --from "$RUNNER_TEMP/batch-output" --list "$RUNNER_TEMP/recipes.txt"
 
       - name: Validate on all Linux x86_64 families
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           RESULTS_FILE=$(mktemp)
+          RECIPE_PATHS=()
+          while IFS= read -r recipe_path; do
+            RECIPE_PATHS+=("$recipe_path")
+          done < "$RUNNER_TEMP/recipes.txt"
           NAMES=("debian" "rhel" "arch" "suse" "alpine")
           LIBCS=("glibc" "glibc" "glibc" "glibc" "musl")
 
@@ -259,12 +237,8 @@ jobs:
 
             echo "=== Validating on $platform ==="
 
-            for recipe_path in ${{ steps.recipes.outputs.list }}; do
+            for recipe_path in "${RECIPE_PATHS[@]}"; do
               recipe_name=$(basename "$recipe_path" .toml)
-
-              case "$recipe_path" in
-                *..*) echo "SKIP: path traversal in $recipe_path"; continue ;;
-              esac
 
               # Check if recipe is in execution exclusions
               if echo "$EXCLUSIONS" | grep -qx "$recipe_name"; then
@@ -354,52 +328,50 @@ jobs:
           echo '```' >> "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
+        id: results
         with:
           name: validation-results-linux-x86_64
           path: validation-results-linux-x86_64.json
           retention-days: 1
 
   validate-linux-arm64:
-    needs: generate
+    needs: [prepare, generate]
     if: needs.generate.outputs.has_recipes == 'true'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 120
+    outputs:
+      results_id: ${{ steps.results.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
+        with:
+          persist-credentials: false
 
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c  # v8.0.1
         with:
-          name: passing-recipes
-          path: artifacts
+          artifact-ids: ${{ needs.generate.outputs.output_id }}
+          path: ${{ runner.temp }}/batch-output
 
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c  # v8.0.1
         with:
-          name: tsuku-binaries
+          artifact-ids: ${{ needs.prepare.outputs.binaries_id }}
 
       - name: Make binary executable
         run: chmod +x tsuku-linux-arm64
 
-      - name: Collect new recipe list
-        id: recipes
-        run: |
-          shopt -s nullglob  # Empty glob expands to empty list, not literal pattern
-          RECIPE_LIST=""
-          for f in artifacts/recipes/*/*.toml; do
-            basename_path="${f#artifacts/}"
-            if [ ! -f "$basename_path" ]; then
-              RECIPE_LIST="$RECIPE_LIST $basename_path"
-            fi
-          done
-          echo "list=$RECIPE_LIST" >> "$GITHUB_OUTPUT"
-
       - name: Copy new recipes into working tree
-        run: cp -r artifacts/recipes/* recipes/
+        run: >-
+          python3 -I .github/scripts/batch-import.py recipes
+          --from "$RUNNER_TEMP/batch-output" --list "$RUNNER_TEMP/recipes.txt"
 
       - name: Validate on all Linux arm64 families
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           RESULTS_FILE=$(mktemp)
+          RECIPE_PATHS=()
+          while IFS= read -r recipe_path; do
+            RECIPE_PATHS+=("$recipe_path")
+          done < "$RUNNER_TEMP/recipes.txt"
           # arch excluded -- no ARM64 container image
           NAMES=("debian" "rhel" "suse" "alpine")
           LIBCS=("glibc" "glibc" "glibc" "musl")
@@ -414,12 +386,8 @@ jobs:
 
             echo "=== Validating on $platform ==="
 
-            for recipe_path in ${{ steps.recipes.outputs.list }}; do
+            for recipe_path in "${RECIPE_PATHS[@]}"; do
               recipe_name=$(basename "$recipe_path" .toml)
-
-              case "$recipe_path" in
-                *..*) echo "SKIP: path traversal in $recipe_path"; continue ;;
-              esac
 
               # Check if recipe is in execution exclusions
               if echo "$EXCLUSIONS" | grep -qx "$recipe_name"; then
@@ -509,27 +477,32 @@ jobs:
           echo '```' >> "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
+        id: results
         with:
           name: validation-results-linux-arm64
           path: validation-results-linux-arm64.json
           retention-days: 1
 
   validate-darwin-arm64:
-    needs: generate
+    needs: [prepare, generate]
     if: needs.generate.outputs.has_recipes == 'true'
     runs-on: macos-15
     timeout-minutes: 120
+    outputs:
+      results_id: ${{ steps.results.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
+        with:
+          persist-credentials: false
 
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c  # v8.0.1
         with:
-          name: passing-recipes
-          path: artifacts
+          artifact-ids: ${{ needs.generate.outputs.output_id }}
+          path: ${{ runner.temp }}/batch-output
 
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c  # v8.0.1
         with:
-          name: tsuku-binaries
+          artifact-ids: ${{ needs.prepare.outputs.binaries_id }}
 
       - name: Make binary executable
         run: chmod +x tsuku-darwin-arm64
@@ -537,39 +510,25 @@ jobs:
       - name: Install GNU coreutils for gtimeout
         run: brew install coreutils
 
-      - name: Collect new recipe list
-        id: recipes
-        run: |
-          shopt -s nullglob  # Empty glob expands to empty list, not literal pattern
-          RECIPE_LIST=""
-          for f in artifacts/recipes/*/*.toml; do
-            basename_path="${f#artifacts/}"
-            if [ ! -f "$basename_path" ]; then
-              RECIPE_LIST="$RECIPE_LIST $basename_path"
-            fi
-          done
-          echo "list=$RECIPE_LIST" >> "$GITHUB_OUTPUT"
-
       - name: Copy new recipes into working tree
-        run: cp -r artifacts/recipes/* recipes/
+        run: >-
+          python3 -I .github/scripts/batch-import.py recipes
+          --from "$RUNNER_TEMP/batch-output" --list "$RUNNER_TEMP/recipes.txt"
 
       - name: Validate on macOS arm64
         run: |
           # Use NDJSON accumulation for O(n) performance
           RESULTS_FILE=$(mktemp)
+          RECIPE_PATHS=()
+          while IFS= read -r recipe_path; do
+            RECIPE_PATHS+=("$recipe_path")
+          done < "$RUNNER_TEMP/recipes.txt"
 
           # Load execution exclusions
           EXCLUSIONS=$(jq -r '.exclusions[].recipe' testdata/golden/execution-exclusions.json 2>/dev/null || echo "")
 
-          for recipe_path in ${{ steps.recipes.outputs.list }}; do
+          for recipe_path in "${RECIPE_PATHS[@]}"; do
             recipe_name=$(basename "$recipe_path" .toml)
-
-            case "$recipe_path" in
-              *..*)
-                echo "SKIP: path traversal detected in $recipe_path"
-                continue
-                ;;
-            esac
 
             # Check if recipe is in execution exclusions
             if echo "$EXCLUSIONS" | grep -qx "$recipe_name"; then
@@ -639,27 +598,32 @@ jobs:
           echo '```' >> "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
+        id: results
         with:
           name: validation-results-darwin-arm64
           path: validation-results-darwin-arm64.json
           retention-days: 1
 
   validate-darwin-x86_64:
-    needs: generate
+    needs: [prepare, generate]
     if: needs.generate.outputs.has_recipes == 'true'
     runs-on: macos-15-intel
     timeout-minutes: 120
+    outputs:
+      results_id: ${{ steps.results.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
+        with:
+          persist-credentials: false
 
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c  # v8.0.1
         with:
-          name: passing-recipes
-          path: artifacts
+          artifact-ids: ${{ needs.generate.outputs.output_id }}
+          path: ${{ runner.temp }}/batch-output
 
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c  # v8.0.1
         with:
-          name: tsuku-binaries
+          artifact-ids: ${{ needs.prepare.outputs.binaries_id }}
 
       - name: Make binary executable
         run: chmod +x tsuku-darwin-amd64
@@ -667,39 +631,25 @@ jobs:
       - name: Install GNU coreutils for gtimeout
         run: brew install coreutils
 
-      - name: Collect new recipe list
-        id: recipes
-        run: |
-          shopt -s nullglob  # Empty glob expands to empty list, not literal pattern
-          RECIPE_LIST=""
-          for f in artifacts/recipes/*/*.toml; do
-            basename_path="${f#artifacts/}"
-            if [ ! -f "$basename_path" ]; then
-              RECIPE_LIST="$RECIPE_LIST $basename_path"
-            fi
-          done
-          echo "list=$RECIPE_LIST" >> "$GITHUB_OUTPUT"
-
       - name: Copy new recipes into working tree
-        run: cp -r artifacts/recipes/* recipes/
+        run: >-
+          python3 -I .github/scripts/batch-import.py recipes
+          --from "$RUNNER_TEMP/batch-output" --list "$RUNNER_TEMP/recipes.txt"
 
       - name: Validate on macOS x86_64
         run: |
           # Use NDJSON accumulation for O(n) performance
           RESULTS_FILE=$(mktemp)
+          RECIPE_PATHS=()
+          while IFS= read -r recipe_path; do
+            RECIPE_PATHS+=("$recipe_path")
+          done < "$RUNNER_TEMP/recipes.txt"
 
           # Load execution exclusions
           EXCLUSIONS=$(jq -r '.exclusions[].recipe' testdata/golden/execution-exclusions.json 2>/dev/null || echo "")
 
-          for recipe_path in ${{ steps.recipes.outputs.list }}; do
+          for recipe_path in "${RECIPE_PATHS[@]}"; do
             recipe_name=$(basename "$recipe_path" .toml)
-
-            case "$recipe_path" in
-              *..*)
-                echo "SKIP: path traversal detected in $recipe_path"
-                continue
-                ;;
-            esac
 
             # Check if recipe is in execution exclusions
             if echo "$EXCLUSIONS" | grep -qx "$recipe_name"; then
@@ -769,16 +719,20 @@ jobs:
           echo '```' >> "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
+        id: results
         with:
           name: validation-results-darwin-x86_64
           path: validation-results-darwin-x86_64.json
           retention-days: 1
 
+  # The one job that can write. It installs nothing, builds nothing, and runs only what its
+  # own checkout holds.
   merge:
     needs: [generate, validate-linux-x86_64, validate-linux-arm64, validate-darwin-arm64, validate-darwin-x86_64]
     if: always() && needs.generate.outputs.has_recipes == 'true' && needs.generate.result == 'success'
     runs-on: ubuntu-latest
     steps:
+      # The app's token pushes the batch's commit and opens the pull request.
       - name: Generate GitHub App token
         id: app-token
         uses: actions/create-github-app-token@1b10c78c7865c340bc4f6099eb2f838309f1e8c3  # v2
@@ -790,60 +744,48 @@ jobs:
         with:
           token: ${{ steps.app-token.outputs.token }}
 
-      - uses: actions/setup-go@7a3fe6cf4cb3a834922a1244abfce67bcef6a0c5  # v6.2.0
-        with:
-          go-version-file: go.mod
-
       - name: Record merge start time
         run: echo "MERGE_START=$(date -u +%s)" >> "$GITHUB_ENV"
 
+      # Artifacts go outside the checkout, and the step after the downloads takes the files
+      # it expects from there. A validation job that uploaded no results counts as empty.
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c  # v8.0.1
         with:
-          name: passing-recipes
-          path: artifacts
+          artifact-ids: ${{ needs.generate.outputs.output_id }}
+          path: ${{ runner.temp }}/batch-output
 
-      - name: Download validation results (tolerating missing artifacts)
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c  # v8.0.1
+        if: needs.validate-linux-x86_64.outputs.results_id != ''
+        with:
+          artifact-ids: ${{ needs.validate-linux-x86_64.outputs.results_id }}
+          path: ${{ runner.temp }}/results/linux-x86_64
+
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c  # v8.0.1
+        if: needs.validate-linux-arm64.outputs.results_id != ''
+        with:
+          artifact-ids: ${{ needs.validate-linux-arm64.outputs.results_id }}
+          path: ${{ runner.temp }}/results/linux-arm64
+
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c  # v8.0.1
+        if: needs.validate-darwin-arm64.outputs.results_id != ''
+        with:
+          artifact-ids: ${{ needs.validate-darwin-arm64.outputs.results_id }}
+          path: ${{ runner.temp }}/results/darwin-arm64
+
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c  # v8.0.1
+        if: needs.validate-darwin-x86_64.outputs.results_id != ''
+        with:
+          artifact-ids: ${{ needs.validate-darwin-x86_64.outputs.results_id }}
+          path: ${{ runner.temp }}/results/darwin-x86_64
+
+      - name: Take the batch's files into the checkout
         run: |
-          # Download each result artifact, creating empty results for failed/skipped jobs
-          for platform in linux-x86_64 linux-arm64 darwin-arm64 darwin-x86_64 linux-debian-glibc-x86_64; do
-            echo "[]" > "validation-results-${platform}.json"
-          done
-
-      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c  # v8.0.1
-        continue-on-error: true
-        with:
-          name: validation-results-linux-x86_64
-
-      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c  # v8.0.1
-        continue-on-error: true
-        with:
-          name: validation-results-linux-arm64
-
-      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c  # v8.0.1
-        continue-on-error: true
-        with:
-          name: validation-results-darwin-arm64
-
-      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c  # v8.0.1
-        continue-on-error: true
-        with:
-          name: validation-results-darwin-x86_64
-
-      # Generation-environment result (produced by generate job)
-      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c  # v8.0.1
-        continue-on-error: true
-        with:
-          name: validation-results-linux-debian-glibc-x86_64
-
-      - name: Copy new recipes into working tree
-        run: cp -r artifacts/recipes/* recipes/
-
-      - name: Copy data files
-        run: |
-          mkdir -p data
-          if [ -d artifacts/data ]; then
-            cp -r artifacts/data/* data/
-          fi
+          IMPORT=(python3 -I .github/scripts/batch-import.py)
+          "${IMPORT[@]}" recipes --from "$RUNNER_TEMP/batch-output" --parse \
+            --list "$RUNNER_TEMP/recipes.txt" --run-command-list "$RUNNER_TEMP/run-command.txt"
+          "${IMPORT[@]}" records --from "$RUNNER_TEMP/batch-output" \
+            --counts "$RUNNER_TEMP/batch-results.json"
+          "${IMPORT[@]}" results --from "$RUNNER_TEMP/results" --list "$RUNNER_TEMP/recipes.txt"
 
       - name: Aggregate results and write constraints
         run: |
@@ -875,12 +817,15 @@ jobs:
           FAILURE_JSONL="data/failures/batch-${TIMESTAMP_SAFE}.jsonl"
           mkdir -p "$(dirname "$FAILURE_JSONL")"
 
+          # A constraint as write-platform-constraints.sh writes it.
+          CONSTRAINT_LINE='^(supported_os|supported_libc|unsupported_platforms) = \[[a-z0-9", /_-]*\]$'
+
           for recipe in $RECIPES; do
             echo "=== Processing $recipe ==="
 
             # Check for run_command action (security gate)
-            RECIPE_FILE=$(find recipes -name "${recipe}.toml" | head -1)
-            if grep -q 'action.*=.*"run_command"' "$RECIPE_FILE" 2>/dev/null; then
+            RECIPE_FILE=$(grep -F "/${recipe}.toml" "$RUNNER_TEMP/recipes.txt" | head -1)
+            if grep -Fxq -- "$recipe" "$RUNNER_TEMP/run-command.txt"; then
               echo "EXCLUDE: $recipe has run_command action"
               rm -f "$RECIPE_FILE"
               EXCLUDED_LOG="${EXCLUDED_LOG}\n- **${recipe}**: contains run_command action (security gate)"
@@ -932,7 +877,7 @@ jobs:
 
             # Derive constraints (only considers pass/fail, ignores skipped)
             ./scripts/write-platform-constraints.sh "$RECIPE_FILE" "$recipe" all-results.json
-            CONSTRAINT=$(grep -E 'supported_os|supported_libc|unsupported_platforms' "$RECIPE_FILE" 2>/dev/null | head -1 || echo "unknown")
+            CONSTRAINT=$(grep -m1 -E "$CONSTRAINT_LINE" "$RECIPE_FILE" || echo "unknown")
             CONSTRAINT_LOG="${CONSTRAINT_LOG}\n- **${recipe}**: ${CONSTRAINT}"
             CONSTRAINED_COUNT=$((CONSTRAINED_COUNT + 1))
             INCLUDED_COUNT=$((INCLUDED_COUNT + 1))
@@ -944,15 +889,15 @@ jobs:
           echo "| Recipe | Passed | Failed | Skipped | Constraints |" >> "$GITHUB_STEP_SUMMARY"
           echo "|--------|--------|--------|---------|-------------|" >> "$GITHUB_STEP_SUMMARY"
           for recipe in $RECIPES; do
-            RECIPE_FILE=$(find recipes -name "${recipe}.toml" | head -1)
-            if [ -z "$RECIPE_FILE" ]; then
+            RECIPE_FILE=$(grep -F "/${recipe}.toml" "$RUNNER_TEMP/recipes.txt" | head -1)
+            if [ ! -f "$RECIPE_FILE" ]; then
               echo "| $recipe | - | - | - | Excluded |" >> "$GITHUB_STEP_SUMMARY"
               continue
             fi
             PASSED=$(jq --arg r "$recipe" '[.[] | select(.recipe == $r and .status == "pass")] | length' all-results.json)
             FAILED=$(jq --arg r "$recipe" '[.[] | select(.recipe == $r and .status == "fail")] | length' all-results.json)
             SKIPPED=$(jq --arg r "$recipe" '[.[] | select(.recipe == $r and .status == "skipped")] | length' all-results.json)
-            CONSTRAINTS=$(grep -E 'supported_os|supported_libc|unsupported_platforms' "$RECIPE_FILE" 2>/dev/null | head -1 || echo "None")
+            CONSTRAINTS=$(grep -m1 -E "^ *${CONSTRAINT_LINE#^}" "$RECIPE_FILE" || echo "None")
             echo "| $recipe | $PASSED | $FAILED | $SKIPPED | $CONSTRAINTS |" >> "$GITHUB_STEP_SUMMARY"
           done
 
@@ -984,9 +929,9 @@ jobs:
 
       - name: Update circuit breaker
         run: |
-          # Read per-ecosystem outcomes from batch-results.json written by the orchestrator.
+          # Read per-ecosystem outcomes from the batch's counts, as batch-import.py wrote them.
           # Each ecosystem that participated in the batch gets its breaker updated.
-          RESULTS_FILE="data/queues/batch-results.json"
+          RESULTS_FILE="$RUNNER_TEMP/batch-results.json"
           if [ ! -f "$RESULTS_FILE" ] || [ ! -s "$RESULTS_FILE" ]; then
             echo "No batch results file found, skipping circuit breaker update"
             exit 0
@@ -1016,11 +961,6 @@ jobs:
             fi
             ./scripts/update_breaker.sh "$eco" "$OUTCOME"
           done
-
-      - name: Build and run queue maintenance
-        run: |
-          go build -o queue-maintain ./cmd/queue-maintain
-          ./queue-maintain
 
       - name: Collect SLI metrics
         run: |
@@ -1059,7 +999,7 @@ jobs:
 
           # Read ecosystem breakdown from batch results
           ECOSYSTEMS_JSON="{}"
-          RESULTS_FILE="data/queues/batch-results.json"
+          RESULTS_FILE="$RUNNER_TEMP/batch-results.json"
           if [ -f "$RESULTS_FILE" ] && [ -s "$RESULTS_FILE" ]; then
             ECOSYSTEMS_JSON=$(jq -c '.ecosystems // {}' "$RESULTS_FILE")
           fi
@@ -1081,7 +1021,6 @@ jobs:
           echo "SLI metrics written to $METRICS_FILE"
 
       - name: Check for recipes to merge
-        if: steps.check-open-prs.outputs.should_skip != 'true'
         id: check
         run: |
           if git diff --quiet recipes/ && [ -z "$(git ls-files --others --exclude-standard recipes/)" ]; then
@@ -1091,7 +1030,7 @@ jobs:
           fi
 
       - name: Persist circuit breaker and metrics state
-        if: steps.check-open-prs.outputs.should_skip != 'true' && steps.check.outputs.changes == 'false'
+        if: steps.check.outputs.changes == 'false'
         run: |
           git add batch-control.json data/metrics/ data/failures/ 2>/dev/null || true
           if git diff --cached --quiet; then
@@ -1120,7 +1059,7 @@ jobs:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
 
       - name: Create pull request
-        if: steps.check-open-prs.outputs.should_skip != 'true' && steps.check.outputs.changes == 'true'
+        if: steps.check.outputs.changes == 'true'
         run: |
           # Sync with latest main to avoid race conditions with other workflows
           git fetch origin main
@@ -1129,7 +1068,6 @@ jobs:
           BRANCH="batch/$(date +%Y%m%d-%H%M%S)"
           git checkout -b "$BRANCH"
           git add recipes/ data/failures/ data/metrics/ batch-control.json
-          git reset HEAD -- data/batch-summary.md 2>/dev/null || true
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           TOTAL=$((INCLUDED_COUNT + EXCLUDED_COUNT))
@@ -1141,7 +1079,7 @@ jobs:
 
           # Read ecosystem breakdown for commit message
           ECO_SUMMARY=""
-          RESULTS_FILE="data/queues/batch-results.json"
+          RESULTS_FILE="$RUNNER_TEMP/batch-results.json"
           if [ -f "$RESULTS_FILE" ] && [ -s "$RESULTS_FILE" ]; then
             ECO_SUMMARY=$(jq -r '.ecosystems // {} | to_entries | map("\(.value) \(.key)") | join(", ")' "$RESULTS_FILE")
           fi
@@ -1218,7 +1156,7 @@ jobs:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
 
       - name: Enable auto-merge or post review notice
-        if: steps.check-open-prs.outputs.should_skip != 'true' && steps.check.outputs.changes == 'true'
+        if: steps.check.outputs.changes == 'true'
         run: |
           PR_NUMBER=$(echo "$PR_URL" | grep -o '[0-9]*$')
           if [ "$EXCLUDED_COUNT" -eq 0 ]; then
