@@ -119,8 +119,8 @@ installed before this run, and names the `tsuku remove` command for it. With not
 `--reinstall` of the active version) the unverified version stays installed and
 active, and the message says how to remove it. If going back itself fails, tsuku
 removes nothing and says which version is active now. After Ctrl-C during the check
-it goes back the same way, says that the run was canceled and leaves no notice. The
-exit code is 6. If the
+it goes back the same way and says that the run was canceled. It leaves no notice if
+the earlier version is active again. The exit code is 6. If the
 reason shows that the recipe's own check is wrong, retrying doesn't help: that tool
 can't be updated until the recipe is fixed, so report it.
 
@@ -483,7 +483,7 @@ By default, tsuku checks for updates in the background and applies them within y
 3. A later tsuku command shows which updates were installed or failed, with any
    warnings they gave. For a failed update it names the error and the version that
    is still active; `tsuku notices` shows the same until the tool is updated, or
-   the tool or that version is removed. An
+   until the tool or the version that failed is removed. An
    update whose new version fails its check goes back the same way as by hand. If
    `updates.auto_apply` is off, tsuku shows a summary of available updates instead.
    An update that a shutdown interrupts isn't a failure: tsuku says nothing about it
