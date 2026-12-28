@@ -181,5 +181,5 @@ jq '.failure_details | length' website/pipeline/dashboard.json
 - **Dashboard**: `/pipeline/` (view live dashboard)
 - **Analyzer Tool**: [`cmd/queue-analytics/main.go`](https://github.com/tsukumogami/tsuku/blob/main/cmd/queue-analytics/main.go)
 - **Data File**: [`website/pipeline/dashboard.json`](https://github.com/tsukumogami/tsuku/blob/main/website/pipeline/dashboard.json)
-- **Design Document**: [`docs/designs/DESIGN-dashboard-observability.md`](https://github.com/tsukumogami/tsuku/blob/main/docs/designs/DESIGN-dashboard-observability.md)
+- **Design Document**: [`docs/designs/current/DESIGN-dashboard-observability.md`](https://github.com/tsukumogami/tsuku/blob/main/docs/designs/current/DESIGN-dashboard-observability.md)
 - **Batch Operations Runbook**: [`docs/runbooks/batch-operations.md`](https://github.com/tsukumogami/tsuku/blob/main/docs/runbooks/batch-operations.md)

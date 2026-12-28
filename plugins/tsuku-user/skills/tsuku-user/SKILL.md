@@ -166,16 +166,24 @@ it's `true` only when every dependency, provisionable or system, already reports
 `"status": "installed"`. Script against `all_satisfied`, or against each
 dependency's own `status`, rather than against the exit code alone.
 
+It exits 8 without printing any JSON when a dependency's recipe couldn't be
+fetched or read. The cause is on stderr.
+
+`tsuku info` still exits 0 then, but warns on stderr that its dependency list may
+be incomplete. With `--deps-only --system` it exits 8 and prints no list.
+
 ### Stored plans
 
 `tsuku plan show` and `tsuku plan export` read the plan recorded at install time,
 not a fresh one. If that record was written by an older tsuku, it may be missing
 the tool's dependencies, its verification block, and its recipe type -- so an
 exported copy would install less than the original did. Both commands warn on
-stderr when they hit one. Reinstalling refreshes the record:
+stderr when they hit one. Reinstalling with a new plan refreshes the record. It
+takes both flags: `--fresh` alone stops at "already installed" and stores
+nothing, and `--reinstall` alone can use the old plan again:
 
 ```bash
-tsuku install <tool> --fresh
+tsuku install <tool> --fresh --reinstall
 ```
 
 `tsuku install --plan` warns too, which is what covers a file exported before

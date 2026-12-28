@@ -303,7 +303,7 @@ func runEval(cmd *cobra.Command, args []string) {
 	// Generate plan (downloads files to compute checksums and caches them)
 	plan, err := exec.GeneratePlan(globalCtx, planCfg)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "Error: failed to generate plan: %v\n", err)
+		fmt.Fprintf(os.Stderr, "Error: failed to generate plan: %v\n", explainDependencyFailure(err))
 		exitWithCode(ExitGeneral)
 	}
 

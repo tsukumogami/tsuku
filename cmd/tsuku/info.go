@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"os"
 	"runtime"
 	"sort"
 	"strings"
@@ -170,6 +171,7 @@ Examples:
 					runtimeDeps = sortedKeys(resolvedDeps.Runtime)
 				} else {
 					// Fall back to direct deps if transitive resolution fails
+					warnIncompleteDependencies(err)
 					installDeps = sortedKeys(directDeps.InstallTime)
 					runtimeDeps = sortedKeys(directDeps.Runtime)
 				}
@@ -331,7 +333,11 @@ func runDepsOnly(cmd *cobra.Command, r *recipe.Recipe, toolName string, jsonOutp
 
 	if system {
 		// Extract system requirements from transitive dependency tree
-		reqs := extractSystemRequirementsFromTree(ctx, r, toolName, target)
+		reqs, err := extractSystemRequirementsFromTree(ctx, r, toolName, target)
+		if err != nil {
+			printError(fmt.Errorf("failed to resolve dependencies: %w", explainDependencyFailure(err)))
+			exitWithCode(ExitDependencyFailed)
+		}
 
 		if jsonOutput {
 			type repoOutput struct {
@@ -427,6 +433,7 @@ func runDepsOnly(cmd *cobra.Command, r *recipe.Recipe, toolName string, jsonOutp
 		resolvedDeps, err := actions.ResolveTransitiveForPlatform(ctx, loader, directDeps, toolName, target.OS(), false)
 		if err != nil {
 			// Fall back to direct deps if transitive resolution fails
+			warnIncompleteDependencies(err)
 			resolvedDeps = directDeps
 		}
 
@@ -493,9 +500,16 @@ type systemRequirementsResult struct {
 	Repositories []executor.RepositoryConfig // Repository configurations
 }
 
+// warnIncompleteDependencies says that only the direct dependencies are listed.
+// It goes to stderr, so that --json output stays readable.
+func warnIncompleteDependencies(err error) {
+	fmt.Fprintf(os.Stderr, "Warning: the dependency list may be incomplete: %v\n", explainDependencyFailure(err))
+}
+
 // extractSystemRequirementsFromTree extracts system requirements from the root recipe
-// and all its transitive dependencies.
-func extractSystemRequirementsFromTree(ctx context.Context, rootRecipe *recipe.Recipe, rootName string, target platform.Target) *systemRequirementsResult {
+// and all its transitive dependencies. It returns an error rather than a part
+// of the list, which nobody could tell from the whole.
+func extractSystemRequirementsFromTree(ctx context.Context, rootRecipe *recipe.Recipe, rootName string, target platform.Target) (*systemRequirementsResult, error) {
 	seenPkgs := make(map[string]bool)
 	var packages []string
 	var repositories []executor.RepositoryConfig
@@ -525,18 +539,20 @@ func extractSystemRequirementsFromTree(ctx context.Context, rootRecipe *recipe.R
 	directDeps := actions.ResolveDependencies(rootRecipe)
 	resolvedDeps, err := actions.ResolveTransitiveForPlatform(ctx, loader, directDeps, rootName, target.OS(), false)
 	if err != nil {
-		// If resolution fails, just return what we have
-		return &systemRequirementsResult{Packages: packages, Repositories: repositories}
+		return nil, err
 	}
 
 	// Extract requirements from each dependency's recipe
 	for depName := range resolvedDeps.InstallTime {
 		depRecipe, err := loader.Get(depName, recipe.LoaderOptions{})
-		if err != nil {
+		if recipe.IsNotFound(err) {
 			continue
+		}
+		if err != nil {
+			return nil, &actions.DependencyRecipeError{Name: depName, Err: err}
 		}
 		merge(executor.ExtractSystemRequirementsFromRecipe(depRecipe, target))
 	}
 
-	return &systemRequirementsResult{Packages: packages, Repositories: repositories}
+	return &systemRequirementsResult{Packages: packages, Repositories: repositories}, nil
 }

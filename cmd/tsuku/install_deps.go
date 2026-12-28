@@ -142,7 +142,7 @@ func getOrGeneratePlanWith(
 		downloader = validate.NewPreDownloaderAdapter(predownloader)
 	}
 
-	return generator.GeneratePlan(ctx, executor.PlanConfig{
+	plan, err := generator.GeneratePlan(ctx, executor.PlanConfig{
 		OS:                 targetOS,
 		Arch:               targetArch,
 		MacOSVersion:       executor.HostMacOSVersion(targetOS, targetArch),
@@ -157,6 +157,7 @@ func getOrGeneratePlanWith(
 			return installEvalDeps(deps, autoAccept)
 		},
 	})
+	return plan, explainDependencyFailure(err)
 }
 
 // installEvalDepsCallback returns a callback suitable for
@@ -345,6 +346,11 @@ func installWithDependencies(ctx context.Context, args installArgs, visited map[
 
 	// Load recipe
 	r, err := loader.Get(toolName, recipe.LoaderOptions{})
+	if err != nil && !recipe.IsNotFound(err) {
+		loadErr := newRecipeLoadError(toolName, err)
+		printError(loadErr)
+		return loadErr
+	}
 	if err != nil {
 		printError(err)
 		fmt.Fprintf(os.Stderr, "\nTo create a recipe from a package ecosystem:\n")

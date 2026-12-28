@@ -1,6 +1,7 @@
 package recipe
 
 import (
+	"context"
 	"strings"
 	"testing"
 )
@@ -134,5 +135,37 @@ func TestValidateRecipeWithLoader_NilLoaderSkipsCheck(t *testing.T) {
 		if strings.Contains(e.Message, "multi-satisfier") {
 			t.Errorf("nil loader should skip multi-satisfier check; got: %v", e)
 		}
+	}
+}
+
+// unreachableProvider can't say whether it has a recipe.
+type unreachableProvider struct{ fakeAliasesProvider }
+
+func (p *unreachableProvider) Get(context.Context, string) ([]byte, error) {
+	return nil, &HTTPError{StatusCode: 503}
+}
+
+func TestValidateRecipeWithLoader_DepLoadFailure(t *testing.T) {
+	const missing = "does not resolve to an installable recipe"
+	r := &Recipe{Metadata: MetadataSection{Name: "maven", Description: "test", RuntimeDependencies: []string{"dep"}}}
+	for _, tt := range []struct {
+		name, want, unwanted string
+		provider             RecipeProvider
+	}{
+		{"no recipe", missing, "could not be loaded", &fakeAliasesProvider{source: SourceRegistry}},
+		{"source not reachable", `recipe of entry "dep" could not be loaded`, missing,
+			&unreachableProvider{fakeAliasesProvider{source: SourceRegistry}}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var messages []string
+			for _, e := range ValidateRecipeWithLoader(r, NewLoader(tt.provider)).Errors {
+				if e.Field == "metadata.runtime_dependencies[0]" {
+					messages = append(messages, e.Message)
+				}
+			}
+			if got := strings.Join(messages, "\n"); !strings.Contains(got, tt.want) || strings.Contains(got, tt.unwanted) {
+				t.Errorf("got %q, want %q", got, tt.want)
+			}
+		})
 	}
 }

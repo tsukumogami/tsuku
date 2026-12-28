@@ -209,7 +209,7 @@ func TestWarnIfPlanIncomplete(t *testing.T) {
 			if warned != tt.wantWarned {
 				t.Fatalf("warned = %v, want %v (stderr: %q)", warned, tt.wantWarned, buf.String())
 			}
-			if tt.wantWarned && !strings.Contains(buf.String(), "tsuku install gh --fresh") {
+			if tt.wantWarned && !strings.Contains(buf.String(), "tsuku install gh --fresh --reinstall") {
 				t.Errorf("warning does not name the refresh command; got: %q", buf.String())
 			}
 		})

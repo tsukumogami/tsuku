@@ -218,10 +218,11 @@ func validateRuntimeDependenciesResolvable(result *ValidationResult, r *Recipe, 
 				if _, ok := loader.LookupSatisfies(dep); ok {
 					continue
 				}
-				result.addError(
-					fmt.Sprintf("%s[%d]", field, i),
-					fmt.Sprintf("entry %q does not resolve to an installable recipe in the registry", dep),
-				)
+				message := fmt.Sprintf("entry %q does not resolve to an installable recipe in the registry", dep)
+				if !IsNotFound(err) {
+					message = fmt.Sprintf("recipe of entry %q could not be loaded: %v", dep, err)
+				}
+				result.addError(fmt.Sprintf("%s[%d]", field, i), message)
 			}
 		}
 	}

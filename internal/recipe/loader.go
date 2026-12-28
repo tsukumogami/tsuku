@@ -651,6 +651,9 @@ func (e *ParseError) Unwrap() error {
 // source has the recipe. Any other error leaves open whether it exists: a
 // source couldn't be asked, or the recipe couldn't be read.
 func IsNotFound(err error) bool {
+	if err == nil {
+		return false
+	}
 	var parseErr *ParseError
 	if errors.As(err, &parseErr) {
 		return false

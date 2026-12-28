@@ -139,7 +139,7 @@ func installLibrary(ctx context.Context, libName, reqVersion string, reinstall b
 		RecipeLoader:  loader,
 	})
 	if err != nil {
-		return fmt.Errorf("failed to generate library plan: %w", err)
+		return fmt.Errorf("failed to generate library plan: %w", explainDependencyFailure(err))
 	}
 
 	// Execute the plan

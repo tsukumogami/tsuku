@@ -233,7 +233,7 @@ func generateInstallPlan(
 	downloadCache.SetSkipSecurityChecks(installSkipSecurity)
 
 	// Generate plan with RecipeLoader to enable dependency embedding
-	return exec.GeneratePlan(ctx, executor.PlanConfig{
+	plan, err := exec.GeneratePlan(ctx, executor.PlanConfig{
 		OS:                 runtime.GOOS,
 		Arch:               runtime.GOARCH,
 		MacOSVersion:       executor.HostMacOSVersion(runtime.GOOS, runtime.GOARCH),
@@ -247,4 +247,5 @@ func generateInstallPlan(
 			return installEvalDeps(deps, autoAccept)
 		},
 	})
+	return plan, explainDependencyFailure(err)
 }

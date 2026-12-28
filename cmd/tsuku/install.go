@@ -583,25 +583,35 @@ func classifyInstallError(err error) (int, string) {
 	// Dependency wrapper check FIRST -- a dependency failure wrapping
 	// a RegistryError should be classified as dependency, not by the
 	// inner error type.
+	if cause := dependencyRecipeFailure(err); cause != nil {
+		return ExitDependencyFailed, recipeFailureSubcategory(cause) // 8
+	}
 	if strings.Contains(err.Error(), "failed to install dependency") {
 		return ExitDependencyFailed, "" // 8
 	}
 	var regErr *registry.RegistryError
 	if errors.As(err, &regErr) {
-		switch regErr.Type {
-		case registry.ErrTypeNotFound:
-			return ExitRecipeNotFound, "" // 3
-		case registry.ErrTypeTimeout:
-			return ExitNetwork, "timeout" // 5
-		case registry.ErrTypeDNS:
-			return ExitNetwork, "dns_error" // 5
-		case registry.ErrTypeTLS:
-			return ExitNetwork, "tls_error" // 5
-		case registry.ErrTypeConnection:
-			return ExitNetwork, "connection_error" // 5
-		case registry.ErrTypeNetwork:
-			return ExitNetwork, "" // 5
-		}
+		return classifyRegistryError(regErr)
+	}
+	return ExitInstallFailed, "" // 6
+}
+
+// classifyRegistryError maps the type of a registry error to an exit code and
+// subcategory.
+func classifyRegistryError(regErr *registry.RegistryError) (int, string) {
+	switch regErr.Type {
+	case registry.ErrTypeNotFound:
+		return ExitRecipeNotFound, "" // 3
+	case registry.ErrTypeTimeout:
+		return ExitNetwork, "timeout" // 5
+	case registry.ErrTypeDNS:
+		return ExitNetwork, "dns_error" // 5
+	case registry.ErrTypeTLS:
+		return ExitNetwork, "tls_error" // 5
+	case registry.ErrTypeConnection:
+		return ExitNetwork, "connection_error" // 5
+	case registry.ErrTypeNetwork:
+		return ExitNetwork, "" // 5
 	}
 	return ExitInstallFailed, "" // 6
 }

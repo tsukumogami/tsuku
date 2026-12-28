@@ -312,18 +312,19 @@ def deb(name, **over):
 
 
 with Case() as c:
-    names = ["good", "bad", "slow", "stopped", "needs", "unchecked", "none"]
+    names = ["good", "bad", "slow", "stopped", "needs", "unnamed", "unchecked", "none"]
     rhel = "linux-rhel-glibc-x86_64"
     c.results(names, {
         "linux-x86_64": [
             deb("good"), deb("bad", status="fail", exit_code=7), deb("slow", status="fail", exit_code=124),
             deb("stopped", status="fail", exit_code=-1),
             deb("needs", status="fail", exit_code=8, blocked_by=["gtk+"]),
+            deb("unnamed", status="fail", exit_code=8),
             {"recipe": "unchecked", "platform": DEBIAN, "status": "skipped"},
             # Results from other platforms don't change who stays, or the number of records.
             deb("bad", platform=rhel, status="fail", exit_code=7), deb("none", platform=rhel)],
         "darwin-arm64": [dict(ok, recipe="good"), dict(ok, recipe="bad")]},
-        counts={"npm": {"total": 9, "succeeded": 7, "failed": 1}, "pypi": {"total": 1, "succeeded": 1, "failed": 0}})
+        counts={"npm": {"total": 10, "succeeded": 8, "failed": 1}, "pypi": {"total": 1, "succeeded": 1, "failed": 0}})
     kept = [p for p in c.arrived() if p.startswith("recipes/")]
     report(c.code == 0 and kept == ["recipes/g/good.toml"] and c.lines("list") == kept,
            "only the recipe that passed on Debian stays", c.out)
@@ -337,12 +338,13 @@ with Case() as c:
         ("npm:bad-src", "verify_failed", where + "exit code 7", None),
         ("npm:slow-src", "install_failed", where + "ran into the time limit", None),
         ("npm:stopped-src", "install_failed", where + "the container was stopped", None),
-        ("npm:needs-src", "missing_dep", where + "exit code 8", ["gtk+"])],
+        ("npm:needs-src", "missing_dep", where + "exit code 8", ["gtk+"]),
+        ("npm:unnamed-src", "missing_dep", where + "exit code 8", None)],
         "each failed install has one record, under the queue's source", got)
     got = json.loads((c.tmp / "counts").read_text())["per_ecosystem"]
-    report(got == {"npm": {"total": 7, "succeeded": 1, "failed": 4},
+    report(got == {"npm": {"total": 8, "succeeded": 1, "failed": 5},
                    "pypi": {"total": 1, "succeeded": 1, "failed": 0}},
-           "the counts follow: a missing dependency isn't a failure, and no result isn't counted", got)
+           "the counts follow: only a missing dependency that is named isn't a failure, and no result isn't counted", got)
     report([l.split("**")[1] for l in c.lines("left")] == names[1:], "each one left out has its line", c.lines("left"))
     again = c.tmp / "again"
     c.put("data/failures/" + files[0].name, files[0].read_bytes(), again)
