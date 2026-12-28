@@ -41,7 +41,7 @@ assert_case() {
     report FAIL "$name" "exit $rc, wanted $want_exit"
     return
   fi
-  if [ -n "$want_text" ] && ! printf '%s' "$out" | grep -qF -- "$want_text"; then
+  if [ -n "$want_text" ] && ! grep -qF -- "$want_text" <<< "$out"; then
     report FAIL "$name" "output did not contain: $want_text"
     return
   fi

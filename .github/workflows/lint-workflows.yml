@@ -34,6 +34,18 @@ jobs:
       # Copied into .claude/shirabe-extensions/verification-map.json (the /work-on verification map), with any deliberate differences noted in work-on.md beside it; change all three together.
       - name: Check CI consolidation patterns
         run: .github/scripts/checks/ci-patterns-lint.sh
+      # The check's own self-test. Large run blocks, where a match read through a pipe used to
+      # count as a miss.
+      - name: Check CI consolidation check reads large blocks
+        run: .github/scripts/checks/ci-patterns-lint_test.sh
+      # Keeps text piped into grep -q out of the scripts beside it that set pipefail. The two
+      # after it run a check on texts longer than a pipe holds, which that form misread.
+      - name: Check scripts don't pipe text into grep -q
+        run: .github/scripts/checks/piped-match_test.sh
+      - name: Check diagram check reads large documents
+        run: .github/scripts/checks/mermaid_test.sh
+      - name: Check label manifest check reads large manifests
+        run: .github/scripts/checks/label-manifest_test.sh
       # Copied into .claude/shirabe-extensions/verification-map.json (the /work-on verification map), with any deliberate differences noted in work-on.md beside it; change all three together.
       - name: Check matrix recipe passthrough
         run: .github/scripts/checks/matrix-recipe-passthrough.sh

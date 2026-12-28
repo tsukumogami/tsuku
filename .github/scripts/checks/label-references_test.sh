@@ -32,7 +32,7 @@ assert_run() {
     report FAIL "$name" "exit $rc, wanted $want_exit"
     return
   fi
-  if [ -n "$want_text" ] && ! printf '%s' "$out" | grep -qF -- "$want_text"; then
+  if [ -n "$want_text" ] && ! grep -qF -- "$want_text" <<< "$out"; then
     report FAIL "$name" "output did not contain: $want_text"
     return
   fi
@@ -58,10 +58,10 @@ assert_run "variable resolving to a live label is not reported" 1 "" -- \
 # surface the check's own exit 1 as the pipeline's status, which is the expected exit
 # here and would make the assertion read backwards.
 fixture_out=$(python3 "$CHECK" --manifest "$FIXTURE/labels.yml" --workflows "$FIXTURE/workflows" 2>&1)
-if printf '%s' "$fixture_out" | grep -q 'r2-degradation'; then
+if grep -q 'r2-degradation' <<< "$fixture_out"; then
   report FAIL "variable resolving to a live label is not reported" "r2-degradation was reported"
 fi
-if printf '%s' "$fixture_out" | grep -q 'r2-cost-alert.*via \$LABEL'; then
+if grep -q 'r2-cost-alert.*via \$LABEL' <<< "$fixture_out"; then
   report PASS "variable resolving to a missing label is reported, via \$LABEL"
 else
   report FAIL "variable resolving to a missing label is reported" "no \$LABEL attribution"
@@ -72,7 +72,7 @@ fi
 # assertion is that the file is never mentioned, from a fixture that contains it. If the
 # exclusion regressed it would surface as an unresolvable reference, which the
 # working-tree row above would also catch by failing to exit 0.
-if printf '%s' "$fixture_out" | grep -q 'container-build'; then
+if grep -q 'container-build' <<< "$fixture_out"; then
   report FAIL "a wholly-\${{ }} labels value is excluded" "container-build.yml was reported"
 else
   report PASS "a wholly-\${{ }} labels value is excluded"
@@ -103,7 +103,7 @@ run_mutation() {
   rc=$?
   if [ "$rc" -ne "$want_exit" ]; then
     report FAIL "$name" "exit $rc, wanted $want_exit"
-  elif [ -n "$want_text" ] && ! printf '%s' "$out" | grep -qF -- "$want_text"; then
+  elif [ -n "$want_text" ] && ! grep -qF -- "$want_text" <<< "$out"; then
     report FAIL "$name" "output did not contain: $want_text"
   else
     report PASS "$name"
