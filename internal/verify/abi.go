@@ -36,25 +36,9 @@ func ValidateABI(path string) (err error) {
 	}
 	defer func() { _ = f.Close() }()
 
-	// Find PT_INTERP segment
-	var interpPath string
-	for _, prog := range f.Progs {
-		if prog.Type == elf.PT_INTERP {
-			// Read interpreter path from segment
-			data := make([]byte, prog.Filesz)
-			_, readErr := prog.ReadAt(data, 0)
-			if readErr != nil && readErr != io.EOF {
-				// Can't read segment - treat as corrupted
-				return &ValidationError{
-					Category: ErrCorrupted,
-					Path:     path,
-					Message:  fmt.Sprintf("cannot read PT_INTERP segment: %v", readErr),
-				}
-			}
-			// Strip null terminator and any trailing padding
-			interpPath = string(bytes.TrimRight(data, "\x00"))
-			break // Use first PT_INTERP found (standard behavior)
-		}
+	interpPath, err := interpreterPath(path, f)
+	if err != nil {
+		return err
 	}
 
 	// No PT_INTERP means static binary - valid
@@ -80,4 +64,34 @@ func ValidateABI(path string) (err error) {
 	}
 
 	return nil
+}
+
+// interpreterPath returns the path in the first PT_INTERP segment of f, or ""
+// if f has no such segment.
+func interpreterPath(path string, f *elf.File) (string, error) {
+	for _, prog := range f.Progs {
+		if prog.Type != elf.PT_INTERP {
+			continue
+		}
+		// ReadAll ends without an error where the file ends.
+		data, err := io.ReadAll(prog.Open())
+		if err != nil {
+			return "", &ValidationError{
+				Category: ErrUnreadable,
+				Path:     path,
+				Message:  fmt.Sprintf("cannot read PT_INTERP segment: %v", err),
+				Err:      err,
+			}
+		}
+		if uint64(len(data)) < prog.Filesz {
+			return "", &ValidationError{
+				Category: ErrTruncated,
+				Path:     path,
+				Message:  "file is truncated: it ends before the end of the PT_INTERP segment",
+			}
+		}
+		// Strip null terminator and any trailing padding
+		return string(bytes.TrimRight(data, "\x00")), nil
+	}
+	return "", nil
 }

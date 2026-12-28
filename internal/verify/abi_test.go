@@ -1,6 +1,11 @@
 package verify
 
 import (
+	"bytes"
+	"debug/elf"
+	"encoding/binary"
+	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -184,5 +189,76 @@ func TestValidationError_ABIMismatch(t *testing.T) {
 
 	if err.Category.String() != "ABI mismatch" {
 		t.Errorf("Category.String() = %q, want %q", err.Category.String(), "ABI mismatch")
+	}
+}
+
+// testInterpreterELF returns an ELF file whose interpreter path is said to be
+// size bytes long and to start at offset.
+func testInterpreterELF(offset, size uint64, path string) []byte {
+	le := binary.LittleEndian
+	header := testELF()
+	le.PutUint64(header[32:], testELFSize) // program header offset
+	le.PutUint16(header[56:], 1)           // program header count
+	b := bytes.NewBuffer(header)
+	_ = binary.Write(b, le, elf.Prog64{Type: uint32(elf.PT_INTERP), Off: offset, Filesz: size})
+	b.WriteString(path)
+	return b.Bytes()
+}
+
+func TestInterpreterPath(t *testing.T) {
+	const start = testELFSize + 56 // the path follows the program header
+	const path = "/lib/ld.so\x00"
+	readErr := errors.New("input/output error")
+	tests := []struct {
+		name    string
+		content []byte
+		failAt  int64 // the first byte that can't be read, if not 0
+		want    ErrorCategory
+	}{
+		{"past the end of the file", testInterpreterELF(1<<20, 11, path), 0, ErrTruncated},
+		{"cut off", testInterpreterELF(start, 11, path[:5]), 0, ErrTruncated},
+		{"size beyond any file", testInterpreterELF(start, 1<<62, path), 0, ErrTruncated},
+		{"read fails", testInterpreterELF(start, 11, path), start, ErrUnreadable},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var r io.ReaderAt = bytes.NewReader(tt.content)
+			if tt.failAt > 0 {
+				r = failingReader{tt.content, tt.failAt, readErr}
+			}
+			f, err := elf.NewFile(r)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := interpreterPath("bin", f)
+			var verr *ValidationError
+			if !errors.As(err, &verr) || verr.Category != tt.want {
+				t.Fatalf("path %q, error %v, want %v", got, err, tt.want)
+			}
+			if tt.failAt > 0 && !errors.Is(err, readErr) {
+				t.Errorf("error %v doesn't wrap the read's", err)
+			}
+		})
+	}
+
+	t.Run("intact", func(t *testing.T) {
+		f, err := elf.NewFile(bytes.NewReader(testInterpreterELF(start, 11, path)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, err := interpreterPath("bin", f); got != "/lib/ld.so" || err != nil {
+			t.Errorf("path %q, error %v", got, err)
+		}
+	})
+}
+
+func TestValidateABI_InterpreterPastEnd(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("only checked on Linux")
+	}
+	err := ValidateABI(writeTestFile(t, testInterpreterELF(1<<20, 11, "")))
+	var verr *ValidationError
+	if !errors.As(err, &verr) || verr.Category != ErrTruncated {
+		t.Errorf("error = %v, want %v", err, ErrTruncated)
 	}
 }

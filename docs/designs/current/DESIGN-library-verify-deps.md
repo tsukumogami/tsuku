@@ -152,6 +152,8 @@ Static binaries (common in Go/Rust) are detected and handled specially:
 - Steps 4-5 have nothing to validate (no dependencies)
 - Result: "No dynamic dependencies (statically linked)" - PASS
 
+Scripts, executables with a fixed load address and files for another architecture have nothing to validate either. A file that is damaged or can't be read isn't one of these: the check returns its error.
+
 ## Considered Options
 
 ### Option 1: Pattern-Based System Library Detection

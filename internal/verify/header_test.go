@@ -205,8 +205,8 @@ func TestValidateHeader_EmptyFile(t *testing.T) {
 	if !ok {
 		t.Fatalf("Expected ValidationError, got %T", err)
 	}
-	if verr.Category != ErrInvalidFormat {
-		t.Errorf("Category = %v, want %v", verr.Category, ErrInvalidFormat)
+	if verr.Category != ErrTruncated {
+		t.Errorf("Category = %v, want %v", verr.Category, ErrTruncated)
 	}
 }
 

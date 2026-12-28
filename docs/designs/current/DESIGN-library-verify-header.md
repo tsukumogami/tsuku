@@ -400,7 +400,12 @@ func validateELFPath(path string) (*HeaderInfo, error) {
     }
     defer file.Close()
 
-    f, err := parse(file, elf.NewFile)
+    return validateELF(path, file)
+}
+
+func validateELF(path string, r io.ReaderAt) (*HeaderInfo, error) {
+    reader := &lastReadReader{r: r}
+    f, err := parse(reader, elf.NewFile)
     if err != nil {
         return nil, categorizeELFError(path, err)
     }
@@ -426,10 +431,9 @@ func validateELFPath(path string) (*HeaderInfo, error) {
     }
 
     // Extract dependencies
-    deps, err := f.ImportedLibraries()
+    deps, err := elfDependencies(f)
     if err != nil {
-        // No dependencies is valid (leaf library)
-        deps = nil
+        return nil, categorizeELFError(path, reader.explain(err))
     }
 
     // Symbol counting is lazy - skip by default for performance
@@ -445,6 +449,8 @@ func validateELFPath(path string) (*HeaderInfo, error) {
     }, nil
 }
 ```
+
+A library without a dynamic section needs no other library, and is valid. Separate debug files are like that: they keep the section's header, but not its content. When the section is there and can't be read, or names a library that isn't in its string table, `elfDependencies` returns an error. The library is never taken for one without dependencies.
 
 ### Mach-O Validation Logic
 
@@ -484,7 +490,7 @@ func validateMachOPath(path string) (*HeaderInfo, error) {
     // Extract dependencies
     deps, err := f.ImportedLibraries()
     if err != nil {
-        deps = nil
+        return nil, categorizeMachOError(path, contentError{err})
     }
 
     // Symbol counting is lazy - skip by default for performance
@@ -619,6 +625,8 @@ So the validators open the file themselves and hand the parser a reader that rem
 | `os.ErrNotExist`, `os.ErrPermission`, any other failed read | `ErrUnreadable` |
 | `contentError` with the text of a wrong magic number | `ErrInvalidFormat` |
 | any other `contentError` | `ErrCorrupted` |
+
+The errors from reading an ELF library's dependencies are sorted the same way. A file with fewer than four bytes is too short for any magic number, and counts as `ErrTruncated`.
 
 A wrong magic number has no type of its own, so it's the only case recognized by its text. A test takes the error from Go's parsers and fails if they change the text.
 
