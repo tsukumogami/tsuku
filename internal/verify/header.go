@@ -447,8 +447,11 @@ func categorizeMachOError(path string, err error) *ValidationError {
 	return categorizeParseError(path, err, "Mach-O", "invalid magic number")
 }
 
-// categorizeParseError sorts an error from parse. A wrong magic number has the
-// same type as any other format error, so only its text, badMagic, tells it apart.
+// categorizeParseError sorts an error from opening the file or from parse. The
+// end of the file comes first: content that ends too early counts as truncated
+// even in a complete file, for example in a load command that is too short. A
+// wrong magic number has the same type as any other format error, so only its
+// text, badMagic, tells it apart.
 func categorizeParseError(path string, err error, format, badMagic string) *ValidationError {
 	var content contentError
 	category, message := ErrUnreadable, fmt.Sprintf("cannot read %s file: %v", format, err)

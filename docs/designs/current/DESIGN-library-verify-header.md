@@ -102,7 +102,7 @@ type FormatError struct { /* offset, message, value */ }
 
 Common error patterns:
 - `io.EOF` / `io.ErrUnexpectedEOF` - truncated file
-- `FormatError` - invalid structure (wrong magic, bad offsets)
+- `FormatError` - invalid structure (wrong magic, bad offsets), or a failed read (see [Error Categorization](#error-categorization))
 - `os.PathError` - file access issues
 
 ### Existing Codebase Patterns
@@ -394,11 +394,16 @@ func detectFormat(magic []byte) string {
 
 ```go
 func validateELFPath(path string) (*HeaderInfo, error) {
-    f, err := elf.Open(path)
+    file, err := os.Open(path)
     if err != nil {
         return nil, categorizeELFError(path, err)
     }
-    defer f.Close()
+    defer file.Close()
+
+    f, err := parse(file, elf.NewFile)
+    if err != nil {
+        return nil, categorizeELFError(path, err)
+    }
 
     // Check file type
     if f.Type != elf.ET_DYN {
@@ -445,11 +450,16 @@ func validateELFPath(path string) (*HeaderInfo, error) {
 
 ```go
 func validateMachOPath(path string) (*HeaderInfo, error) {
-    f, err := macho.Open(path)
+    file, err := os.Open(path)
     if err != nil {
         return nil, categorizeMachOError(path, err)
     }
-    defer f.Close()
+    defer file.Close()
+
+    f, err := parse(file, macho.NewFile)
+    if err != nil {
+        return nil, categorizeMachOError(path, err)
+    }
 
     // Check file type
     if f.Type != macho.TypeDylib && f.Type != macho.TypeBundle {
@@ -494,11 +504,16 @@ func validateMachOPath(path string) (*HeaderInfo, error) {
 
 ```go
 func validateFatPath(path string) (*HeaderInfo, error) {
-    ff, err := macho.OpenFat(path)
+    file, err := os.Open(path)
     if err != nil {
         return nil, categorizeFatError(path, err)
     }
-    defer ff.Close()
+    defer file.Close()
+
+    ff, err := parse(file, macho.NewFatFile)
+    if err != nil {
+        return nil, categorizeFatError(path, err)
+    }
 
     targetCpu := mapGoArchToMachO(runtime.GOARCH)
 
@@ -591,28 +606,21 @@ func mapMachOCpu(c macho.Cpu) string {
 
 ### Error Categorization
 
-```go
-func categorizeELFError(path string, err error) *ValidationError {
-    var fmtErr *elf.FormatError
+A parser's error type doesn't say whether the content is wrong or a read failed. The header errors of a universal binary are a `*macho.FormatError` either way, and since Go 1.27 a failed read of an ELF file's first 16 bytes is a `*elf.FormatError`. A damaged compressed section gives an error that is no `FormatError` at all.
 
-    switch {
-    case errors.As(err, &fmtErr):
-        if strings.Contains(fmtErr.Error(), "bad magic") {
-            return &ValidationError{Category: ErrInvalidFormat, Path: path, Err: err}
-        }
-        return &ValidationError{Category: ErrCorrupted, Path: path, Err: err}
+So the validators open the file themselves and hand the parser a reader that remembers whether its last read came up short:
 
-    case errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF):
-        return &ValidationError{Category: ErrTruncated, Path: path, Err: err}
+- The last read failed: the read's own error decides.
+- The last read was complete: the parser rejected the content, and its error is wrapped in a `contentError`.
 
-    case errors.Is(err, os.ErrNotExist), errors.Is(err, os.ErrPermission):
-        return &ValidationError{Category: ErrUnreadable, Path: path, Err: err}
+| Error | Category |
+|-------|----------|
+| `io.EOF`, `io.ErrUnexpectedEOF` | `ErrTruncated` |
+| `os.ErrNotExist`, `os.ErrPermission`, any other failed read | `ErrUnreadable` |
+| `contentError` with the text of a wrong magic number | `ErrInvalidFormat` |
+| any other `contentError` | `ErrCorrupted` |
 
-    default:
-        return &ValidationError{Category: ErrUnreadable, Path: path, Err: err}
-    }
-}
-```
+A wrong magic number has no type of its own, so it's the only case recognized by its text. A test takes the error from Go's parsers and fails if they change the text.
 
 ### Verification Output Integration
 
