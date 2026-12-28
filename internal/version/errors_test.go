@@ -490,3 +490,10 @@ func TestGitHubRateLimitError_Suggestion(t *testing.T) {
 		})
 	}
 }
+
+func TestReleaseListError_Suggestion(t *testing.T) {
+	err := &ReleaseListError{repo: "owner/repo", err: errors.New("503")}
+	if got := err.Suggestion(); !strings.Contains(got, "Try again") {
+		t.Errorf("Suggestion() = %q, want it to say to try again", got)
+	}
+}

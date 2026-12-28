@@ -809,7 +809,9 @@ func installWithDependencies(ctx context.Context, args installArgs, visited map[
 		// version still claims the path.
 		if reinstall {
 			newCleanup := convertCleanupActions(exec.GetCleanupActions())
-			mgr.ExecuteStaleCleanup(install.StaleCleanupActions(priorCleanup, newCleanup))
+			if err := mgr.ExecuteStaleCleanup(install.StaleCleanupActions(priorCleanup, newCleanup)); err != nil {
+				reporter.Warn("%v", err)
+			}
 		}
 
 		// Update state with explicit flag, parent, and dependencies

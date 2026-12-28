@@ -2,7 +2,6 @@ package version
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"strings"
 
@@ -73,7 +72,9 @@ func buildStableQualifierSet(qualifiers []string) map[string]bool {
 // release is still a draft, or was published before its assets were
 // uploaded, isn't offered while installing it would 404. When the
 // repository has no releases matching the tag prefix on that page (it only
-// tags, like golang/go), it falls back to the first page of tags.
+// tags, like golang/go), it falls back to the first page of tags. When the
+// releases can't be read, it returns the error: the tags alone don't say
+// which versions can be installed.
 func (p *GitHubProvider) ListVersions(ctx context.Context) ([]string, error) {
 	releases, err := p.listReleases(ctx, 1)
 	if err != nil {
@@ -90,20 +91,15 @@ func (p *GitHubProvider) ListVersions(ctx context.Context) ([]string, error) {
 	return p.filterPrefix(tags), nil
 }
 
-// listReleases lists up to maxPages pages of releases. A rate-limit error is
-// returned, since the tag listing would hit it too. Any other failure reads
-// as "no releases", so the caller falls back to tags, which is how versions
-// were resolved before releases were consulted.
+// listReleases lists up to maxPages pages of releases. A 404 reads as "no
+// releases", so the caller goes on to the tags. If GitHub doesn't show the
+// repository at all, their request fails too. Every other failure is returned.
 func (p *GitHubProvider) listReleases(ctx context.Context, maxPages int) ([]*github.RepositoryRelease, error) {
 	releases, err := p.resolver.ListGitHubReleases(ctx, p.repo, maxPages)
-	var rateLimitErr *GitHubRateLimitError
-	if errors.As(err, &rateLimitErr) {
-		return nil, err
-	}
-	if err != nil {
+	if isGitHubNotFound(err) {
 		return nil, nil
 	}
-	return releases, nil
+	return releases, err
 }
 
 // releasedVersions returns the versions of releases someone can install from:

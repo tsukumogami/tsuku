@@ -189,7 +189,9 @@ func TestExecuteStaleCleanup_KeepsPathsAnInstalledVersionRecords(t *testing.T) {
 		t.Fatalf("expected the old version's fragment to read as stale, got %v", stale)
 	}
 
-	mgr.ExecuteStaleCleanup(stale)
+	if err := mgr.ExecuteStaleCleanup(stale); err != nil {
+		t.Errorf("ExecuteStaleCleanup: %v", err)
+	}
 
 	// The rollback target's fragment must survive.
 	rollbackFragment := filepath.Join(cfg.HomeDir, "share", "shell.d", "mytool@1.0.0.bash")
@@ -232,6 +234,34 @@ func TestReapVersion_RunsCleanupAndDropsVersionState(t *testing.T) {
 		t.Error("the active version must survive a reap of another version")
 	}
 
+}
+
+// "tsuku rollback" goes back to the version state records as the previous one, so
+// that one keeps its directory, its files in shell.d and its record.
+func TestReapVersion_RefusesTheVersionToRollBackTo(t *testing.T) {
+	cfg, cleanup := testutil.NewTestConfig(t)
+	defer cleanup()
+	mgr := New(cfg)
+
+	twoVersionTool(t, mgr, cfg, "mytool", "2.0.0")
+	if err := mgr.state.UpdateTool("mytool", func(ts *ToolState) { ts.PreviousVersion = "1.0.0" }); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := mgr.ReapVersion("mytool", "1.0.0"); err == nil {
+		t.Error("ReapVersion must refuse the version to roll back to")
+	}
+
+	if _, err := os.Stat(filepath.Join(cfg.HomeDir, "share", "shell.d", "mytool@1.0.0.bash")); err != nil {
+		t.Errorf("the refused version lost its file in shell.d: %v", err)
+	}
+	ts, err := mgr.state.GetToolState("mytool")
+	if err != nil || ts == nil {
+		t.Fatalf("GetToolState() = %v, %v", ts, err)
+	}
+	if _, ok := ts.Versions["1.0.0"]; !ok || ts.PreviousVersion != "1.0.0" {
+		t.Errorf("the state changed: %+v", ts)
+	}
 }
 
 // The refusals are the safety property garbage collection leans on, so they get

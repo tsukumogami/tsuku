@@ -271,6 +271,20 @@ func TestFormatDeprecationWarning_CLIBelowMinVersion(t *testing.T) {
 	}
 }
 
+func TestFormatDeprecationWarning_LeavesOutTheLogin(t *testing.T) {
+	dep := &registry.DeprecationNotice{MinCLIVersion: "v0.5.0"}
+
+	msg := formatDeprecationWarning(dep, "https://example-user:example-password@example.com/recipes.json?token=example-token", "v0.3.0")
+	if want := "is required by https://example.com/recipes.json."; !strings.Contains(msg, want) {
+		t.Errorf("warning = %q, want it to contain %q", msg, want)
+	}
+
+	msg = formatDeprecationWarning(dep, "/srv/registry/_site/recipes.json", "v0.3.0")
+	if want := "is required by /srv/registry/_site/recipes.json."; !strings.Contains(msg, want) {
+		t.Errorf("warning = %q, want it to contain %q", msg, want)
+	}
+}
+
 func TestFormatDeprecationWarning_CLIMeetsMinVersion(t *testing.T) {
 	dep := &registry.DeprecationNotice{
 		SunsetDate:    "2026-09-01",
