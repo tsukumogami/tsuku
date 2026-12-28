@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeAll, beforeEach, afterEach } from "vitest";
 import { env, SELF, fetchMock } from "cloudflare:test";
-import type { Env } from "./index";
+import worker, { type Env } from "./index";
 
 describe("tsuku-telemetry worker", () => {
   beforeEach(() => {
@@ -1809,6 +1809,239 @@ describe("tsuku-telemetry worker", () => {
     it("returns 404 for unknown paths", async () => {
       const response = await SELF.fetch("http://localhost/unknown");
       expect(response.status).toBe(404);
+    });
+  });
+
+  describe("what the store holds", () => {
+    const base = { os: "linux", arch: "amd64", tsuku_version: "v0.16.5" };
+
+    async function stored(event: Record<string, unknown>) {
+      const points: { blobs: string[]; indexes: string[] }[] = [];
+      const response = await worker.fetch(
+        new Request("http://localhost/event", {
+          method: "POST",
+          body: JSON.stringify({ ...base, ...event }),
+        }),
+        {
+          ...env,
+          ANALYTICS: { writeDataPoint: (point: any) => points.push(point) },
+        } as unknown as Env
+      );
+      expect(await response.text()).toBe("ok");
+      expect(points).toHaveLength(1);
+      return points[0];
+    }
+
+    const install = (fields: Record<string, unknown>) =>
+      stored({ action: "install", recipe: "serve", version_resolved: "1.0.0", ...fields });
+
+    it.each(["serve", "llama.cpp", "hdrhistogram_c", "aws-cli", "R", "a".repeat(64)])(
+      "keeps the name %s",
+      async (name) => {
+        const point = await install({ recipe: name });
+        expect(point.blobs[1]).toBe(name);
+        expect(point.indexes).toEqual([name]);
+      }
+    );
+
+    it.each([
+      "owner/repo",
+      "owner/repo/",
+      "@scope/name",
+      "github:owner/repo",
+      "https://example.com/owner/repo?a=b#c",
+      "a%20b",
+      "two words",
+      "line\nbreak",
+      "a".repeat(65),
+    ])("doesn't keep the name %j", async (name) => {
+      const point = await install({ recipe: name });
+      expect(point.blobs[1]).toBe("(removed)");
+      expect(point.indexes).toEqual(["(removed)"]);
+    });
+
+    it.each(["", "3", "20.x", "@LTS", ">=1.0", "^1.2", "1.2.3+4", "v2.0.0-rc.1", "2024-01-02"])(
+      "keeps the version %j",
+      async (version) => {
+        expect((await install({ version_constraint: version })).blobs[2]).toBe(version);
+      }
+    );
+
+    it.each(["owner/repo", "a@b", "1:2", "https://example.com/1.0", "1%2E0", "1+2+3", "1".repeat(65)])(
+      "doesn't keep the version %j",
+      async (version) => {
+        expect((await install({ version_constraint: version })).blobs[2]).toBe("(removed)");
+      }
+    );
+
+    it("keeps numbers and flags", async () => {
+      const { blobs } = await stored({
+        action: "llm_generation_completed",
+        provider: "claude",
+        tool_name: "serve",
+        success: true,
+        duration_ms: 5,
+        attempts: 2,
+        attempt_number: 1,
+        passed: false,
+        failures: 0,
+      });
+      expect(blobs.slice(4, 12)).toEqual(["true", "5", "2", "1", "", "false", "", "0"]);
+      expect((await install({ is_dependency: true })).blobs[8]).toBe("true");
+    });
+
+    it.each([{}, ["serve"], { a: "serve" }, 5])("stores nothing for the name %j", async (name) => {
+      const { blobs } = await stored({ action: "llm_generation_started", provider: "claude", repo: "x", tool_name: name });
+      expect(blobs[2]).toBe("");
+    });
+
+    // The query results of one request, in the order the backend asks for them.
+    async function stats(path: string, ...results: Record<string, unknown>[][]) {
+      for (const data of results) {
+        fetchMock
+          .get("https://api.cloudflare.com")
+          .intercept({ path: /analytics_engine/, method: "POST" })
+          .reply(200, JSON.stringify({ data, meta: [], rows: data.length }));
+      }
+      const response = await SELF.fetch(`http://localhost${path}`);
+      expect(response.status).toBe(200);
+      return (await response.json()) as Record<string, unknown>;
+    }
+
+    it.each(["https://example.com/a?b=c", "(removed)", "a".repeat(65)])("lists no %s in the statistics", async (other) => {
+      const installs = await stats(
+        "/stats",
+        [{ recipe: other, installs: 3, updates: 0 }, { recipe: "serve", installs: 2, updates: 1 }],
+        [{ os: other, count: 3 }, { os: "linux", count: 2 }],
+        [{ arch: other, count: 3 }, { arch: "amd64", count: 2 }]
+      );
+      expect(installs.total_installs).toBe(5);
+      expect(installs.recipes).toEqual([{ name: "serve", installs: 2, updates: 1 }]);
+      expect(installs.by_os).toEqual({ linux: 2 });
+      expect(installs.by_arch).toEqual({ amd64: 2 });
+      expect(
+        await stats(
+          "/stats/discovery",
+          [{ action: "discovery_not_found", count: 5 }],
+          [{ tool_name: other, count: 3 }, { tool_name: "serve", count: 2 }]
+        )
+      ).toMatchObject({ total_lookups: 5, top_not_found: [{ name: "serve", count: 2 }] });
+      expect(
+        await stats(
+          "/stats/updates",
+          [{ action: "update_outcome_failure", count: 5 }],
+          [],
+          [{ error_type: other, count: 3 }, { error_type: "unknown", count: 2 }],
+          [{ recipe: other, failures: 3, total: 3 }, { recipe: "serve", failures: 2, total: 2 }]
+        )
+      ).toMatchObject({
+        total_updates: 5,
+        by_error_type: [{ type: "unknown", count: 2 }],
+        top_failing: [{ name: "serve", failures: 2, total: 2 }],
+      });
+    });
+
+    // One event of each kind, with an unsuitable text in every field that
+    // the backend doesn't compare with a list.
+    const text = "https://example.com/a?b=c";
+    const gone = "(removed)";
+    it.each<[string, Record<string, unknown>, string[], string[]]>([
+      [
+        "install",
+        { recipe: text, version_constraint: text, version_resolved: text, is_dependency: text },
+        [gone, gone, gone, "", gone, gone, gone, "", "", "", "", "1"],
+        [gone],
+      ],
+      [
+        "update",
+        { recipe: text, version_resolved: text, version_previous: text },
+        [gone, "", gone, gone, gone, gone, gone, "", "", "", "", "1"],
+        [gone],
+      ],
+      [
+        "remove",
+        { recipe: text, version_previous: text },
+        [gone, "", "", gone, gone, gone, gone, "", "", "", "", "1"],
+        [gone],
+      ],
+      [
+        "create",
+        { template: text },
+        ["", "", "", "", gone, gone, gone, "", "", "", gone, "1"],
+        ["create"],
+      ],
+      [
+        "command",
+        { command: text, flags: text },
+        ["", "", "", "", gone, gone, gone, "", gone, gone, "", "1"],
+        ["command"],
+      ],
+      ...[
+        "llm_generation_started",
+        "llm_generation_completed",
+        "llm_repair_attempt",
+        "llm_validation_result",
+        "llm_circuit_breaker_trip",
+      ].map((action): [string, Record<string, unknown>, string[], string[]] => [
+        action,
+        {
+          provider: text,
+          tool_name: text,
+          repo: text,
+          success: text,
+          duration_ms: text,
+          attempts: text,
+          attempt_number: text,
+          error_category: text,
+          passed: text,
+          reason: text,
+          failures: text,
+        },
+        [gone, gone, gone, "", "", "", "", gone, "", gone, "", gone, gone, gone, "1"],
+        [action],
+      ]),
+      ...[
+        "discovery_registry_hit",
+        "discovery_ecosystem_hit",
+        "discovery_llm_hit",
+        "discovery_not_found",
+        "discovery_disambiguation",
+        "discovery_error",
+      ].map((action): [string, Record<string, unknown>, string[], string[]] => [
+        action,
+        {
+          tool_name: "serve",
+          confidence: text,
+          builder: text,
+          source: text,
+          match_count: text,
+          error_category: text,
+          duration_ms: text,
+        },
+        ["serve", gone, gone, gone, "", gone, "", gone, gone, gone, "1"],
+        ["serve"],
+      ]),
+      ...["update_outcome_success", "update_outcome_failure", "update_outcome_rollback"].map(
+        (action): [string, Record<string, unknown>, string[], string[]] => {
+          const error = action === "update_outcome_failure" ? "download_failed" : "";
+          return [
+            action,
+            {
+              recipe: text,
+              version_previous: text,
+              version_target: text,
+              trigger: "auto",
+              error_type: error,
+            },
+            [gone, gone, gone, "auto", error, gone, gone, gone, "1"],
+            [gone],
+          ];
+        }
+      ),
+    ])("stores no unsuitable text from %s", async (action, fields, blobs, indexes) => {
+      const point = await stored({ action, os: text, arch: text, tsuku_version: text, ...fields });
+      expect(point.blobs).toEqual([action, ...blobs]);
+      expect(point.indexes).toEqual(indexes);
     });
   });
 });
