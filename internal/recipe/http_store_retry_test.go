@@ -75,8 +75,8 @@ func TestExpiredCopyIsUsedWhenEveryTryFails(t *testing.T) {
 	}
 }
 
-// Get takes no context, so the one given to SetContext has to end the wait
-// between two tries.
+// Get takes no context, so canceling the one given to SetContext has to end the
+// download. That it ends a pause too is tested in internal/registry.
 func TestCancelingTheLoaderEndsTheWait(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	asked := make(chan struct{}, 3)
