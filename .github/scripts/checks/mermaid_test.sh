@@ -239,8 +239,8 @@ also() {
 }
 first() { doc 'graph LR' '    I1["one"]' '    I1 --> M2["two"]' '    class I1,M2 done'; }
 
-# A quoted node label may hold any text, an arrow too. Only the text between a label's own
-# brackets is set aside: whatever else stands on the line still counts.
+# An arrow in the text of a quoted node label is no edge. Whatever else stands on the line
+# still counts, and so does the text of a label the script can't be sure of.
 echo "Arrows in labels"
 HINT="an arrow in a label is no edge, one beside it is (#2918):"
 
@@ -269,10 +269,14 @@ in_both "an edge between a label that is closed and one that isn't" MM03 MM04 ' 
 in_both "an edge between two labels with one quote mark each" MM03 MM04 '    I1["one] --> M2[two"]'
 in_both "the same with round brackets" MM03 MM04 '    I1("one) --> M2(two")'
 in_both "the same with curly brackets" MM03 MM04 '    I1{"one} --> M2{two"}'
+in_both "an edge between two labels with one bracket each in their text" MM03 MM04 '    I1{"x("} --> M2{")y"}'
+in_both "an arrow in a label with its own kind of bracket in it" MM03 MM04 '    I1("f() --> g")'
+in_both "an arrow in a label without quotes" MM03 MM04 '    I1[old --> new]'
 doc 'graph LR' '    subgraph Group["g"]' '    I1["old --> new"] --> M2' '    end' '    class I1,M2 done'
 says "the message shows the edge, not the label's arrow" "'I1[\"old --> new\"] --> M2'" --skip-status-check
 
 echo "Blanks after a class name"
+printf '{"I1": {"state": "CLOSED"}}\n' > "$SCRATCH/state.json"
 HINT="the end of a class line is no part of the node's name (#2918):"
 doc 'graph LR' '    I1["one"]' '    M2["two"]' '    class I1 done ' $'    class M2 done \t'
 expect "a class name with blanks after it" clean --skip-status-check
@@ -280,6 +284,13 @@ doc 'graph LR' '    I1["one"]' '    M2["two"]' '    class I1 done '
 expect "a node without a class beside it" "MM11" --skip-status-check
 doc 'graph LR' '    I1["one"]' '    class I1 finished '
 expect "an unknown class with a blank after it" "MM05" --skip-status-check
+doc 'graph LR' '    I1["one"]' '    class I1 done' '    class '
+expect "a class line with no node and no class" "MM05" --skip-status-check
+doc 'graph LR' '    I1["one"]' '    class I1 ready '
+expect "a class with a blank after it is checked against the GitHub state" "MM15" --github-state "$SCRATCH/state.json"
+doc 'graph LR' '    I1["one"]' '    class I1 tracksDesign '
+printf '%s\n' '| [#1: one](u/1) | None |' >> "$SCRATCH/doc.md"
+expect "a class with a blank after it is checked against the child rows" "MM21" --skip-status-check
 
 # text <line>... : writes a Planned document with these lines and nothing else
 text() { printf '%s\n' '---' 'status: Planned' '---' '' "$@" > "$SCRATCH/doc.md"; }
@@ -323,6 +334,8 @@ for awk in gawk mawk; do
   expect "only the diagram in a section before has a legend ($awk)" "MM14" --skip-status-check
   text "${ISSUES[@]:0:2}" "${OTHER[@]}" "${LEGEND[@]}" "${ISSUES[@]:2}"
   expect "only the diagram before it in the same section has a legend ($awk)" "MM14" --skip-status-check
+  text "${ISSUES[@]}" "${OTHER[@]}" "${LEGEND[@]}"
+  expect "a legend below another diagram in the same section ($awk)" clean --skip-status-check
   HINT="the count of issue diagrams is wrong (#2912):"
 done
 rm -f "$SCRATCH/bin/awk"
