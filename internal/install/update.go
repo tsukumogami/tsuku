@@ -36,8 +36,10 @@ func StaleCleanupActions(old, new []CleanupAction) []CleanupAction {
 }
 
 // ExecuteStaleCleanup runs stale cleanup actions and rebuilds shell caches
-// for affected shells. This is used during update to clean up files that the
-// old version created but the new version no longer needs.
+// for affected shells. A reinstall uses it to clean up files that the replaced
+// install created and the new one no longer needs. An update does the same
+// through ReconcileUpdate, which has already read the state and calls
+// cleanStale itself.
 //
 // A path any installed version still records is never deleted, the same guard
 // executeCleanupActions applies on removal. Version-keyed shell.d filenames
@@ -49,7 +51,7 @@ func StaleCleanupActions(old, new []CleanupAction) []CleanupAction {
 //
 // When the state can't be read, nothing says which paths are still needed, so
 // nothing is deleted and the returned error says why. It is a warning for the
-// user, never a reason to fail the update. A file that can't be deleted only
+// user, never a reason to fail the install. A file that can't be deleted only
 // logs a warning.
 func (m *Manager) ExecuteStaleCleanup(staleActions []CleanupAction) error {
 	if len(staleActions) == 0 {
@@ -87,7 +89,7 @@ func (m *Manager) cleanStale(state *State, staleActions []CleanupAction) {
 	}
 
 	// Rebuild shell caches for any shells whose init scripts changed
-	sel := m.ShellDSelection()
+	sel := BuildShellDSelection(state)
 	for shell := range affectedShells {
 		if err := shellenv.RebuildShellCache(m.config.HomeDir, shell, sel); err != nil {
 			fmt.Printf("   Warning: failed to rebuild shell cache for %s: %v\n", shell, err)
@@ -99,7 +101,7 @@ func (m *Manager) cleanStale(state *State, staleActions []CleanupAction) {
 // be read, and gives the reason. It doesn't say whether there was anything to
 // delete, since that can't be known either.
 func keptFilesError(cause error) error {
-	return fmt.Errorf("left old files in place, because tsuku can't read which files the installed versions need: %w", cause)
+	return fmt.Errorf("deleted no old files, because tsuku can't read which files the installed versions need: %w", cause)
 }
 
 // WarnFunc reports a non-fatal finding to the user. The update paths print
@@ -215,10 +217,6 @@ func activeVersionOf(ts ToolState) string {
 // because shell.d filenames carry a version key, so every fragment has a new
 // path in every version and a path-keyed comparison would never match.
 func warnShellInitChanges(toolName string, old, new []CleanupAction, warn WarnFunc) {
-	if warn == nil {
-		return
-	}
-
 	type fragment struct{ target, shell string }
 
 	oldHashes := make(map[fragment]string)

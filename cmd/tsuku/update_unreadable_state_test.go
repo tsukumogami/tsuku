@@ -31,10 +31,7 @@ func TestUpdate_UnreadableStateKeepsFilesAndWarns(t *testing.T) {
 			name: "by hand",
 			update: func(t *testing.T, mgr *install.Manager, _ string, doInstall func() error) string {
 				var warnings []string
-				warn := func(format string, args ...any) {
-					warnings = append(warnings, fmt.Sprintf(format, args...))
-				}
-				if _, err := updateInstalledTool(mgr, tool, warn, doInstall); err != nil {
+				if _, err := updateInstalledTool(mgr, tool, collectWarns(&warnings), doInstall); err != nil {
 					t.Fatalf("the update failed: %v", err)
 				}
 				return strings.Join(warnings, "\n")
@@ -78,7 +75,7 @@ func TestUpdate_UnreadableStateKeepsFilesAndWarns(t *testing.T) {
 				return os.WriteFile(filepath.Join(cfg.HomeDir, "state.json"), []byte("{"), 0600)
 			})
 
-			for _, want := range []string{"left old files in place", "failed to parse state file"} {
+			for _, want := range []string{"deleted no old files", "failed to parse state file"} {
 				if !strings.Contains(told, want) {
 					t.Errorf("the user reads %q, want it to contain %q", told, want)
 				}
@@ -105,8 +102,8 @@ func (r *warningReporter) Warn(format string, args ...any) {
 func TestReinstall_UnreadableStateKeepsFilesAndWarns(t *testing.T) {
 	h := newReinstallHarness(t)
 
-	// The last step breaks the state after the reinstall has recorded itself,
-	// right before the cleanup reads it.
+	// The last step breaks the state after the reinstall has recorded the new
+	// version, so everything that reads it from then on fails, the cleanup too.
 	plan := &executor.InstallationPlan{
 		FormatVersion:  executor.PlanFormatVersion,
 		StorageVersion: install.PlanStorageVersion,
@@ -148,7 +145,7 @@ func TestReinstall_UnreadableStateKeepsFilesAndWarns(t *testing.T) {
 	}
 
 	told := strings.Join(reporter.warnings, "\n")
-	for _, want := range []string{"left old files in place", "failed to parse state file"} {
+	for _, want := range []string{"deleted no old files", "failed to parse state file"} {
 		if !strings.Contains(told, want) {
 			t.Errorf("the user reads %q, want it to contain %q", told, want)
 		}

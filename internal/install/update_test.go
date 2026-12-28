@@ -439,13 +439,37 @@ func TestWarnShellInitChanges(t *testing.T) {
 	}
 }
 
-// A nil sink is the auto-apply-with-no-reporter case. It has to be inert rather
-// than a panic in a background process nobody is watching.
-func TestWarnShellInitChanges_NilSink(t *testing.T) {
-	warnShellInitChanges("tool",
-		[]CleanupAction{{Action: "delete_file", Path: "share/shell.d/tool@1.0.0.bash", ContentHash: "old"}},
-		[]CleanupAction{{Action: "delete_file", Path: "share/shell.d/tool@2.0.0.bash", ContentHash: "new"}},
-		nil)
+// A nil sink drops the warnings. It has to be inert rather than a panic, both for
+// the shell init that changed and for a state that can't be read.
+func TestReconcileUpdate_NilSink(t *testing.T) {
+	cfg, cleanup := testutil.NewTestConfig(t)
+	defer cleanup()
+	mgr := New(cfg)
+
+	if err := mgr.state.UpdateTool("tool", func(ts *ToolState) {
+		ts.ActiveVersion = "2.0.0"
+		ts.Versions = map[string]VersionState{"2.0.0": {CleanupActions: []CleanupAction{
+			{Action: "delete_file", Path: "share/shell.d/tool@2.0.0.bash", ContentHash: "new"},
+		}}}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	snap := CleanupSnapshot{Tool: "tool", Version: "1.0.0", Actions: []CleanupAction{
+		{Action: "delete_file", Path: "share/shell.d/tool@1.0.0.bash", ContentHash: "old"},
+	}}
+
+	// With a sink this update warns, so the nil one is really asked to.
+	var warns []string
+	mgr.ReconcileUpdate(snap, recordWarns(&warns))
+	if len(warns) != 1 {
+		t.Fatalf("warnings = %q, want one about the changed shell init", warns)
+	}
+	mgr.ReconcileUpdate(snap, nil)
+
+	if err := os.WriteFile(filepath.Join(cfg.HomeDir, "state.json"), []byte("{"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	mgr.ReconcileUpdate(snap, nil)
 }
 
 // TestSnapshotCleanup covers what the snapshot has to survive: a tool that is
@@ -584,7 +608,7 @@ func TestReconcileUpdate_DeletesOnlyWhatNothingRecords(t *testing.T) {
 }
 
 // TestReconcileUpdate_Inert covers every shape that must do nothing. Each one
-// reaching ExecuteStaleCleanup would compare a version against itself or against
+// reaching cleanStale would compare a version against itself or against
 // a version that is not there, and delete on the strength of it.
 func TestReconcileUpdate_Inert(t *testing.T) {
 	tests := []struct {
