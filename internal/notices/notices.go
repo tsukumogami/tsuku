@@ -27,19 +27,24 @@ const (
 	KindCheckFailure    = "check_failure"
 	// KindSourceChanged identifies a tool that wasn't updated because its
 	// recipe installs from another source now. Messages holds the whole text.
+	// Its name starts with SourceNoticePrefix.
 	KindSourceChanged = "source_changed"
 )
 
-// Notice represents a failed auto-update for a single tool.
+// Notice is what the user is to be told about a single tool: the outcome of an
+// install or update, its warnings, or both.
 // Stored at $TSUKU_HOME/notices/<toolname>.json.
 type Notice struct {
-	Tool             string    `json:"tool"`
-	AttemptedVersion string    `json:"attempted_version"`
-	Error            string    `json:"error"`
-	Timestamp        time.Time `json:"timestamp"`
-	Shown            bool      `json:"shown"`
+	Tool             string `json:"tool"`
+	AttemptedVersion string `json:"attempted_version"`
+	Error            string `json:"error"`
+	// ActiveVersion is the version that is active after a failed update.
+	// Empty for other notices and in files written before the field existed.
+	ActiveVersion string    `json:"active_version,omitempty"`
+	Timestamp     time.Time `json:"timestamp"`
+	Shown         bool      `json:"shown"`
 	// ConsecutiveFailures tracks how many times in a row this tool has failed.
-	// Notices with fewer than 3 consecutive failures are suppressed (Shown=true).
+	// Every failed update is shown, the first one too.
 	// Backward compatible: old files without this field default to 0.
 	ConsecutiveFailures int `json:"consecutive_failures,omitempty"`
 	// Kind classifies what produced this notice. Empty string (KindUpdateResult)
@@ -55,6 +60,15 @@ type Notice struct {
 	// old files without this field deserialize with "" and the
 	// renderer falls back to the legacy "updated to" phrasing.
 	Verb string `json:"verb,omitempty"`
+}
+
+// MessageLines returns the warnings with each one on a single line.
+func (n Notice) MessageLines() []string {
+	lines := make([]string, 0, len(n.Messages))
+	for _, msg := range n.Messages {
+		lines = append(lines, singleLine(strings.TrimSpace(msg)))
+	}
+	return lines
 }
 
 // Verb constants name the lifecycle operations a Notice can describe.
@@ -82,6 +96,12 @@ func ReadNotice(noticesDir, toolName string) (*Notice, error) {
 // library notice, and any stem that does not is a tool notice.
 const LibraryNoticePrefix = "lib--"
 
+// SourceNoticePrefix is the same kind of sentinel for a KindSourceChanged
+// notice, stored as $TSUKU_HOME/notices/source--<tool>.json. An update that was
+// stopped because of its source and one that failed are two things to tell, so
+// neither notice may replace the other.
+const SourceNoticePrefix = "source--"
+
 // WriteNotice atomically writes a notice to the notices directory.
 // A new failure overwrites the previous notice for the same tool.
 // Creates the directory with os.MkdirAll if it does not exist.
@@ -90,7 +110,7 @@ const LibraryNoticePrefix = "lib--"
 //
 // Library notices set notice.Tool to "lib--<library>"; the validation
 // accepts the leading lib-- prefix as a single sentinel and forbids any
-// further "--" sequence inside the name.
+// further "--" sequence inside the name. The same goes for the source-- prefix.
 func WriteNotice(noticesDir string, notice *Notice) error {
 	if err := validateNoticeName(notice.Tool); err != nil {
 		return err
@@ -116,6 +136,28 @@ func WriteNotice(noticesDir string, notice *Notice) error {
 		return fmt.Errorf("rename notice for %s: %w", notice.Tool, err)
 	}
 	return nil
+}
+
+// AddMessages stores the warnings of an install run that started at since.
+// They are added to the notice that run wrote for the tool, so its version,
+// verb and error stay. A failure notice is kept whatever its age, since a run
+// that wrote no notice hasn't resolved the failure. Otherwise, when the run wrote
+// no notice, the warnings are stored in one of their own, with no version and no
+// verb.
+//
+// kind replaces the kind of a success only: a failure keeps its own, because
+// single-view kinds are removed once displayed.
+func AddMessages(noticesDir, toolName, kind string, messages []string, since time.Time) error {
+	notice, err := readNotice(noticesDir, toolName)
+	if err != nil || notice == nil || (notice.Error == "" && notice.Timestamp.Before(since)) {
+		notice = &Notice{Tool: toolName, Timestamp: time.Now()}
+	}
+	if notice.Error == "" {
+		notice.Kind = kind
+	}
+	notice.Messages = messages
+	notice.Shown = false
+	return WriteNotice(noticesDir, notice)
 }
 
 // ReadAllNotices scans the notices directory and returns all valid notices.
@@ -200,7 +242,7 @@ func RemoveNotice(noticesDir, toolName string) error {
 //   - path-separator chars and ".." are rejected (defense against
 //     directory traversal — same surface WriteNotice has always guarded)
 //   - the "--" sequence is rejected anywhere except as the leading
-//     LibraryNoticePrefix sentinel
+//     LibraryNoticePrefix or SourceNoticePrefix sentinel
 //
 // Tool names cannot contain "--" because tsuku's tool naming convention
 // is single-hyphen kebab-case ("aws-cli", "gh", "cargo-audit"); the
@@ -231,8 +273,14 @@ func validateNoticeName(name string) error {
 		}
 		return nil
 	}
+	if tool, ok := strings.CutPrefix(name, SourceNoticePrefix); ok {
+		if tool == "" || tool == ".." {
+			return fmt.Errorf("invalid notice name %q: %q must be followed by a tool name", name, SourceNoticePrefix)
+		}
+		name = tool
+	}
 	if strings.Contains(name, "--") {
-		return fmt.Errorf("invalid notice name %q: %q is reserved for the library prefix", name, "--")
+		return fmt.Errorf("invalid notice name %q: %q is reserved for the library and source prefixes", name, "--")
 	}
 	return nil
 }

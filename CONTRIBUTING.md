@@ -22,9 +22,6 @@ make build
 
 # Run tests
 make test
-
-# Clean build artifacts and dev data
-make clean
 ```
 
 The `make build` target produces a `tsuku` binary that defaults to `.tsuku-dev/`
@@ -38,10 +35,16 @@ To configure your shell for the dev binary (so installed tools are on PATH):
 eval "$(./tsuku shellenv)"
 ```
 
-To verify your environment is set up correctly:
+To verify your environment is set up correctly, and write the env file a fresh checkout doesn't have yet:
 
 ```bash
-./tsuku doctor
+./tsuku doctor --fix
+```
+
+To clean build artifacts (including `./tsuku`) and dev data:
+
+```bash
+make clean
 ```
 
 ### Production Build
@@ -571,8 +574,10 @@ Key details:
 #### Interpreting results
 
 - **Alpine failures are common** for pre-built glibc binaries. Add a `when` clause to exclude Alpine if the tool doesn't provide a musl build.
-- **Exit code 6**: The sandbox container failed (image pull, resource limits, or dependency installation error).
-- **Exit code 8**: Installation succeeded but verification failed. Check the verification command in the recipe.
+- **Exit code 6**: The installation failed, or the container image couldn't be built (image pull or dependency installation error).
+- **Exit code 8**: tsuku couldn't generate the plan, because a dependency of a tool it needs for that failed to install. Check the corresponding log file.
+- **Exit code -1**: The container hit its time limit, or tsuku found no container runtime.
+- **`FAIL (exit 0)`**: Installation succeeded but verification failed. Check the verification command in the recipe.
 - **Empty result files**: The tsuku process crashed. Check the corresponding log file.
 
 Inspect individual failures:
