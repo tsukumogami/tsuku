@@ -22,7 +22,7 @@ for workflow in "${workflows[@]}"; do
             fi
 
             # Check if it's a commit SHA (40 hex chars after @)
-            if ! echo "$ref" | grep -qE '@[0-9a-f]{40}'; then
+            if ! grep -qE '@[0-9a-f]{40}' <<< "$ref"; then
                 echo "  ❌ Not pinned to SHA: $ref"
                 failed=1
             fi

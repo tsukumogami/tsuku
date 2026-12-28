@@ -61,11 +61,11 @@ for recipe in $(grep -l "require_system" "$RECIPES_DIR"/*/*.toml 2>/dev/null); d
         complexity_notes=""
 
         # Check for manual/complex instructions
-        if echo "$linux_guide" | grep -qi "see\|visit\|manual\|platform-specific"; then
+        if grep -qi "see\|visit\|manual\|platform-specific" <<< "$linux_guide"; then
             is_complex=true
             complexity_notes="Manual Linux instructions"
         fi
-        if echo "$darwin_guide" | grep -qi "not supported\|see\|visit"; then
+        if grep -qi "not supported\|see\|visit" <<< "$darwin_guide"; then
             is_complex=true
             complexity_notes="${complexity_notes:+$complexity_notes, }Platform limitation on Darwin"
         fi
@@ -74,19 +74,19 @@ for recipe in $(grep -l "require_system" "$RECIPES_DIR"/*/*.toml 2>/dev/null); d
         darwin_action="unknown"
         linux_action="unknown"
 
-        if echo "$darwin_guide" | grep -qi "brew install"; then
+        if grep -qi "brew install" <<< "$darwin_guide"; then
             darwin_action="brew_install"
-        elif echo "$darwin_guide" | grep -qi "brew.*cask"; then
+        elif grep -qi "brew.*cask" <<< "$darwin_guide"; then
             darwin_action="brew_cask"
-        elif echo "$darwin_guide" | grep -qi "not supported"; then
+        elif grep -qi "not supported" <<< "$darwin_guide"; then
             darwin_action="N/A"
         fi
 
-        if echo "$linux_guide" | grep -qi "apt-get\|apt install"; then
+        if grep -qi "apt-get\|apt install" <<< "$linux_guide"; then
             linux_action="apt_install"
-        elif echo "$linux_guide" | grep -qi "dnf\|yum"; then
+        elif grep -qi "dnf\|yum" <<< "$linux_guide"; then
             linux_action="dnf_install"
-        elif echo "$linux_guide" | grep -qi "see\|visit\|manual"; then
+        elif grep -qi "see\|visit\|manual" <<< "$linux_guide"; then
             linux_action="manual"
         fi
 

@@ -119,7 +119,7 @@ METADATA=$(aws s3api head-object \
     --bucket "$BUCKET_NAME" \
     --key "$OBJECT_KEY" \
     --output json 2>&1) || {
-    if echo "$METADATA" | grep -q "Not Found\|404\|NoSuchKey"; then
+    if grep -q "Not Found\|404\|NoSuchKey" <<< "$METADATA"; then
         echo "Error: Object not found: s3://${BUCKET_NAME}/${OBJECT_KEY}" >&2
         exit 3
     else
