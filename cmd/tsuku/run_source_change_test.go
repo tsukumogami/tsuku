@@ -48,19 +48,17 @@ func (h *reinstallHarness) runMoved(mode autoinstall.Mode, declared *string, pre
 
 	var got movedRun
 	stdout := &bytes.Buffer{}
-	installer := &runInstaller{cfg: h.cfg, command: movedTool}
 	runner := autoinstall.NewRunner(h.cfg, stdout, errFile)
+	(&runInstaller{cfg: h.cfg, command: movedTool}).attach(runner)
 	runner.Lookup = func(context.Context, string) ([]index.BinaryMatch, error) {
 		return []index.BinaryMatch{{Recipe: movedTool, Command: movedTool, Source: "registry"}}, nil
 	}
 	runner.IsTerminal = func() bool { return true }
 	runner.ConsentReader = strings.NewReader("y\n")
 	runner.RecipeHasVerification = func(string) bool { return true }
-	if precheck {
-		runner.BeforeInstall = installer.checkSource
-		runner.BeforeDeclared = installer.checkDeclared
+	if !precheck {
+		runner.BeforeInstall = nil
 	}
-	runner.Installer = installer
 	runner.Exec = func(binary string, _ []string, _ []string) error {
 		got.ran, _ = filepath.EvalSymlinks(binary)
 		return nil

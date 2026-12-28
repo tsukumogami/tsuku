@@ -6,6 +6,11 @@ name: tsuku-llm Build
 # and adds a smoke test. Change the two together; release.yml's comments explain
 # the CUDA and Vulkan version choices copied here.
 #
+# For now they differ in one install and one timeout, both on darwin-amd64: this
+# workflow downloads a ready-made protoc (tsuku-llm/ci/install-protoc.sh), while
+# release.yml still installs protobuf through Homebrew and keeps 120 minutes for
+# it. release.yml follows in a change of its own (#2878).
+#
 # It also runs when release.yml changes. A pull request that edits only the
 # release job (a runner, the toolchain, an install step) otherwise runs nothing
 # that builds tsuku-llm, so a release-side break would first show up at a tag.
@@ -68,7 +73,7 @@ jobs:
         run: |
           ALL='[
             {"platform": "darwin-arm64",       "runner": "macos-latest",     "backend": "metal", "timeout": 60},
-            {"platform": "darwin-amd64",       "runner": "macos-15-intel",   "backend": "metal", "timeout": 120},
+            {"platform": "darwin-amd64",       "runner": "macos-15-intel",   "backend": "metal", "timeout": 60},
             {"platform": "linux-amd64-cuda",   "runner": "ubuntu-22.04",     "backend": "cuda", "timeout": 90},
             {"platform": "linux-amd64-vulkan", "runner": "ubuntu-22.04",     "backend": "vulkan", "timeout": 60},
             {"platform": "linux-arm64-cuda",   "runner": "ubuntu-24.04-arm", "backend": "cuda", "timeout": 90},
@@ -89,17 +94,24 @@ jobs:
   # 2026. In minutes:
   #
   #   platform            slowest pass            timeout
-  #   darwin-amd64        51.0 (llm-build.yml)    120
+  #   darwin-amd64        12.2 (release.yml)       60
   #   darwin-arm64         6.8 (release.yml)       60
   #   linux-amd64-cuda    40.2 (llm-build.yml)     90
   #   linux-amd64-vulkan  22.2 (release.yml)       60
   #   linux-arm64-cuda    12.4 (release.yml)       90
   #   linux-arm64-vulkan   6.8 (release.yml)       60
   #
+  # darwin-amd64's figure leaves out the step that installs protoc. Whole builds
+  # took up to 61.0 minutes while Homebrew compiled protobuf and cmake there, from
+  # 13 to 28 December 2026; here tsuku-llm/ci/install-protoc.sh now downloads a
+  # ready-made protoc instead (#2878). The other rows are whole builds, and all of
+  # them come from before that change.
+  #
   # The slow builds spent their time installing packages, not compiling, so the
   # platforms that have been quick so far get room for a slow install too. The
   # CUDA install alone has taken 30 minutes and then passed. release.yml sets
-  # the same timeouts; a platform listed without one gets 120.
+  # the same timeouts, except for darwin-amd64 until it installs protoc the same
+  # way (#2878); a platform listed without one gets 120.
   build-llm:
     name: "Build tsuku-llm (${{ matrix.platform }})"
     needs: platforms
@@ -124,13 +136,7 @@ jobs:
           toolchain: "1.75"
 
       - name: Install protobuf compiler
-        run: |
-          if [[ "$OSTYPE" == "darwin"* ]]; then
-            brew install protobuf
-          else
-            sudo apt-get update
-            sudo apt-get install -y protobuf-compiler
-          fi
+        run: tsuku-llm/ci/install-protoc.sh
 
       - name: Install CUDA toolkit (Linux CUDA builds)
         if: matrix.backend == 'cuda' && startsWith(matrix.runner, 'ubuntu')

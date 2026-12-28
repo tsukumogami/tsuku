@@ -35,7 +35,7 @@ still takes precedence if set.
 To configure your shell for the dev binary (so installed tools are on PATH):
 
 ```bash
-eval $(./tsuku shellenv)
+eval "$(./tsuku shellenv)"
 ```
 
 To verify your environment is set up correctly:
@@ -106,7 +106,7 @@ eval "$(./tsuku shellenv)"
 gh --version
 ```
 
-`TSUKU_HOME` stays set in this shell. Open a new shell before you use your own tsuku again.
+`TSUKU_HOME` stays set in this shell. Open a new shell before you use your own tsuku again or run the Go tests.
 
 ### Testing Build Essentials
 
@@ -313,7 +313,7 @@ strip_dirs = 1
 binaries = ["tool-name"]
 
 [verify]
-command = "{binary} --version"
+command = "tool-name --version"
 pattern = "{version}"
 ```
 
@@ -592,7 +592,7 @@ cat /tmp/tsuku-recipe-test/results/diskus-alpine.json    # Structured result
 
 - **arm64**: Both x86_64 and arm64 runners. Local testing covers your native architecture only.
 - **macOS**: arm64 once the pull request is ready for review, and x86_64 after it's merged. CI installs the recipe directly on a macOS runner, without `--sandbox`.
-- **Golden files**: CI validates installation plans match expected golden files. Run `./scripts/validate-golden.sh <recipe>` locally if you change recipe structure.
+- **Golden files**: CI validates installation plans match expected golden files. Run `./scripts/validate-golden.sh <recipe>` locally if you change an embedded recipe's structure.
 
 ### Submitting Recipes
 
@@ -625,7 +625,7 @@ Golden files are pre-generated installation plans stored in `testdata/golden/pla
 
 ### Local Workflow
 
-When you modify a recipe:
+When you modify an embedded recipe:
 
 ```bash
 # Build tsuku
@@ -641,10 +641,10 @@ go build -o tsuku ./cmd/tsuku
 git diff testdata/golden/plans/
 
 # Test execution locally (current platform only)
-./tsuku install --plan testdata/golden/plans/<letter>/<recipe>/<version>-<os>-<arch>.json --sandbox
+./tsuku install --plan testdata/golden/plans/embedded/<recipe>/<version>-<os>[-<family>]-<arch>.json --sandbox
 
 # Commit both recipe and golden file changes
-git add internal/recipe/recipes/<letter>/<recipe>.toml testdata/golden/plans/<letter>/<recipe>/
+git add internal/recipe/recipes/<recipe>.toml testdata/golden/plans/embedded/<recipe>/
 git commit -m "feat(recipe): update <recipe>"
 ```
 
@@ -749,7 +749,7 @@ The regeneration scripts automatically detect whether a recipe is family-aware b
 ./scripts/regenerate-golden.sh fzf --os linux --arch amd64
 
 # Family-aware recipe - produces 5 family-specific Linux files
-./scripts/regenerate-golden.sh build-tools-system --os linux --arch amd64
+./scripts/regenerate-golden.sh build-tools-system --recipe testdata/recipes/build-tools-system.toml --version 1.0.0 --os linux --arch amd64
 ```
 
 **Recipe transition handling:**
@@ -778,7 +778,7 @@ Recipe CI workflows use **batched jobs**: each check may test multiple recipes r
 
 ### Design Reference
 
-For the complete design rationale, validation workflows, and security considerations, see [docs/DESIGN-golden-plan-testing.md](docs/DESIGN-golden-plan-testing.md).
+For the complete design rationale, validation workflows, and security considerations, see [docs/designs/current/DESIGN-golden-plan-testing.md](docs/designs/current/DESIGN-golden-plan-testing.md).
 
 ## System Dependency Actions
 
@@ -1003,7 +1003,7 @@ Both commands take a recipe's name and have no `--recipe` option, so by default 
 
 If golangci-lint fails in CI:
 - Check the CI logs for specific issues
-- Update golangci-lint: `go install github.com/golangci/golangci-lint/cmd/golangci-lint@latest`
+- Update golangci-lint: `go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@latest`
 
 ### Test Failures
 

@@ -151,6 +151,11 @@ jobs:
       # Its own self-test, with a fixture for each way a line can stop matching a job.
       - name: Check the release required-checks check can fail
         run: .github/scripts/checks/release-required-checks_test.sh
+      # How llm-build.yml installs protoc (#2878): which compiler each platform gets, and
+      # what a failed download or a wrong checksum does. Hermetic: curl, brew and sudo are
+      # stubs.
+      - name: Check how the tsuku-llm builds get protoc
+        run: .github/scripts/checks/install-protoc_test.sh
 
   # The escalation backstop (#2607): was every recent failure of a registered workflow told
   # to someone? Its own job, so its verdict is its own check and neither hides nor is hidden

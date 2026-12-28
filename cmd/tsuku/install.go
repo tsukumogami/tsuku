@@ -69,7 +69,7 @@ Install from a distributed recipe source:
 
 Generate a recipe from a specific source and install:
   tsuku install jq --from homebrew:jq
-  tsuku install gh --from github:cli/cli --force
+  tsuku install gh --from github:cli/cli
 
 Install from a pre-computed plan:
   tsuku install --plan plan.json
@@ -182,15 +182,25 @@ Exit codes for project install:
 				printError(fmt.Errorf("--from requires exactly one tool name"))
 				exitWithCode(ExitUsage)
 			}
+
+			// Dry-run is not supported with --from (the recipe would be written)
+			if installDryRun {
+				printError(fmt.Errorf("--dry-run is not supported with --from"))
+				exitWithCode(ExitUsage)
+			}
 			toolName := args[0]
 
 			// Forward to create pipeline by setting its package-level flags
 			createFrom = installFrom
 			createAutoApprove = installForce
 			createDeterministicOnly = installDeterministicOnly
-			createForce = true // overwrite existing recipe
+			createForce = true // skip the duplicate check
+			createKeepExisting = !installForce
+
 			runCreate(nil, []string{toolName})
-			// runCreate calls exitWithCode on failure, so if we get here it succeeded.
+			// runCreate calls exitWithCode on failure. It also returns when the
+			// preview is canceled.
+
 			// Now install the generated recipe.
 			telemetryClient := telemetry.NewClient()
 			telemetry.ShowNoticeIfNeeded()
@@ -432,7 +442,7 @@ func init() {
 	// and it no longer approves registering a source that only a project
 	// .tsuku.toml named. Use --yes to answer consent questions.
 	installCmd.Flags().BoolVar(&installForce, "force", false,
-		"Skip security warnings and replace a tool installed from another source")
+		"Skip security warnings and replace a tool installed from another source; with --from, also replace an existing local recipe")
 	installCmd.Flags().BoolVar(&installFresh, "fresh", false, "Force fresh plan generation, bypassing cached plans")
 	installCmd.Flags().BoolVar(&installReinstall, "reinstall", false, "Re-run the installation even if the version is already installed, replacing the files on disk")
 	installCmd.Flags().BoolVar(&installJSON, "json", false, "Emit structured JSON error output on failure")
@@ -752,7 +762,8 @@ func tryDiscoveryFallback(toolName string) *discover.DiscoveryResult {
 	createFrom = fromArg
 	createAutoApprove = installForce
 	createDeterministicOnly = installDeterministicOnly
-	createForce = true
+	createForce = true // skip the duplicate check
+	createKeepExisting = true
 	runCreate(nil, []string{toolName})
 	// runCreate calls exitWithCode on failure
 

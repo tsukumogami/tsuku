@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -683,5 +684,19 @@ func TestCleanRepositoryURL(t *testing.T) {
 				t.Errorf("cleanRepositoryURL(%q) = %q, want %q", tc.input, got, tc.want)
 			}
 		})
+	}
+}
+
+// A map has no order, but the same package has to give the same recipe.
+func TestParseBinField_SameOrderEachTime(t *testing.T) {
+	bin := map[string]any{"delta": "d", "alpha": "a", "charlie": "c", "bravo": "b"}
+	for range 50 {
+		if got := strings.Join(parseBinField(bin, "pkg"), " "); got != "alpha bravo charlie delta" {
+			t.Fatalf("parseBinField() = %q, want the names sorted", got)
+		}
+		// The verify command uses the first one
+		if got := strings.Join(parseBinField(bin, "@scope/charlie"), " "); got != "charlie alpha bravo delta" {
+			t.Fatalf("parseBinField() = %q, want the package's own name first", got)
+		}
 	}
 }

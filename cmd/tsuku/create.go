@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -128,6 +129,11 @@ var (
 	createDeterministicOnly bool
 	createOutput            string
 	createSearchProvider    string
+
+	// createKeepExisting makes runCreate stop at a different recipe file even
+	// when createForce is set. tsuku install sets it: it needs createForce to
+	// skip the duplicate check, not to replace a file.
+	createKeepExisting bool
 )
 
 func init() {
@@ -786,6 +792,19 @@ func runCreate(cmd *cobra.Command, args []string) {
 		recipePath = createOutput
 	}
 
+	stopAtOtherRecipe := func() (unchanged bool) {
+		if !createKeepExisting {
+			return false
+		}
+		unchanged, err := matchesRecipeFile(result.Recipe, recipePath, toolName)
+		if err != nil {
+			printError(err)
+			exitWithCode(ExitGeneral)
+		}
+		return unchanged
+	}
+	stopAtOtherRecipe()
+
 	// Guard against overwriting an existing file at the output path.
 	// The early loader check (above) catches recipes in the standard
 	// locations (local, embedded, registry, satisfies). This additional
@@ -816,13 +835,22 @@ func runCreate(cmd *cobra.Command, args []string) {
 		}
 	}
 
-	// Write the recipe
-	if err := recipe.WriteRecipe(result.Recipe, recipePath); err != nil {
-		fmt.Fprintf(os.Stderr, "Error writing recipe: %v\n", err)
-		exitWithCode(ExitGeneral)
+	// Write the recipe. The preview may have waited for an answer for a while,
+	// so look once more.
+	if stopAtOtherRecipe() {
+		printInfof("\nRecipe unchanged: %s\n", recipePath)
+	} else {
+		_, statErr := os.Lstat(recipePath)
+		unchanged, _ := matchesRecipeFile(result.Recipe, recipePath, toolName)
+		if err := recipe.WriteRecipe(result.Recipe, recipePath); err != nil {
+			fmt.Fprintf(os.Stderr, "Error writing recipe: %v\n", err)
+			exitWithCode(ExitGeneral)
+		}
+		if statErr == nil && !unchanged {
+			fmt.Fprintf(os.Stderr, "Replaced the existing recipe %s\n", recipePath)
+		}
+		printInfof("\nRecipe created: %s\n", recipePath)
 	}
-
-	printInfof("\nRecipe created: %s\n", recipePath)
 	printInfof("Source: %s\n", result.Source)
 
 	// Display cost for LLM builds
@@ -851,6 +879,40 @@ func runCreate(cmd *cobra.Command, args []string) {
 	printInfo()
 	printInfo("To install, run:")
 	printInfof("  tsuku install %s\n", toolName)
+}
+
+// matchesRecipeFile reports whether the file at path, the place of a recipe
+// that was just generated, already holds that recipe. Without a file it returns
+// false. For any other content, a comment included, it returns an error that
+// says how to go on. A link whose target is gone counts as other content.
+func matchesRecipeFile(r *recipe.Recipe, path, toolName string) (bool, error) {
+	if _, err := os.Lstat(path); errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	replace := fmt.Sprintf("tsuku create %s --from %s --force", toolName, createFrom)
+	if createDeterministicOnly {
+		replace += " --deterministic-only"
+	}
+	content, err := os.ReadFile(path)
+	if err != nil {
+		return false, fmt.Errorf("recipe already exists at %s, but can't be read: %w. To replace it, run '%s'", path, err, replace)
+	}
+
+	// llm_validation depends on whether a container runtime was available, so
+	// it can differ between two runs of the same command.
+	for _, validation := range []string{"", "skipped"} {
+		variant := *r
+		variant.Metadata.LLMValidation = validation
+		generated, err := recipe.EncodeRecipe(&variant)
+		if err != nil {
+			return false, err
+		}
+		if bytes.Equal(content, generated) {
+			return true, nil
+		}
+	}
+	return false, fmt.Errorf("recipe already exists at %s and differs from the generated one. To install it, run 'tsuku install %s'. "+
+		"To replace it first, run '%s'", path, toolName, replace)
 }
 
 // previewRecipe displays a recipe summary and prompts for user action.

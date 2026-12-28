@@ -159,3 +159,15 @@ func executableSetsEqual(a, b []string) bool {
 	}
 	return true
 }
+
+// sortExecutables gives names read from a map a fixed order, so that the same
+// package gives the same recipe each time. The one named like the package comes
+// first, because the verify command uses the first one.
+func sortExecutables(names []string, packageName string) {
+	sort.Slice(names, func(i, j int) bool {
+		if first := names[i] == packageName; first != (names[j] == packageName) {
+			return first
+		}
+		return names[i] < names[j]
+	})
+}

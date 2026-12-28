@@ -48,11 +48,12 @@ func newPyPIBuilderWithTLSServer(server *httptest.Server) *PyPIBuilder {
 }
 
 // TestPyPIBuilder_Build_BlackFromWheel verifies that the black package
-// produces "black" and "blackd" executables from wheel entry_points.txt.
+// produces "black" and "blackd" executables from wheel entry_points.txt, with
+// the package's own name first although the wheel lists it last.
 func TestPyPIBuilder_Build_BlackFromWheel(t *testing.T) {
 	wheelData := makeWheelZIP("black-24.0.0.dist-info", `[console_scripts]
-black = black:patched_main
 blackd = blackd:patched_main
+black = black:patched_main
 `)
 	wheelHash := sha256hex(wheelData)
 
@@ -99,7 +100,6 @@ blackd = blackd:patched_main
 		t.Fatal("executables param is not []string")
 	}
 
-	sort.Strings(executables)
 	if len(executables) != 2 {
 		t.Fatalf("expected 2 executables, got %d: %v", len(executables), executables)
 	}
@@ -888,4 +888,22 @@ func TestPyPIBuilder_AuthoritativeBinaryNames_FallbackReturnsNil(t *testing.T) {
 // TestPyPIBuilder_ImplementsBinaryNameProvider verifies interface compliance.
 func TestPyPIBuilder_ImplementsBinaryNameProvider(t *testing.T) {
 	var _ BinaryNameProvider = (*PyPIBuilder)(nil)
+}
+
+// The verify command uses the first name, so the package's own comes first.
+// Beyond that the wheel's order stays.
+func TestOwnNameFirst(t *testing.T) {
+	for _, tt := range []struct {
+		pkg, names, want string
+	}{
+		{"tool", "zz-helper tool aa-helper", "tool zz-helper aa-helper"},
+		{"My-Tool", "helper my_tool", "my_tool helper"},
+		{"other", "zz aa", "zz aa"},
+	} {
+		names := strings.Fields(tt.names)
+		ownNameFirst(names, tt.pkg)
+		if got := strings.Join(names, " "); got != tt.want {
+			t.Errorf("%s: %q, want %q", tt.pkg, got, tt.want)
+		}
+	}
 }

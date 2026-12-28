@@ -224,18 +224,22 @@ command = "cmake --version"
 Test your recipe on Alpine before submitting:
 
 ```bash
+# Build tsuku as a static binary, so it also runs in the Alpine container
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o tsuku-linux-amd64 ./cmd/tsuku
+
 # Quick test - verify library dlopen works
 docker run --rm -v $(pwd):/work -w /work alpine:3.19 sh -c '
-  apk add --no-cache curl
+  apk add --no-cache curl zlib-dev
   ./tsuku-linux-amd64 verify zlib
 '
 
 # Full test with library deps
 docker run --rm -v $(pwd):/work -w /work alpine:3.19 sh -c '
-  apk add --no-cache curl zlib-dev libyaml-dev openssl-dev
+  apk add --no-cache curl zlib-dev yaml-dev openssl-dev
   ./tsuku-linux-amd64 verify zlib
   ./tsuku-linux-amd64 verify libyaml
   ./tsuku-linux-amd64 install jq
+  eval "$(./tsuku-linux-amd64 shellenv)"
   jq --version
 '
 
@@ -439,5 +443,5 @@ The hybrid approach preserves hermetic library versions on glibc while enabling 
 
 - [Library Dependencies Guide](GUIDE-library-dependencies.md) - How library auto-provisioning works
 - [System Dependencies Guide](GUIDE-system-dependencies.md) - How system package actions work
-- [When Clause Usage](when-clause-usage.md) - Complete when clause reference
-- [Platform Compatibility Design](designs/DESIGN-platform-compatibility-verification.md) - Technical design document
+- [When Clause Usage](../when-clause-usage.md) - Complete when clause reference
+- [Platform Compatibility Design](../designs/current/DESIGN-platform-compatibility-verification.md) - Technical design document
