@@ -13,6 +13,7 @@ set -euo pipefail
 #
 # macOS's /bin/bash is 3.2, so keep to what it understands.
 
+# 37.0 is the version Homebrew was compiling here. The build needs nothing newer.
 # To change the version, download the new zip, measure it with `shasum -a 256`, and compare
 # the sum with the digest GitHub shows for that release file.
 VERSION="37.0"
@@ -21,7 +22,9 @@ FILE="protoc-${VERSION}-osx-x86_64.zip"
 URL="https://github.com/protocolbuffers/protobuf/releases/download/v${VERSION}/${FILE}"
 
 # Seconds to wait after each failed attempt but the last. GitHub answers 503 now and then,
-# for longer than a few seconds.
+# for longer than a few seconds. The zip is about 3 MB, so an attempt that takes a minute is
+# stuck. All five attempts fit in 8 minutes, or 15 with the second download after a wrong
+# checksum, well inside the job's timeout.
 PAUSES="10 20 40 80"
 ATTEMPT_LIMIT=60
 
