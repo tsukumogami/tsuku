@@ -275,6 +275,24 @@ in_both "an arrow in a label without quotes" MM03 MM04 '    I1[old --> new]'
 doc 'graph LR' '    subgraph Group["g"]' '    I1["old --> new"] --> M2' '    end' '    class I1,M2 done'
 says "the message shows the edge, not the label's arrow" "'I1[\"old --> new\"] --> M2'" --skip-status-check
 
+# The blockers of a node are read from the edges too
+HINT="a label blocks no node, an edge does (#2918):"
+table 1 2 3
+printf '{"I1": {"state": "OPEN"}, "I2": {"state": "OPEN"}, "I3": {"state": "OPEN"}}\n' > "$SCRATCH/state.json"
+# blocked_and_ready <name> <rules if I2 is blocked> <rules if I2 is ready> <diagram line>...
+blocked_and_ready() {
+  local name="$1" blocked="$2" ready="$3"; shift 3
+  doc 'graph LR' "$@" '    class I1,I3 ready' '    class I2 blocked'
+  expect "$name, a blocked node" "$blocked" --github-state "$SCRATCH/state.json"
+  doc 'graph LR' "$@" '    class I1,I3 ready' '    class I2 ready'
+  expect "$name, a ready node" "$ready" --github-state "$SCRATCH/state.json"
+}
+NODES=('    subgraph Group["g"]' '    I1["rename I3 --> I2"]' '    I2["two"]' '    I3["three"]' '    end')
+blocked_and_ready "an arrow between two issues in a label" MM17 clean "${NODES[@]}"
+blocked_and_ready "the same with an edge" clean MM18 "${NODES[@]}" '    I3 --> I2'
+blocked_and_ready "an edge to a node with another issue in its label" clean MM18 '    I3["three"]' '    I1 --> I2["see I3"]'
+table 1
+
 echo "Blanks after a class name"
 printf '{"I1": {"state": "CLOSED"}}\n' > "$SCRATCH/state.json"
 HINT="the end of a class line is no part of the node's name (#2918):"
