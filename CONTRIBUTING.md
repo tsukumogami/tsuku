@@ -997,7 +997,8 @@ Both commands take a recipe's name and have no `--recipe` option, so by default 
 **Solutions**:
 1. Check internet connectivity
 2. Run `tsuku update-registry` to refresh cache
-3. For offline use, pre-cache recipes or use local overrides in `$TSUKU_HOME/recipes/`
+3. Use `tsuku install --fresh <tool>` to bypass cache
+4. For offline use, pre-cache recipes or use local overrides in `$TSUKU_HOME/recipes/`
 
 ### Linter Failures
 
