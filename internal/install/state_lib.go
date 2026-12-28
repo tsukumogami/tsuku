@@ -1,6 +1,9 @@
 package install
 
-import "fmt"
+import (
+	"fmt"
+	"slices"
+)
 
 // UpdateLibrary updates the state for a specific library version atomically.
 // The exclusive lock is held for the entire read-modify-write cycle.
@@ -73,6 +76,25 @@ func (sm *StateManager) RemoveLibraryUsedBy(libName, libVersion, toolNameVersion
 		}
 		ls.UsedBy = newUsedBy
 	})
+}
+
+// removeUsedBy takes a dependent tool out of the UsedBy list of every library.
+func (sm *StateManager) removeUsedBy(toolNameVersion string) error {
+	state, err := sm.Load()
+	if err != nil {
+		return err
+	}
+	for lib, versions := range state.Libs {
+		for version, ls := range versions {
+			if !slices.Contains(ls.UsedBy, toolNameVersion) {
+				continue
+			}
+			if err := sm.RemoveLibraryUsedBy(lib, version, toolNameVersion); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // RemoveLibraryVersion removes a specific library version from state atomically.

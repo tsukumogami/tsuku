@@ -183,7 +183,8 @@ type ToolState struct {
 	// PreviousVersion is the version that was active before the current one.
 	// Set when ActiveVersion changes during install or activate. Used by
 	// tsuku rollback to revert to the prior version. One level deep per R9.
-	// Cleared on explicit install with a pinned version.
+	// The cleanup after an update never deletes this version. Removing it by
+	// name leaves this field as it is, so its directory can be gone.
 	PreviousVersion string `json:"previous_version,omitempty"`
 
 	// ReportedSourceChange is the change of source this tool's owner has

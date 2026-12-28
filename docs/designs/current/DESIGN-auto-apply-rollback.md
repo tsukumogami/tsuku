@@ -84,13 +84,13 @@ Rollback needs to track what the previous version was, switch symlinks atomicall
 Key assumptions:
 - Garbage collection (Feature 7) will check `PreviousVersion` before removing a version directory.
 - Auto-apply goes through `InstallWithOptions`, so `PreviousVersion` is set consistently for both manual and automatic updates.
-- Clearing `PreviousVersion` on explicit install is acceptable -- explicit installs are intentional user decisions.
+- An explicit install sets `PreviousVersion` like any other version change, so `tsuku rollback` can undo it too.
 
 #### Chosen: PreviousVersion field in ToolState
 
 Add `PreviousVersion string` to `ToolState` in state.json. When `InstallWithOptions` sets a new `ActiveVersion`, it snapshots the old value into `PreviousVersion` (only when `ActiveVersion` is non-empty and differs from the new version). `tsuku rollback <tool>` reads `PreviousVersion`, verifies the directory exists, and calls the existing `Activate()` method to switch symlinks atomically. Rollback doesn't touch `Requested`, so auto-update re-applies on the next cycle.
 
-On explicit `tsuku install <tool>@<version>`, `PreviousVersion` is cleared (the user made a deliberate choice). Empty `PreviousVersion` means "no previous version to roll back to."
+An explicit `tsuku install <tool>@<version>` that changes the active version sets `PreviousVersion` in the same way. Empty `PreviousVersion` means "no previous version to roll back to."
 
 #### Alternatives considered
 
@@ -121,6 +121,8 @@ Storage is bounded (one file per tool, and a second one while its recipe's sourc
 - **Per-tool files with history array (Option D)**: Each file contains the last N failures. Rejected because the read-modify-write cycle adds complexity for a capability not required by R11a. Feature 7 can add a `consecutive_failures` integer field without changing the storage model.
 
 ## Decision Outcome
+
+> **Changed since:** `MaybeAutoApply` no longer goes back itself. When a new version fails its verification, the install goes back, for updates by hand too: it activates the old version, restores what the update recorded, and removes the failed version (`ToolSnapshot.StepBack` in `internal/install/stepback.go`). A failure before that leaves the old version active. After a manual rollback, the version rolled back from is still installed, so the next auto-update doesn't switch to it again. It leaves a notice that names `tsuku activate`.
 
 The three decisions form a complete auto-apply lifecycle:
 

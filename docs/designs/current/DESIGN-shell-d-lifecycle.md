@@ -300,6 +300,11 @@ Placing the hook in `Manager.Activate` rather than in `cmd/tsuku` is what covers
 auto-apply's rollback, which calls `Manager.Activate` directly from `internal/updates`
 with stdout and stderr redirected to `/dev/null`.
 
+> **Changed since:** auto-apply no longer goes back itself. An install whose new version
+> fails its verification goes back through `ToolSnapshot.StepBack` in
+> `internal/install/stepback.go`, which puts the shell files back and then rebuilds the
+> shell caches itself.
+
 `executeCleanupActions` also gets the two-line fix that populates `affectedShells` on the
 skip branch, so a path retained for another version still triggers a rebuild.
 

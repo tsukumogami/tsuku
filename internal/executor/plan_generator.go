@@ -2,6 +2,7 @@ package executor
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"runtime"
 	"strings"
@@ -172,6 +173,11 @@ func (e *Executor) pinnedVersionInfo(ctx context.Context, resolver *version.Reso
 // The plan captures fully-resolved URLs, computed checksums, and all steps
 // needed to reproduce the installation.
 func (e *Executor) GeneratePlan(ctx context.Context, cfg PlanConfig) (*InstallationPlan, error) {
+	// Dependencies come through here too, each with its own executor.
+	if err := e.recipe.RetiredError(); err != nil {
+		return nil, err
+	}
+
 	// Apply defaults
 	targetOS := cfg.OS
 	if targetOS == "" {
@@ -251,14 +257,15 @@ func (e *Executor) GeneratePlan(ctx context.Context, cfg PlanConfig) (*Installat
 		var err error
 		versionInfo, err = e.resolveVersionWith(ctx, resolver)
 		if err != nil {
-			// Fall back to "dev" version for recipes without proper version sources
-			// This matches the behavior in Execute() for backward compatibility
+			if !errors.Is(err, ErrUnversioned) {
+				return nil, fmt.Errorf("version resolution failed: %w", err)
+			}
 			if cfg.OnWarning != nil {
-				cfg.OnWarning("version", fmt.Sprintf("version resolution failed: %v, using 'dev'", err))
+				cfg.OnWarning("version", UnversionedNotice(e.recipe.Metadata.Name))
 			}
 			versionInfo = &version.VersionInfo{
-				Version: "dev",
-				Tag:     "dev",
+				Version: DevVersion,
+				Tag:     DevVersion,
 			}
 		}
 	}

@@ -21,6 +21,7 @@ const (
 func fromCommand(source, step string) *recipe.Recipe {
 	return &recipe.Recipe{
 		Metadata: recipe.MetadataSection{Name: bgTool, Binaries: []string{"bin/" + bgTool}},
+		Version:  bgSource,
 		Steps: []recipe.Step{
 			{Action: "require_command", Params: map[string]any{"command": source}},
 			{Action: "run_command", Params: map[string]any{"command": step}},
@@ -110,7 +111,7 @@ func TestApplyUpdates_SuccessSettlesBoth(t *testing.T) {
 	b.runRecipe(fromCommand("sh", goodStep))
 
 	next := b.nextCommand()
-	b.wantAll("the next command", next, "Background updates applied", bgTool+" -> dev")
+	b.wantAll("the next command", next, "Background updates applied", bgTool+" -> 2.0.0")
 	b.wantNone("the next command", next, stoppedText, failedText)
 	b.wantNone("tsuku notices", b.noticesCommand(), stoppedText, "failure")
 }

@@ -280,11 +280,11 @@ func (i *runInstaller) checkSource(ctx context.Context, recipeName, version stri
 	}
 	installed, ok := state.Installed[recipeName]
 	if !ok {
-		return nil
+		return refuseRetired(recipeName)
 	}
 	ts := &installed
 	if _, err := os.Stat(i.cfg.ToolDir(recipeName, ts.ActiveVersion)); err != nil {
-		return nil // no longer there, so there is nothing to replace
+		return refuseRetired(recipeName) // no longer there, so there is nothing to replace
 	}
 	// The recipe comes from where the tool's recipe came from, for the install
 	// that may follow as well.
@@ -293,6 +293,12 @@ func (i *runInstaller) checkSource(ctx context.Context, recipeName, version stri
 		return nil // the install reports it
 	}
 	loader.CacheRecipe(recipeName, r)
+	if err := noUpdatesFor(recipeName, r); err != nil {
+		if i.canRun(ts, version) == "" {
+			return autoinstall.ErrUseInstalled
+		}
+		return err
+	}
 	// Once the change has been found, a command that can run needs no lookup of
 	// the new source's versions. The background check may have been first.
 	change := toolsource.CompareRecipe(recipeName, ts, r)
@@ -306,6 +312,17 @@ func (i *runInstaller) checkSource(ctx context.Context, recipeName, version stri
 		return i.keepSource(mgr, ts, held, version)
 	}
 	return nil
+}
+
+// refuseRetired returns the refusal when the recipe is retired, so that nobody
+// is asked about an install that can't happen. A recipe that can't be loaded is
+// left to the install, which reports it.
+func refuseRetired(recipeName string) error {
+	r, err := loader.Get(recipeName, recipe.LoaderOptions{})
+	if err != nil {
+		return nil
+	}
+	return r.RetiredError()
 }
 
 // checkDeclared looks at a declared version that is on disk but isn't active.
