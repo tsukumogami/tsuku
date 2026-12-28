@@ -84,13 +84,13 @@ Rollback needs to track what the previous version was, switch symlinks atomicall
 Key assumptions:
 - Garbage collection (Feature 7) will check `PreviousVersion` before removing a version directory.
 - Auto-apply goes through `InstallWithOptions`, so `PreviousVersion` is set consistently for both manual and automatic updates.
-- Clearing `PreviousVersion` on explicit install is acceptable -- explicit installs are intentional user decisions.
+- An explicit install sets `PreviousVersion` like any other version change, so `tsuku rollback` can undo it too.
 
 #### Chosen: PreviousVersion field in ToolState
 
 Add `PreviousVersion string` to `ToolState` in state.json. When `InstallWithOptions` sets a new `ActiveVersion`, it snapshots the old value into `PreviousVersion` (only when `ActiveVersion` is non-empty and differs from the new version). `tsuku rollback <tool>` reads `PreviousVersion`, verifies the directory exists, and calls the existing `Activate()` method to switch symlinks atomically. Rollback doesn't touch `Requested`, so auto-update re-applies on the next cycle.
 
-On explicit `tsuku install <tool>@<version>`, `PreviousVersion` is cleared (the user made a deliberate choice). Empty `PreviousVersion` means "no previous version to roll back to."
+An explicit `tsuku install <tool>@<version>` that changes the active version sets `PreviousVersion` in the same way. Empty `PreviousVersion` means "no previous version to roll back to."
 
 #### Alternatives considered
 
