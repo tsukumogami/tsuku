@@ -1,11 +1,10 @@
 package version
 
 import (
-	"context"
-	"errors"
-	"net"
 	"net/http"
 	"time"
+
+	"github.com/tsukumogami/tsuku/internal/httputil"
 )
 
 // lookupRetryDelay is the pause before a failed request is sent again. A
@@ -36,7 +35,7 @@ func withRetry(client *http.Client) *http.Client {
 
 func (t *retryTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	resp, err := t.next.RoundTrip(req)
-	if req.Method != http.MethodGet || !isPassing(resp, err) {
+	if req.Method != http.MethodGet || !httputil.WorthAnotherTry(resp, err) {
 		return resp, err
 	}
 	select {
@@ -48,13 +47,4 @@ func (t *retryTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 		_ = resp.Body.Close()
 	}
 	return t.next.RoundTrip(req)
-}
-
-// isPassing reports whether the failure is worth another try.
-func isPassing(resp *http.Response, err error) bool {
-	if err != nil {
-		var netErr net.Error
-		return !errors.Is(err, context.Canceled) && errors.As(err, &netErr) && netErr.Timeout()
-	}
-	return resp.StatusCode >= http.StatusInternalServerError
 }

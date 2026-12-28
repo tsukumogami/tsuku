@@ -12,7 +12,7 @@ func TestNewRegistryHTTPClient_HonorsProxyEnvironment(t *testing.T) {
 	t.Setenv("HTTPS_PROXY", "http://proxy.test:3128")
 	t.Setenv("NO_PROXY", "bypass.test")
 
-	tr, ok := NewRegistryHTTPClient().Transport.(*http.Transport)
+	tr, ok := NewRegistryHTTPClient().Transport.(*retryTransport).next.(*http.Transport)
 	if !ok {
 		t.Fatal("registry client transport is not an *http.Transport")
 	}
