@@ -78,9 +78,13 @@ var outdatedCmd = &cobra.Command{
 		var heldTools []*toolsource.Held
 
 		for _, tool := range tools {
+			// A "dev" that isn't active any more has been replaced.
+			if tool.Version == executor.DevVersion && !tool.IsActive {
+				continue
+			}
+
 			// Skip exact-pinned tools (they can't update by definition),
-			// unless the active one is a "dev" that was installed in place of
-			// the version they name.
+			// unless a "dev" was installed in place of the version they name.
 			var requested string
 			if ts, ok := state.Installed[tool.Name]; ok {
 				if vs, vok := ts.Versions[ts.ActiveVersion]; vok {
@@ -88,7 +92,7 @@ var outdatedCmd = &cobra.Command{
 				}
 			}
 			exact := install.PinLevelFromRequested(requested) == install.PinExact
-			if exact && (tool.Version != executor.DevVersion || !tool.IsActive) {
+			if exact && tool.Version != executor.DevVersion {
 				continue
 			}
 

@@ -652,6 +652,13 @@ func installWithDependencies(ctx context.Context, args installArgs, visited map[
 	// replaces the tool directory, so files written by older code are rewritten
 	// by the current code. Nothing else reaches that path -- `--force` only
 	// suppresses security prompts, and `--fresh` only regenerates the plan.
+	//
+	// An active "dev" goes past it as well. It took the place of a version that
+	// couldn't be looked up, so the version found now has to become active,
+	// even when it's still on disk from before.
+	if recorded != nil && recorded.ActiveVersion == executor.DevVersion && planVersion != executor.DevVersion {
+		reinstall = true
+	}
 	if mgr.IsVersionInstalled(toolName, planVersion) && !isHiddenTool(mgr, toolName) && !reinstall {
 		reporter.Status(fmt.Sprintf("%s@%s is already installed", toolName, planVersion))
 		if err := recordInstallRelationship(mgr, toolName, parent, isExplicit); err != nil {

@@ -53,6 +53,37 @@ func (b *bgUpdate) installedAs(version, wish string) {
 	}
 }
 
+// alsoInstalled records version as installed but not active, without a wish.
+func (b *bgUpdate) alsoInstalled(version string) {
+	b.t.Helper()
+	err := install.New(b.cfg).GetState().UpdateTool(bgTool, func(ts *install.ToolState) {
+		ts.Versions[version] = install.VersionState{Binaries: []string{"bin/" + bgTool}}
+	})
+	if err != nil {
+		b.t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(b.cfg.ToolDir(bgTool, version), "bin"), 0o755); err != nil {
+		b.t.Fatal(err)
+	}
+}
+
+type outdatedTool struct{ Name, Current, Latest string }
+
+// outdated returns the updates that `tsuku outdated` lists.
+func (b *bgUpdate) outdated() []outdatedTool {
+	b.t.Helper()
+	if err := outdatedCmd.Flags().Set("json", "true"); err != nil {
+		b.t.Fatal(err)
+	}
+	b.t.Cleanup(func() { _ = outdatedCmd.Flags().Set("json", "false") })
+	got := runCommandOutcome(b.t, func() error { outdatedCmd.Run(outdatedCmd, nil); return nil })
+	var out struct{ Updates []outdatedTool }
+	if err := json.Unmarshal([]byte(got.stdout), &out); err != nil {
+		b.t.Fatalf("%v in:\n%s", err, got.stdout)
+	}
+	return out.Updates
+}
+
 func (b *bgUpdate) wish() string {
 	b.t.Helper()
 	ts, err := install.New(b.cfg).GetState().GetToolState(bgTool)
@@ -93,6 +124,38 @@ func TestUpdate_KeepsTheVersionAskedFor(t *testing.T) {
 			}
 			if got := b.wish(); got != "0.60" {
 				t.Errorf("the version asked for is now %q, want 0.60", got)
+			}
+		})
+	}
+}
+
+// "dev" may have become active while the version it stands for was still
+// installed. The update has to go back to that version.
+func TestUpdate_ReplacesDevBesideTheRealVersion(t *testing.T) {
+	ways := map[string]func(*bgUpdate){
+		"by hand":  func(b *bgUpdate) { b.update(false, bgTool) },
+		"with all": func(b *bgUpdate) { b.update(true) },
+		"in the background": func(b *bgUpdate) {
+			b.pending("0.60", "0.60")
+			b.applyUpdates()
+		},
+	}
+	for name, update := range ways {
+		t.Run(name, func(t *testing.T) {
+			b := newBgUpdate(t)
+			noNetwork(t)
+			b.installedAs("dev", "0.60")
+			b.alsoInstalled("0.60")
+			loader.CacheRecipe(bgTool, bgRecipe(bgSource))
+			update(b)
+			if got := b.active(bgTool); got != "0.60" {
+				t.Errorf("active version = %s, want 0.60", got)
+			}
+			if got := b.wish(); got != "0.60" {
+				t.Errorf("the version asked for is now %q, want 0.60", got)
+			}
+			if got := b.outdated(); len(got) != 0 {
+				t.Errorf("tsuku outdated still lists %+v", got)
 			}
 		})
 	}
@@ -175,22 +238,12 @@ func TestOutdated_DevInPlaceOfAnExactVersion(t *testing.T) {
 			noNetwork(t)
 			b.installedAs(tc.installed, "1.2.3")
 			loader.CacheRecipe(bgTool, bgRecipe(tc.source))
-			if err := outdatedCmd.Flags().Set("json", "true"); err != nil {
-				t.Fatal(err)
+			updates := b.outdated()
+			if listed := len(updates) == 1; listed != tc.listed {
+				t.Fatalf("updates = %+v, want the tool listed: %v", updates, tc.listed)
 			}
-			t.Cleanup(func() { _ = outdatedCmd.Flags().Set("json", "false") })
-			got := runCommandOutcome(t, func() error { outdatedCmd.Run(outdatedCmd, nil); return nil })
-			var out struct {
-				Updates []struct{ Name, Current, Latest string }
-			}
-			if err := json.Unmarshal([]byte(got.stdout), &out); err != nil {
-				t.Fatalf("%v in:\n%s", err, got.stdout)
-			}
-			if listed := len(out.Updates) == 1; listed != tc.listed {
-				t.Fatalf("updates = %+v, want the tool listed: %v", out.Updates, tc.listed)
-			}
-			if tc.listed && (out.Updates[0].Current != "dev" || out.Updates[0].Latest != "1.2.3") {
-				t.Errorf("updates = %+v, want dev -> 1.2.3", out.Updates)
+			if tc.listed && (updates[0].Current != "dev" || updates[0].Latest != "1.2.3") {
+				t.Errorf("updates = %+v, want dev -> 1.2.3", updates)
 			}
 		})
 	}
