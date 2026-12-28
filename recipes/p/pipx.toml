@@ -7,13 +7,13 @@ dependencies = ["python-standalone"]
 supported_libc = ["glibc"]
 
 [version]
-source = "pypi"
+github_repo = "pypa/pipx"
 
 # Bootstrap pipx using tsuku's python-standalone (don't rely on system pip)
 # The Manager will resolve python-standalone's path from tsuku tools
 [[steps]]
 action = "run_command"
-command = "{PYTHON} -m pip install --user pipx"
+command = "{PYTHON} -m pip install --user pipx=={version}"
 
 # Copy pipx from ~/.local/bin to tsuku's managed location
 [[steps]]

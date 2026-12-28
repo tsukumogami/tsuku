@@ -188,3 +188,40 @@ func TestRecipesWithoutAVersionSource(t *testing.T) {
 		t.Errorf("recipes without a version source:\n got %s\nwant %s", s, want)
 	}
 }
+
+// A source tsuku doesn't have fails every lookup, so the recipe can't be
+// installed at all.
+func TestRecipesNameKnownVersionSources(t *testing.T) {
+	known := map[string]string{"cuda-runtime": "https://github.com/tsukumogami/tsuku/issues/2998"}
+	resolver := version.New()
+	// Canceled, so that a known source fails without asking anyone.
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	for _, pattern := range []string{"../../recipes/*/*.toml", "../recipe/recipes/*.toml", "../../testdata/recipes/*.toml"} {
+		files, err := filepath.Glob(pattern)
+		if err != nil || len(files) == 0 {
+			t.Fatalf("no recipes match %s (%v)", pattern, err)
+		}
+		for _, file := range files {
+			r, err := recipe.ParseFile(file)
+			if err != nil {
+				t.Errorf("%s: %v", file, err)
+				continue
+			}
+			provider, err := version.NewProviderFactory().ProviderFromRecipe(resolver, r)
+			if err != nil {
+				continue // TestRecipesWithoutAVersionSource covers these.
+			}
+			custom, ok := provider.(*version.CustomProvider)
+			if !ok {
+				continue
+			}
+			_, err = custom.ResolveLatest(ctx)
+			var failed *version.ResolverError
+			unknown := errors.As(err, &failed) && failed.Type == version.ErrTypeUnknownSource
+			if issue := known[r.Metadata.Name]; unknown != (issue != "") {
+				t.Errorf("%s: unknown version source = %v (%v), known issue %q", file, unknown, err, issue)
+			}
+		}
+	}
+}

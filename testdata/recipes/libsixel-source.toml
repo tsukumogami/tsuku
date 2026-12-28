@@ -7,9 +7,8 @@ name = "libsixel-source"
 description = "SIXEL encoder/decoder library (source build for testing)"
 homepage = "https://github.com/libsixel/libsixel"
 
-[version]
-source = "static"
-value = "1.10.3"
+# There's no version source: the address and the checksum below belong to one
+# release, so tsuku installs this recipe as 'dev'.
 
 [[steps]]
 action = "download_file"
@@ -38,4 +37,4 @@ outputs = ["bin/img2sixel", "bin/sixel2png"]
 [verify]
 command = "img2sixel --version"
 mode = "output"
-reason = "static version source returns 'dev', not the real version string"
+reason = "the recipe has no version source, so there's no version to compare"
