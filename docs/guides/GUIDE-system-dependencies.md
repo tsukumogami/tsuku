@@ -12,8 +12,8 @@ Some tools require system-level packages that tsuku cannot install directly beca
 - Package manager integration (apt, brew, dnf, etc.)
 
 **Examples of system dependencies:**
-- Docker (requires kernel modules, system services)
 - GPU drivers (requires kernel modules)
+- The CUDA toolkit (requires GPU drivers)
 - Network tools that need raw socket access
 - Tools that integrate with system services
 
@@ -91,7 +91,7 @@ Recipes use different action types for different package managers and configurat
 | `pacman_install` | pacman | Arch Linux |
 | `apk_install` | apk | Alpine |
 | `zypper_install` | zypper | openSUSE |
-| `brew_install` | Homebrew | macOS, Linux |
+| `brew_install` | Homebrew | macOS |
 | `brew_cask` | Homebrew Cask | macOS |
 
 ### Repository Configuration
@@ -272,7 +272,7 @@ If a service action fails:
 
 - [Actions and Primitives Guide](GUIDE-actions-and-primitives.md) - Complete list of available actions
 - [Library Dependencies Guide](GUIDE-library-dependencies.md) - How tsuku handles library dependencies
-- [System Dependency Actions Design](DESIGN-system-dependency-actions.md) - Technical design document
+- [System Dependency Actions Design](../designs/current/DESIGN-system-dependency-actions.md) - Technical design document
 
 ## Summary
 
@@ -281,6 +281,6 @@ System dependencies are packages that require your system's package manager. Tsu
 - Detects your platform automatically
 - Shows platform-specific instructions
 - Supports `--target-family` for overriding detection
-- Respects `--quiet` to suppress output
+- Skips the instructions with `--quiet` and goes on with the install
 
 After running the displayed commands, see [Dependencies Already Installed](#dependencies-already-installed).

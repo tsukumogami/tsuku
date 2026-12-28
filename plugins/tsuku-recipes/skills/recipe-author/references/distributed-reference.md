@@ -178,10 +178,11 @@ tsuku update-registry
 
 ### TTL
 
-- Directory listing (which recipes exist): 1 hour default
-- Individual recipe files: 1 hour default
+- Directory listing (which recipes exist): 1 hour
+- Individual recipe files: 1 hour
 - Incomplete listings (from rate-limit fallback): 5 minutes
-- Override with: `TSUKU_RECIPE_CACHE_TTL=30m`
+
+These times are fixed. `TSUKU_RECIPE_CACHE_TTL` doesn't change them.
 
 ### Cache Location
 

@@ -118,7 +118,7 @@ Notifications are suppressed automatically in these contexts:
 | `CI=true` | CI pipelines shouldn't see update noise |
 | Non-TTY stdout | Piped or scripted output stays clean |
 | `--quiet` / `-q` flag | User asked for silence |
-| `TSUKU_NO_UPDATE_CHECK=1` | Explicit opt-out of all update behavior |
+| `TSUKU_NO_UPDATE_CHECK=1` | Explicit opt-out of update checks and notifications |
 
 To force notifications in a suppressed environment (for example, a CI job that should auto-update):
 
@@ -126,7 +126,7 @@ To force notifications in a suppressed environment (for example, a CI job that s
 TSUKU_AUTO_UPDATE=1 tsuku install kubectl
 ```
 
-`TSUKU_AUTO_UPDATE=1` overrides all suppression signals. See [ENVIRONMENT.md](docs/ENVIRONMENT.md) for details.
+`TSUKU_AUTO_UPDATE=1` overrides every condition in the table for notifications, and lets updates install themselves in CI. It doesn't turn update checks back on when `TSUKU_NO_UPDATE_CHECK=1` is set. See [ENVIRONMENT.md](docs/ENVIRONMENT.md) for details.
 
 ### Remove a tool
 
@@ -392,7 +392,7 @@ The output includes a Secrets section showing which keys are configured and whic
 tsuku supports multiple verbosity levels for troubleshooting:
 
 ```bash
-# Quiet mode - errors only
+# Quiet mode - log errors only and hide some normal output
 tsuku install kubectl --quiet
 tsuku install kubectl -q
 
@@ -475,7 +475,7 @@ All dependencies are isolated to `$TSUKU_HOME` - no system modifications require
 
 ### System Dependencies
 
-Some tools require dependencies that tsuku cannot provision - things like Docker, CUDA, or kernel modules that require system-level installation. For these, tsuku provides clear guidance.
+Some tools require dependencies that tsuku cannot provision - things like NVIDIA GPU drivers, the CUDA toolkit, or kernel modules that require system-level installation. For these, tsuku provides clear guidance.
 
 #### Check Dependencies
 
@@ -483,7 +483,7 @@ Before installing a tool, check what dependencies it requires:
 
 ```bash
 # Check dependencies for a tool
-tsuku check-deps docker-compose
+tsuku check-deps cuda-runtime
 ```
 
 The `check-deps` command:
@@ -828,7 +828,7 @@ tsuku install ruff --sandbox --json | jq '.passed'
 tsuku install ruff --sandbox --json | jq -r '.install_output'
 ```
 
-For technical details, see [DESIGN-install-sandbox.md](docs/DESIGN-install-sandbox.md).
+For technical details, see [DESIGN-install-sandbox.md](docs/designs/current/DESIGN-install-sandbox.md).
 
 ### Command suggestions
 
@@ -967,54 +967,33 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for detailed testing guide and best pract
 
 ## Development Environment
 
-### Using Docker (Recommended)
+### Building and Testing
 
-The fastest way to get an isolated development environment:
-
-```bash
-# Install Docker Engine (one-time setup - see DOCKER.md for full instructions)
-# Quick install:
-sudo apt update && sudo apt install ca-certificates curl
-sudo install -m 0755 -d /etc/apt/keyrings
-sudo curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
-sudo chmod a+r /etc/apt/keyrings/docker.asc
-echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu \
-$(. /etc/os-release && echo "$VERSION_CODENAME") stable" | sudo tee /etc/apt/sources.list.d/docker.list > /dev/null
-sudo apt update && sudo apt install docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
-sudo usermod -aG docker $USER
-# Logout and login for group change to take effect
-
-# Start interactive shell in container
-./docker-dev.sh shell
-
-# Inside container: build and test
-go build -o tsuku ./cmd/tsuku
-./test-npm-install.sh
-./tsuku install serve
-
-# Your code changes on the host are instantly visible!
-```
-
-**Benefits:**
-- **No Secure Boot issues** (no kernel modules required)
-- **Fast** - starts in ~2 seconds
-- **Lightweight** - uses minimal RAM and disk
-- **Clean environment** (no npm, Python, or Rust pre-installed)
-- **Perfect for testing** auto-bootstrap features
-
-### Local Development
-
-If you prefer to develop directly on your host:
+You need Go 1.26 or later and `make`. From a clone of the repository:
 
 ```bash
-# Build
-go build -o tsuku ./cmd/tsuku
+# Build a development binary
+make build
 
 # Run tests
 go test ./...
 
-# Test npm integration
-./test-npm-install.sh
+# Keep its data apart from your own tsuku installation
+export TSUKU_HOME="$PWD/.tsuku-dev"
+
+# Put the tools this build installs on PATH, then install one
+eval "$(./tsuku shellenv)"
+./tsuku install gh
 ```
 
-**Note:** Testing auto-bootstrap features locally may install Node.js, Python, or Rust on your system.
+Set `TSUKU_HOME` to an absolute path, as above, before you install anything. Without it, the binary from `make build` uses the relative path `.tsuku-dev`, and links to the tools it installs break.
+
+### Testing in a Container
+
+To try an install in a clean environment, add `--sandbox` in the same shell. It needs Docker or Podman:
+
+```bash
+./tsuku install gh --sandbox
+```
+
+See [Sandbox Testing](#sandbox-testing) for the options.
