@@ -9,11 +9,15 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/tsukumogami/tsuku/internal/config"
+	"github.com/tsukumogami/tsuku/internal/executor"
 	"github.com/tsukumogami/tsuku/internal/install"
 	"github.com/tsukumogami/tsuku/internal/installevents"
 	"github.com/tsukumogami/tsuku/internal/progress"
+	"github.com/tsukumogami/tsuku/internal/recipe"
 	"github.com/tsukumogami/tsuku/internal/telemetry"
 	"github.com/tsukumogami/tsuku/internal/toolsource"
+	"github.com/tsukumogami/tsuku/internal/updates"
+	"github.com/tsukumogami/tsuku/internal/version"
 )
 
 var (
@@ -96,17 +100,10 @@ Examples:
 			loader.CacheRecipe(toolName, r)
 		}
 
-		if updateDryRun {
-			if held := heldUpdate(globalCtx, toolName, state, r); held != nil {
-				logHeld(printStderrf, held)
-				exitWithCode(ExitSourceChanged)
-			}
-			printInfof("Checking updates for %s...\n", toolName)
-			if err := runDryRun(toolName, ""); err != nil {
-				printError(err)
-				exitWithCode(ExitInstallFailed)
-			}
-			return
+		if err := noUpdatesFor(toolName, r); err != nil {
+			printError(err)
+			fmt.Fprintf(os.Stderr, "Version %s stays installed. To remove it, run: tsuku remove %s\n", previousVersion, toolName)
+			exitWithCode(ExitInstallFailed)
 		}
 
 		// Read the Requested field to respect install-time version constraint.
@@ -121,6 +118,19 @@ Examples:
 			}
 		}
 
+		if updateDryRun {
+			if held := heldUpdate(globalCtx, toolName, state, r); held != nil {
+				logHeld(printStderrf, held)
+				exitWithCode(ExitSourceChanged)
+			}
+			printInfof("Checking updates for %s...\n", toolName)
+			if err := runDryRun(toolName, reqVersion); err != nil {
+				printError(err)
+				exitWithCode(ExitInstallFailed)
+			}
+			return
+		}
+
 		// Create a reporter here so that both the install progress and the
 		// outcome line share the same stream (stderr). This lets the TTY
 		// spinner be replaced in-place by the permanent outcome line via
@@ -128,13 +138,16 @@ Examples:
 		// the outcome appearing on a separate stdout line. See #2280/#2359.
 		reporter := progress.NewTTYReporter(os.Stderr)
 
+		var inactive string // the version asked for, if it is installed but not active
 		newVersion, err := updateInstalledTool(mgr, toolName, reporter.Warn, func() error {
 			return runInstallWithReporter(installevents.WithSource(globalCtx, installevents.SourceManual), installArgs{
-				Tool:            toolName,
-				ReqVersion:      reqVersion,
-				IsExplicit:      true,
-				TelemetryClient: telemetryClient,
-				Reporter:        reporter,
+				Tool:              toolName,
+				ReqVersion:        reqVersion,
+				VersionConstraint: reqVersion, // stays recorded for the new version
+				IsExplicit:        true,
+				TelemetryClient:   telemetryClient,
+				Reporter:          reporter,
+				Inactive:          &inactive,
 			})
 		})
 		var held *toolsource.Held
@@ -144,17 +157,18 @@ Examples:
 			exitWithCode(ExitSourceChanged)
 		}
 		if err != nil {
+			reporter.Log("failed to update %s: %v", toolName, err)
 			reporter.Stop()
-			// UpdateFailed event was already published from Manager.Install
-			// via the bus; the telemetry subscriber emitted the
-			// UpdateOutcomeFailure event. No direct telemetry call needed.
+			// If the new version was installed or failed to be, the install
+			// published UpdateFailed. An earlier failure, such as a recipe that
+			// can't be loaded, publishes nothing.
 			exitWithCode(ExitInstallFailed)
 		}
 
 		// Emit the no-op outcome via the reporter so the TTY spinner is
 		// replaced in-place. The update outcome (new version) is already
 		// handled by the install reporter's "✅ <name>@<version>" line.
-		if msg := updateOutcomeMessage(toolName, previousVersion, newVersion); msg != "" && !quietFlag {
+		if msg := updateOutcomeMessage(toolName, previousVersion, newVersion); msg != "" && inactive == "" && !quietFlag {
 			reporter.Log("%s", msg)
 		}
 		reporter.Stop()
@@ -170,6 +184,18 @@ Examples:
 			telemetryClient.Send(event)
 		}
 	},
+}
+
+// noUpdatesFor returns an updates.NoUpdatesError when recipe r has no update to offer
+// for the installed tool. r may be nil, for a recipe that couldn't be loaded.
+func noUpdatesFor(tool string, r *recipe.Recipe) error {
+	if r == nil {
+		return nil
+	}
+	if why := updates.NoMoreUpdates(r); why != "" {
+		return &updates.NoUpdatesError{Tool: tool, Why: why}
+	}
+	return nil
 }
 
 // updateOutcomeMessage returns the user-facing summary line for an
@@ -330,16 +356,27 @@ func runUpdateAll(cmd *cobra.Command) {
 			}
 		}
 
-		// Skip exact-pinned tools
-		if install.PinLevelFromRequested(requested) == install.PinExact {
+		// Skip exact-pinned tools, unless "dev" was installed in place of the
+		// version they name.
+		exact := install.PinLevelFromRequested(requested) == install.PinExact
+		if exact && tool.Version != executor.DevVersion {
 			skipped++
 			continue
 		}
 
 		// Load recipe from correct source
 		r, loadErr := loadRecipeForTool(context.Background(), tool.Name, state, cfg)
+		if exact && loadErr == nil && !version.HasVersionSource(r) {
+			skipped++
+			continue
+		}
 		if loadErr == nil && r != nil {
 			loader.CacheRecipe(tool.Name, r)
+		}
+		if err := noUpdatesFor(tool.Name, r); err != nil {
+			printStderrf("%v", err)
+			upToDate++
+			continue
 		}
 
 		if updateDryRun {
@@ -348,7 +385,7 @@ func runUpdateAll(cmd *cobra.Command) {
 				logHeld(printStderrf, held)
 				continue
 			}
-			if err := runDryRun(tool.Name, ""); err != nil {
+			if err := runDryRun(tool.Name, requested); err != nil {
 				printError(err)
 				failed++
 			}
@@ -361,13 +398,16 @@ func runUpdateAll(cmd *cobra.Command) {
 		// outcome line, consistent with the single-tool path.
 		toolReporter := progress.NewTTYReporter(os.Stderr)
 
+		var inactive string // the version asked for, if it is installed but not active
 		newVersion, err := updateInstalledTool(mgr, tool.Name, toolReporter.Warn, func() error {
 			return runInstallWithReporter(installevents.WithSource(globalCtx, installevents.SourceManual), installArgs{
-				Tool:            tool.Name,
-				ReqVersion:      requested,
-				IsExplicit:      true,
-				TelemetryClient: telemetryClient,
-				Reporter:        toolReporter,
+				Tool:              tool.Name,
+				ReqVersion:        requested,
+				VersionConstraint: requested, // stays recorded for the new version
+				IsExplicit:        true,
+				TelemetryClient:   telemetryClient,
+				Reporter:          toolReporter,
+				Inactive:          &inactive,
 			})
 		})
 		// A tool whose source changed waits for its owner. The others go on.
@@ -381,8 +421,7 @@ func runUpdateAll(cmd *cobra.Command) {
 		if err != nil {
 			toolReporter.Log("failed to update %s: %v", tool.Name, err)
 			toolReporter.Stop()
-			// UpdateFailed was published from Manager.Install; the
-			// telemetry subscriber emitted the outcome event.
+			// Which failures the install published: see the single update above.
 			failed++
 			continue
 		}
@@ -404,7 +443,7 @@ func runUpdateAll(cmd *cobra.Command) {
 		// replaced in-place. Real updates already get a permanent
 		// "✅ <name>@<version>" line from the install reporter (#2280).
 		if newVersion == previousVersion {
-			if !quietFlag {
+			if inactive == "" && !quietFlag {
 				toolReporter.Log("%s is already at the latest version (%s).", tool.Name, newVersion)
 			}
 			upToDate++

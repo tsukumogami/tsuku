@@ -68,8 +68,36 @@ unsupported_platforms = ["linux/arm64"]        # exceptions
 unsupported_reason = "No arm64 Linux binaries available upstream"
 ```
 
-These fields are advisory. tsuku uses them to skip recipes during search/install
-on unsupported platforms and to power `--check-libc-coverage` validation.
+On a platform these fields exclude, `tsuku install`, `tsuku update` and `tsuku run`
+print a warning and go on. With `--dry-run`, install and update refuse the tool.
+`tsuku eval` refuses an excluded OS or architecture, but doesn't check the libc. As a
+runtime dependency of another tool the recipe is skipped, and as an ordinary
+dependency it's installed without a warning. `supported_libc` also
+feeds `--check-libc-coverage` validation.
+
+### Retiring a recipe
+
+When a tool can't be installed anymore, keep its recipe and let it say why:
+
+```toml
+[metadata]
+supported_os = []
+unsupported_reason = "The project ended in March 2026; use newtool instead."
+```
+
+A recipe that leaves out every OS and architecture and gives a reason is refused, not
+just warned about. `tsuku install` (with a version, `--dry-run` or `--sandbox` too),
+`tsuku update`, `tsuku run` and `tsuku eval` stop and print the reason, and so does the
+install of a tool that depends on it. That tool can't be updated either, even where the
+retired one is installed. `tsuku info` shows the reason. A version that's
+already installed keeps working. The steps can stay as they were. Without a reason,
+`tsuku validate` rejects such a recipe.
+
+In the reason, say since when, and what to use instead if there's a clear successor.
+Check first that no other recipe depends on the retired one. Only OS and architecture
+count here: `supported_libc` and entries such as `linux/amd64/musl` never retire a
+recipe. tsuku versions that don't know this rule refuse the recipe as invalid, without
+the reason.
 
 ---
 

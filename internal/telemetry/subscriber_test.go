@@ -159,6 +159,18 @@ func TestSubscriber_UpdateFailedNoRecovery(t *testing.T) {
 	}
 }
 
+// A failed reinstall of the active version went back to nothing.
+func TestSubscriber_FailedReinstallIsNoRollback(t *testing.T) {
+	rec := &recordingSender{}
+	subscriberFromSender(rec).Handle(installevents.UpdateFailed{
+		Tool: "niwa", AttemptedVersion: "0.11.0", FromVersion: "0.11.0", ActiveAfter: "0.11.0",
+		Err: errors.New("verification failed"), Source: installevents.SourceManual,
+	})
+	if len(rec.events) != 1 || rec.events[0].Action != "update_outcome_failure" {
+		t.Errorf("events = %+v, want only the failure", rec.events)
+	}
+}
+
 // Source -> trigger string mapping.
 func TestSubscriber_TriggerStringMapping(t *testing.T) {
 	cases := []struct {

@@ -1,7 +1,9 @@
 package main
 
 import (
+	"context"
 	"errors"
+	"fmt"
 	"os"
 
 	"github.com/spf13/cobra"
@@ -48,7 +50,7 @@ var applyUpdatesCmd = &cobra.Command{
 		installFn, flushNotices := autoApplyInstaller(
 			mgr,
 			notices.NoticesDir(cfg.HomeDir),
-			func(args installArgs) error {
+			stopWhenCanceled(ctx, func(args installArgs) error {
 				// As in 'tsuku update': the recipe comes from the source the
 				// tool was installed from, not from the first one that has
 				// the name.
@@ -58,9 +60,12 @@ var applyUpdatesCmd = &cobra.Command{
 				}
 				if r, err := loadRecipeForTool(ctx, args.Tool, state, cfg); err == nil && r != nil {
 					loader.CacheRecipe(args.Tool, r)
+					if err := noUpdatesFor(args.Tool, r); err != nil {
+						return err
+					}
 				}
 				return runInstallWithReporter(ctx, args)
-			},
+			}),
 		)
 
 		// The installs above get no telemetry client either: background
@@ -70,6 +75,30 @@ var applyUpdatesCmd = &cobra.Command{
 
 		return nil
 	},
+}
+
+// stopWhenCanceled makes runInstall return updates.ErrCanceled once ctx is
+// canceled, without starting another installation. The context decides, not the
+// error: a step that the cancellation killed only says "signal: killed". An
+// installation that succeeded all the same stays a success. And one that
+// couldn't go back to the old version stays a failure: the new version is active
+// without having passed its verification, so the next run has nothing to update,
+// and nobody would be told.
+func stopWhenCanceled(ctx context.Context, runInstall func(installArgs) error) func(installArgs) error {
+	return func(args installArgs) error {
+		if ctx.Err() != nil {
+			return updates.ErrCanceled
+		}
+		err := runInstall(args)
+		var failed *failedVerification
+		if errors.As(err, &failed) && failed.stepBackErr != nil {
+			return err
+		}
+		if err != nil && ctx.Err() != nil {
+			return fmt.Errorf("%w: %w", updates.ErrCanceled, err)
+		}
+		return err
+	}
 }
 
 // autoApplyInstaller builds the install callback the background apply path hands
@@ -110,9 +139,10 @@ func autoApplyInstaller(
 		})
 		// Nothing was installed for a tool whose source changed, and
 		// MaybeAutoApply writes the notice about that. A warning collected on
-		// the way there would end up in the notice of an earlier failure.
+		// the way there would end up in the notice of an earlier failure. The
+		// same goes for a canceled run, which leaves no notice at all.
 		var held *toolsource.Held
-		if !errors.As(err, &held) {
+		if !errors.As(err, &held) && !errors.Is(err, updates.ErrCanceled) {
 			reporters = append(reporters, reporter)
 		}
 		return err

@@ -3135,3 +3135,29 @@ func TestGeneratePlan_MarksThePlanComplete(t *testing.T) {
 			decoded.StorageVersion, install.PlanStorageVersion)
 	}
 }
+
+// A plan installs its dependencies too, so a retired one ends it.
+func TestGeneratePlan_RetiredDependency(t *testing.T) {
+	const reason = "Its project ended in March."
+	step := recipe.Step{Action: "run_command", Params: map[string]interface{}{"command": "true"}}
+	retired := &recipe.Recipe{
+		Metadata: recipe.MetadataSection{Name: "oldlib", SupportedOS: []string{}, UnsupportedReason: reason},
+		Steps:    []recipe.Step{step},
+	}
+	exec, err := New(&recipe.Recipe{
+		Metadata: recipe.MetadataSection{Name: "parenttool", Dependencies: []string{"oldlib"}},
+		Steps:    []recipe.Step{step},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer exec.Cleanup()
+
+	_, err = exec.GeneratePlan(context.Background(), PlanConfig{
+		OS: "linux", Arch: "amd64", LinuxFamily: "debian",
+		RecipeLoader: &mockRecipeLoader{recipes: map[string]*recipe.Recipe{"oldlib": retired}},
+	})
+	if err == nil || !strings.Contains(err.Error(), "oldlib") || !strings.Contains(err.Error(), reason) {
+		t.Errorf("GeneratePlan() = %v, want the reason of the retired dependency", err)
+	}
+}

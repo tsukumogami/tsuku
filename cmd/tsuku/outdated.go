@@ -8,6 +8,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/tsukumogami/tsuku/internal/config"
+	"github.com/tsukumogami/tsuku/internal/executor"
 	"github.com/tsukumogami/tsuku/internal/install"
 	"github.com/tsukumogami/tsuku/internal/recipe"
 	"github.com/tsukumogami/tsuku/internal/toolsource"
@@ -15,10 +16,25 @@ import (
 	"github.com/tsukumogami/tsuku/internal/version"
 )
 
+// newVersionResolver is a variable so that tests can point it at a local
+// stand-in for the package registries.
+var newVersionResolver = func() *version.Resolver { return version.New() }
+
+// uncheckedTool is an installed tool for which 'tsuku outdated' couldn't find
+// out whether a newer version exists.
+type uncheckedTool struct {
+	Name   string `json:"name"`
+	Reason string `json:"reason"`
+}
+
 var outdatedCmd = &cobra.Command{
 	Use:   "outdated",
 	Short: "Check for outdated tools",
-	Long:  `Check for newer versions of installed tools.`,
+	Long: `Check for newer versions of installed tools.
+
+Tools that couldn't be checked are named on stderr with the reason, and with
+--json in "unchecked" too. The exit code stays 0. Tools pinned to an exact
+version are left out.`,
 	Run: func(cmd *cobra.Command, args []string) {
 		jsonOutput, _ := cmd.Flags().GetBool("json")
 
@@ -57,7 +73,7 @@ var outdatedCmd = &cobra.Command{
 		if !jsonOutput {
 			printInfo("Checking for updates...")
 		}
-		res := version.New()
+		res := newVersionResolver()
 		factory := version.NewProviderFactory()
 		ctx := context.Background()
 
@@ -76,21 +92,45 @@ var outdatedCmd = &cobra.Command{
 		var toolUpdates []updateInfo
 		var heldTools []*toolsource.Held
 
+		// A tool is listed once per installed version, and reported once. List
+		// sorts by name, so the versions of a tool follow each other.
+		var unchecked []uncheckedTool
+		couldNotCheck := func(name string, err error) {
+			if n := len(unchecked); n == 0 || unchecked[n-1].Name != name {
+				unchecked = append(unchecked, uncheckedTool{Name: name, Reason: err.Error()})
+			}
+		}
+
 		for _, tool := range tools {
-			// Skip exact-pinned tools (they can't update by definition)
+			// A "dev" that isn't active any more has been replaced.
+			if tool.Version == executor.DevVersion && !tool.IsActive {
+				continue
+			}
+
+			// Skip exact-pinned tools (they can't update by definition),
+			// unless a "dev" was installed in place of the version they name.
 			var requested string
 			if ts, ok := state.Installed[tool.Name]; ok {
 				if vs, vok := ts.Versions[ts.ActiveVersion]; vok {
 					requested = vs.Requested
 				}
 			}
-			if install.PinLevelFromRequested(requested) == install.PinExact {
+			exact := install.PinLevelFromRequested(requested) == install.PinExact
+			if exact && tool.Version != executor.DevVersion {
 				continue
 			}
 
 			// Load recipe using source-directed loading
 			r, err := loadRecipeForTool(ctx, tool.Name, state, cfg)
 			if err != nil {
+				couldNotCheck(tool.Name, err)
+				continue
+			}
+
+			if err := noUpdatesFor(tool.Name, r); err != nil {
+				if !jsonOutput && tool.IsActive {
+					printInfof("%v\n", err)
+				}
 				continue
 			}
 
@@ -107,6 +147,7 @@ var outdatedCmd = &cobra.Command{
 			// Create provider via ProviderFactory (covers all provider types)
 			provider, err := factory.ProviderFromRecipe(res, r)
 			if err != nil {
+				couldNotCheck(tool.Name, err)
 				continue
 			}
 
@@ -116,6 +157,7 @@ var outdatedCmd = &cobra.Command{
 			}
 			latest, err := version.ResolveWithinBoundary(ctx, provider, requested)
 			if err != nil {
+				couldNotCheck(tool.Name, err)
 				continue
 			}
 
@@ -123,7 +165,9 @@ var outdatedCmd = &cobra.Command{
 			var overallVersion string
 			if requested != "" {
 				overall, err := provider.ResolveLatest(ctx)
-				if err == nil && overall.Version != latest.Version {
+				if err != nil {
+					couldNotCheck(tool.Name, fmt.Errorf("latest version regardless of the pin to %s: %w", requested, err))
+				} else if overall.Version != latest.Version {
 					overallVersion = overall.Version
 				}
 			}
@@ -158,8 +202,9 @@ var outdatedCmd = &cobra.Command{
 		// JSON output mode
 		if jsonOutput {
 			type outdatedOutput struct {
-				Updates []updateInfo `json:"updates"`
-				Self    *updateInfo  `json:"self,omitempty"`
+				Updates   []updateInfo    `json:"updates"`
+				Unchecked []uncheckedTool `json:"unchecked,omitempty"`
+				Self      *updateInfo     `json:"self,omitempty"`
 			}
 			for _, h := range heldTools {
 				info := updateInfo{Name: h.Tool, Current: h.Installed, Latest: h.Offered, HeldBack: true}
@@ -168,17 +213,25 @@ var outdatedCmd = &cobra.Command{
 				}
 				toolUpdates = append(toolUpdates, info)
 			}
-			output := outdatedOutput{Updates: toolUpdates, Self: selfUpdate}
+			output := outdatedOutput{Updates: toolUpdates, Unchecked: unchecked, Self: selfUpdate}
 			if output.Updates == nil {
 				output.Updates = []updateInfo{}
 			}
 			printJSON(output)
+			printUnchecked(unchecked)
 			return
 		}
 
+		// Last, so that the table doesn't push it off the screen.
+		defer printUnchecked(unchecked)
+
 		printInfo()
 		if len(toolUpdates) == 0 && len(heldTools) == 0 && selfUpdate == nil {
-			printInfo("All tools are up to date!")
+			if len(unchecked) == 0 {
+				printInfo("All tools are up to date!")
+			} else {
+				printInfo("No updates found, but not every tool could be checked.")
+			}
 			return
 		}
 
@@ -221,6 +274,18 @@ var outdatedCmd = &cobra.Command{
 			fmt.Fprintf(os.Stderr, "  Run 'tsuku self-update' to update, or it will auto-update in the background.\n")
 		}
 	},
+}
+
+// printUnchecked names the tools that couldn't be checked on stderr, one per
+// line with the reason.
+func printUnchecked(unchecked []uncheckedTool) {
+	if len(unchecked) == 0 {
+		return
+	}
+	fmt.Fprintln(os.Stderr, "Couldn't check for updates:")
+	for _, u := range unchecked {
+		fmt.Fprintf(os.Stderr, "  %s: %s\n", u.Name, strings.ReplaceAll(u.Reason, "\n", "\n    "))
+	}
 }
 
 // loadRecipeForTool loads a recipe using source-directed loading when the tool

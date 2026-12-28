@@ -205,8 +205,8 @@ func main() {
 	// Handle signals in a goroutine
 	go func() {
 		sig := <-sigChan
-		fmt.Fprintf(os.Stderr, "\nReceived %s, canceling operation...\n", sig)
 		globalCancel()
+		fmt.Fprintf(os.Stderr, "\nReceived %s, canceling operation...\n", sig)
 
 		// Wait for second signal to force exit
 		<-sigChan

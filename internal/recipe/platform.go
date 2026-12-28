@@ -20,18 +20,30 @@ type UnsupportedPlatformError struct {
 	SupportedLibc        []string
 	UnsupportedPlatforms []string
 	UnsupportedReason    string
+
+	// Retired says that the recipe can't be installed anywhere. See
+	// Recipe.Retired.
+	Retired bool
+}
+
+// Platform names the current platform. On Linux the name includes the libc,
+// as in "linux/amd64 (glibc)".
+func (e *UnsupportedPlatformError) Platform() string {
+	if e.CurrentOS == "linux" && e.CurrentLibc != "" {
+		return fmt.Sprintf("%s/%s (%s)", e.CurrentOS, e.CurrentArch, e.CurrentLibc)
+	}
+	return fmt.Sprintf("%s/%s", e.CurrentOS, e.CurrentArch)
 }
 
 func (e *UnsupportedPlatformError) Error() string {
+	if e.Retired {
+		return fmt.Sprintf("recipe '%s' can't be installed anymore: %s", e.RecipeName, e.UnsupportedReason)
+	}
+
 	var msg strings.Builder
 
-	// Include libc in platform identifier for Linux
-	platformID := fmt.Sprintf("%s/%s", e.CurrentOS, e.CurrentArch)
-	if e.CurrentOS == "linux" && e.CurrentLibc != "" {
-		platformID = fmt.Sprintf("%s/%s (%s)", e.CurrentOS, e.CurrentArch, e.CurrentLibc)
-	}
 	fmt.Fprintf(&msg, "recipe '%s' is not available for %s\n\n",
-		e.RecipeName, platformID)
+		e.RecipeName, e.Platform())
 
 	// Determine if we have constraints to show
 	hasAllowlist := len(e.SupportedOS) > 0 || len(e.SupportedArch) > 0 || len(e.SupportedLibc) > 0
@@ -177,22 +189,46 @@ func (r *Recipe) SupportsPlatformRuntime() bool {
 	return r.SupportsPlatformWithLibc(runtime.GOOS, runtime.GOARCH, libc)
 }
 
+// Retired reports whether the recipe is kept only to say why its tool can't be
+// installed anymore: it leaves out every platform and gives a reason. Such a
+// recipe is refused. One that leaves out only some platforms isn't, since its
+// limits may be out of date.
+func (r *Recipe) Retired() bool {
+	return r.Metadata.UnsupportedReason != "" && len(r.GetSupportedPlatforms()) == 0
+}
+
+// RetiredError returns the refusal of a retired recipe, and nil for any other
+// recipe.
+func (r *Recipe) RetiredError() error {
+	if !r.Retired() {
+		return nil
+	}
+	return r.NewUnsupportedPlatformError()
+}
+
 // NewUnsupportedPlatformError creates an UnsupportedPlatformError for the current platform
 func (r *Recipe) NewUnsupportedPlatformError() *UnsupportedPlatformError {
 	libc := ""
 	if runtime.GOOS == "linux" {
 		libc = platform.DetectLibc()
 	}
+	return r.NewUnsupportedPlatformErrorFor(runtime.GOOS, runtime.GOARCH, libc)
+}
+
+// NewUnsupportedPlatformErrorFor creates an UnsupportedPlatformError for the
+// given platform. The libc may be empty.
+func (r *Recipe) NewUnsupportedPlatformErrorFor(targetOS, targetArch, libc string) *UnsupportedPlatformError {
 	return &UnsupportedPlatformError{
 		RecipeName:           r.Metadata.Name,
-		CurrentOS:            runtime.GOOS,
-		CurrentArch:          runtime.GOARCH,
+		CurrentOS:            targetOS,
+		CurrentArch:          targetArch,
 		CurrentLibc:          libc,
 		SupportedOS:          r.Metadata.SupportedOS,
 		SupportedArch:        r.Metadata.SupportedArch,
 		SupportedLibc:        r.Metadata.SupportedLibc,
 		UnsupportedPlatforms: r.Metadata.UnsupportedPlatforms,
 		UnsupportedReason:    r.Metadata.UnsupportedReason,
+		Retired:              r.Retired(),
 	}
 }
 
@@ -212,7 +248,8 @@ func (w *PlatformConstraintWarning) Error() string {
 //   - unsupported_platforms contains entry not in (supported_os × supported_arch)
 //
 // Errors:
-//   - Result set of supported platforms is empty (all platforms excluded)
+//   - Result set of supported platforms is empty (all platforms excluded) and
+//     the recipe gives no unsupported_reason; with one it is retired
 //   - supported_libc contains invalid values (must be "glibc" or "musl")
 func (r *Recipe) ValidatePlatformConstraints() (warnings []PlatformConstraintWarning, err error) {
 	// Validate libc constraint values
@@ -280,10 +317,10 @@ func (r *Recipe) ValidatePlatformConstraints() (warnings []PlatformConstraintWar
 		}
 	}
 
-	// Check for empty result set (error)
-	if len(allowedPlatforms) == 0 {
+	// Check for empty result set (error, unless the recipe is retired)
+	if len(allowedPlatforms) == 0 && !r.Retired() {
 		return warnings, fmt.Errorf(
-			"platform constraints result in no supported platforms (all platforms excluded)",
+			"platform constraints result in no supported platforms (all platforms excluded); to retire the recipe, give an unsupported_reason",
 		)
 	}
 
@@ -321,6 +358,10 @@ func (r *Recipe) GetSupportedPlatforms() []string {
 // FormatPlatformConstraints returns a human-readable string describing the platform constraints.
 // Used for displaying constraints in commands like `tsuku info`.
 func (r *Recipe) FormatPlatformConstraints() string {
+	if r.Retired() {
+		return fmt.Sprintf("none | Reason: %s", r.Metadata.UnsupportedReason)
+	}
+
 	hasConstraints := len(r.Metadata.SupportedOS) > 0 ||
 		len(r.Metadata.SupportedArch) > 0 ||
 		len(r.Metadata.SupportedLibc) > 0 ||
@@ -384,6 +425,11 @@ func (e *StepValidationError) Error() string {
 //
 // Returns a slice of errors for any inconsistencies found.
 func (r *Recipe) ValidateStepsAgainstPlatforms() []error {
+	// The steps of a retired recipe never run, so they may stay as they were.
+	if r.Retired() {
+		return nil
+	}
+
 	var errors []error
 
 	// Get final supported platforms and extract unique OS/arch sets

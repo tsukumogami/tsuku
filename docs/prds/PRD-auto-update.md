@@ -82,6 +82,8 @@ In all cases, the check is non-blocking: the entry point stats the cache file, s
 
 **R9: Rollback.** `tsuku rollback <tool>` switches to the immediately preceding active version (one step back) without re-downloading if the version directory is still on disk. Rollback history is one level deep; further rollback requires `tsuku install tool@version`. Rollback doesn't change the `Requested` field, so auto-update may re-apply the update on the next cycle. This is intentional: rollback is a temporary fix for a broken release, not a permanent pin change.
 
+> **Changed since:** the version rolled back from stays installed, and auto-update doesn't switch to an installed version. So it doesn't apply the same update again, only a newer one that fits the pin. The message of `tsuku rollback` says so.
+
 **R10: Automatic rollback on failure.** If an auto-update fails at any point (download, extraction, verification, symlink creation), the previous version remains active. No user intervention is needed. The failure is reported via the notification system.
 
 **R11: Deferred failure reporting.** Failed auto-updates write a notice to `$TSUKU_HOME/notices/`. The notice is displayed on the next tsuku command invocation (stderr, once). Failures with fewer than 3 consecutive occurrences for the same tool are considered transient and suppressed. At 3+ consecutive failures, or on immediately actionable errors (checksum mismatch, disk full, recipe incompatibility), a notice is produced.
@@ -223,7 +225,7 @@ In all cases, the check is non-blocking: the entry point stats the cache file, s
 
 **D6: Rollback moves to Phase 1 alongside auto-apply.** Since auto-apply is the default, users need a fast revert path from day one. Without rollback, a broken auto-update would require `tsuku install tool@previous-version` (which works but requires knowing the previous version). The multi-version directory model makes rollback cheap. Alternative: keep rollback in Phase 2 and rely on explicit install for reversion. Rejected because auto-apply without rollback is too risky for the default behavior.
 
-**D7: Rollback is temporary, explicit install is permanent.** `tsuku rollback` switches back but doesn't change `Requested`, so auto-update will retry. `tsuku install tool@version` changes `Requested`, creating a permanent pin. This distinction lets users handle "broken release" (rollback, wait for fix) and "I need this exact version" (explicit install) differently.
+**D7: Rollback is temporary, explicit install is permanent.** `tsuku rollback` switches back but doesn't change `Requested`, so auto-update goes on with the next newer version that fits (it doesn't switch to the one rolled back from, which stays installed). `tsuku install tool@version` changes `Requested`, creating a permanent pin. This distinction lets users handle "broken release" (rollback, wait for fix) and "I need this exact version" (explicit install) differently.
 
 ## Phasing
 
