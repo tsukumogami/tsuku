@@ -55,7 +55,9 @@ cleanup() {
         # for an authorization prompt, which hangs a CI runner.
         sudo -n security delete-certificate -c "$CERT_CN" /Library/Keychains/System.keychain </dev/null >/dev/null 2>&1 || true
     fi
-    rm -rf "$WORK"
+    # A failed clean-up is reported but never decides the result: under set -e a failing
+    # command in an EXIT trap would replace the exit status of the test itself.
+    rm -rf -- "$WORK" || echo "WARNING: could not remove temporary folder $WORK" >&2
 }
 trap cleanup EXIT
 
