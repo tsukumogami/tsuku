@@ -301,21 +301,24 @@ if [[ -n "$GRAPH_LINE" ]]; then
     fi
 fi
 
-# empty_labels - Print stdin with the text of quoted node labels taken out, so that an arrow in
+# BARE_CONTENT is the diagram with the text of quoted node labels taken out, so that an arrow in
 # one isn't read as an edge. Only quotes directly inside their own brackets count, with no such
 # bracket in the text: in I1["one] --> I2[two"] the arrow stays. An arrow in any other label
 # stays too, since where such a label ends can't be told from an edge: MM03 and MM04 refuse it.
-# The last part of the pattern steps over every other quoted text and keeps it (\1), so that a
-# bracket at the end of one can't pair with a bracket at the start of the next.
-empty_labels() {
-    sed -E 's/\["[^]["]*"\]|\("[^()"]*"\)|\{"[^{}"]*"\}|("[^"]*")/""\1/g'
-}
+# The last group in the pattern steps over every other quoted text and every label without quotes
+# and keeps it (\1), so that a bracket or quote in one can't pair with one in the next.
+# With an odd number of quotes on any line, a label may run over the line's end or a quote has no
+# pair. Which quotes belong together is unsure then, so the whole diagram stays as it is.
+BARE_CONTENT=$MERMAID_CONTENT
+if ! grep -qvE '^[^"]*("[^"]*"[^"]*)*$' <<< "$MERMAID_CONTENT"; then
+    BARE_CONTENT=$(sed -E 's#\["[^]["]*"\]|\("[^()"]*"\)|\{"[^{}"]*"\}|("[^"]*"|\[[^][(){}"/\][^]]*\]|\([^][(){}"/\][^)]*\)|\{[^][(){}"/\][^}]*\})#""\1#g' <<< "$MERMAID_CONTENT")
+fi
 
 # MM03: Check for edges inside subgraph blocks
 # Track subgraph depth and detect edges (-->, ---)
 IN_SUBGRAPH=0
 LINE_NUM=0
-while IFS= read -r line; do
+while IFS= read -r line && IFS= read -r BARE_LINE <&3; do
     LINE_NUM=$((LINE_NUM + 1))
     # Skip empty lines and comments
     [[ -z "$line" || "$line" =~ ^[[:space:]]*%% ]] && continue
@@ -330,7 +333,6 @@ while IFS= read -r line; do
 
     # Check for edge while inside subgraph
     if [[ $IN_SUBGRAPH -gt 0 ]]; then
-        BARE_LINE=$(empty_labels <<< "$line")
         if grep -qE -- '-->|---' <<< "$BARE_LINE"; then
             # Extract the edge for error message
             EDGE=$(echo "$BARE_LINE" | grep -oE -- '[A-Za-z0-9_]+\s*(-->|---)\s*[A-Za-z0-9_]+' | head -1 || true)
@@ -340,7 +342,7 @@ while IFS= read -r line; do
             FAILED=1
         fi
     fi
-done <<< "$MERMAID_CONTENT"
+done <<< "$MERMAID_CONTENT" 3<<< "$BARE_CONTENT"
 
 # MM04: Check class definitions come after all edges
 # Find line numbers of last edge and first class/classDef
@@ -357,7 +359,7 @@ while IFS= read -r line; do
             FIRST_CLASS_LINE=$LINE_NUM
         fi
     fi
-done <<< "$(empty_labels <<< "$MERMAID_CONTENT")"
+done <<< "$BARE_CONTENT"
 
 if [[ $FIRST_CLASS_LINE -gt 0 && $LAST_EDGE_LINE -gt $FIRST_CLASS_LINE ]]; then
     emit_fail "MM04: Class definition before diagram edges. See: .github/scripts/docs/MM04.md"
@@ -528,7 +530,7 @@ if [[ "$SKIP_STATUS_CHECK" -eq 0 ]] && { [[ -n "$GITHUB_STATE_FILE" ]] || comman
                 BLOCKERS[$TARGET]="${BLOCKERS[$TARGET]:-} $SOURCE"
             fi
         fi
-    done <<< "$(empty_labels <<< "$MERMAID_CONTENT")"
+    done <<< "$BARE_CONTENT"
 
     # Get actual class assignments from diagram
     declare -A ACTUAL_CLASS
