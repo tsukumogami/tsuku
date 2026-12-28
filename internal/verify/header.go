@@ -423,8 +423,9 @@ func (e contentError) Unwrap() error { return e.error }
 // binary do, and since Go 1.27 the one for the first 16 bytes of an ELF file.
 // And a compressed section can fail with an error that isn't a format error.
 //
-// The parsers stop at the first read that fails, so the last read tells: if it
-// failed, parse returns its error, and otherwise the parser's as a contentError.
+// No parser reads on after a failed read, though a decompressor may first use up
+// the bytes it got. So the last read tells: if it failed, parse returns its
+// error, and otherwise the parser's as a contentError.
 func parse[T any](r io.ReaderAt, newFile func(io.ReaderAt) (T, error)) (T, error) {
 	reader := &lastReadReader{r: r}
 	f, err := newFile(reader)
