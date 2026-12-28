@@ -282,6 +282,7 @@ fi
 
 # Use only the dependency diagram content for validation. Spaces and tabs at the end of a class
 # line are cut here, once: the rules below take the class name off the end to get at the nodes.
+# A line with nothing after "class" keeps its blank, since MM05 wouldn't find it without one.
 MERMAID_CONTENT=$(sed -E '/^\s*class\s+\S/s/[ \t]+$//' <<< "$DEPENDENCY_DIAGRAM_CONTENT")
 
 FAILED=0
@@ -299,22 +300,6 @@ if [[ -n "$GRAPH_LINE" ]]; then
         emit_fail "MM02: Mermaid diagram missing direction (LR or TD). See: .github/scripts/docs/MM02.md"
         FAILED=1
     fi
-fi
-
-# BARE_CONTENT is the diagram without the labels of nodes that stand alone on their line, so that
-# an arrow in such a label isn't read as an edge. A line with anything else on it, an edge above
-# all, stays whole, and so does a label with its own kind of bracket in its text: I1["one] -->
-# I2[two"] is one label to Mermaid, but two with a quote mark missing in each to whoever wrote it.
-# Labels go only if it's certain which quotes belong together: every line with a quote mark has to
-# be one node or one subgraph with such a label. A quote in a name, a label over two lines or a %
-# (it can start a comment) leaves the whole diagram as it is, and so do click and accDescr, whose
-# text can hold a quote mark without a pair. MM03 and MM04 then refuse an arrow in a label too,
-# but they don't miss an edge.
-LABEL='(\["[^]["%]*"\]|\("[^()"%]*"\)|\{"[^{}"%]*"\})'
-BARE_CONTENT=$MERMAID_CONTENT
-if ! grep -qvE '^[^"]*$|^\s*(subgraph\s+)?[A-Za-z0-9_]+'"$LABEL"'\s*$' <<< "$MERMAID_CONTENT" \
-    && ! grep -qE 'click|accDescr' <<< "$MERMAID_CONTENT"; then
-    BARE_CONTENT=$(sed -E 's/^(\s*[A-Za-z0-9_]+)'"$LABEL"'\s*$/\1/' <<< "$MERMAID_CONTENT")
 fi
 
 # MM03: Check for edges inside subgraph blocks
@@ -345,7 +330,7 @@ while IFS= read -r line; do
             FAILED=1
         fi
     fi
-done <<< "$BARE_CONTENT"
+done <<< "$MERMAID_CONTENT"
 
 # MM04: Check class definitions come after all edges
 # Find line numbers of last edge and first class/classDef
@@ -362,7 +347,7 @@ while IFS= read -r line; do
             FIRST_CLASS_LINE=$LINE_NUM
         fi
     fi
-done <<< "$BARE_CONTENT"
+done <<< "$MERMAID_CONTENT"
 
 if [[ $FIRST_CLASS_LINE -gt 0 && $LAST_EDGE_LINE -gt $FIRST_CLASS_LINE ]]; then
     emit_fail "MM04: Class definition before diagram edges. See: .github/scripts/docs/MM04.md"
@@ -522,8 +507,7 @@ if [[ "$SKIP_STATUS_CHECK" -eq 0 ]] && { [[ -n "$GITHUB_STATE_FILE" ]] || comman
     # Edge A --> B means A blocks B (B depends on A)
     declare -A BLOCKERS
     while IFS= read -r line; do
-        # Match edges: I/M nodes connected by --> or ---. An edge from a node with its label on
-        # the same line doesn't match, so it adds no blocker.
+        # Match edges: I/M nodes connected by --> or ---
         if grep -qE -- '[IM][0-9]+\s*(-->|---)\s*[IM][0-9]+' <<< "$line"; then
             # Extract source and target
             SOURCE=$(echo "$line" | grep -oE '[IM][0-9]+' | head -1 || true)
@@ -533,7 +517,7 @@ if [[ "$SKIP_STATUS_CHECK" -eq 0 ]] && { [[ -n "$GITHUB_STATE_FILE" ]] || comman
                 BLOCKERS[$TARGET]="${BLOCKERS[$TARGET]:-} $SOURCE"
             fi
         fi
-    done <<< "$BARE_CONTENT"
+    done <<< "$MERMAID_CONTENT"
 
     # Get actual class assignments from diagram
     declare -A ACTUAL_CLASS
