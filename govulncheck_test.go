@@ -53,7 +53,7 @@ var govulncheckLimits = scanLimits{
 }
 
 // scanOutput is what one attempt left behind. stderr is kept apart from stdout
-// because go writes its download messages there, which aren't JSON.
+// because only stdout is meant to be JSON.
 type scanOutput struct {
 	stdout, stderr []byte
 	err            error
@@ -93,6 +93,7 @@ type vulnFrame struct {
 	Version  string `json:"version"`
 	Package  string `json:"package"`
 	Function string `json:"function"`
+	Receiver string `json:"receiver"` // type of a method, such as "*Client"
 }
 
 // runGovulncheck makes one attempt at a scan of this module. It installs the
@@ -139,18 +140,23 @@ func checkVulns(scan func(context.Context) scanOutput, limits scanLimits, goMod 
 	if len(toFix) > 0 {
 		return "", fmt.Errorf("govulncheck %s found vulnerabilities that have to be fixed:\n  %s\n\n"+
 			"What to do: upgrade each named module to its fixed version, in a change of its own.\n"+
-			"For the standard library, raise the go line in go.mod to the fixed version.\n"+
-			"Where no fixed version is known, stop calling the affected code.",
-			result.scanner, strings.Join(toFix, "\n  "))
+			"For stdlib, raise the go line in go.mod to the fixed version, written without the v.\n"+
+			"Where no fixed version is known, stop calling the affected code.\n"+
+			"To see where it is called: go run golang.org/x/vuln/cmd/govulncheck@%s ./...",
+			result.scanner, strings.Join(toFix, "\n  "), govulncheckVersion)
 	}
 
 	// Findings in modules whose affected code isn't called are left out here on
-	// purpose. This log is public, and nobody has to act on them.
-	msg := fmt.Sprintf("govulncheck %s: scan complete, nothing that has to be fixed (%s, %s)",
-		result.scanner, result.goVersion, took)
+	// purpose. This log is public, and nobody has to act on them. The start time
+	// is there because go test can print an earlier pass again from its cache;
+	// -count=1 makes it scan.
+	msg := fmt.Sprintf("govulncheck %s: scan complete, nothing that has to be fixed (%s, started %s, took %s)",
+		result.scanner, result.goVersion, start.UTC().Format("2006-01-02 15:04 UTC"), took)
 	if len(waiting) > 0 {
-		msg += "\nstandard library vulnerabilities left alone, because their fix needs a newer Go minor version than go.mod's:\n  " +
-			strings.Join(waiting, "\n  ")
+		// The scanner names the first fix after the Go version that ran. With a
+		// newer Go than go.mod's, an older minor version may have one too.
+		msg += fmt.Sprintf("\nstandard library vulnerabilities left alone, because the first fix after %s needs a newer Go minor version than go.mod's:\n  %s",
+			result.goVersion, strings.Join(waiting, "\n  "))
 	}
 	return msg, nil
 }
@@ -184,7 +190,8 @@ func completeScan(scan func(context.Context) scanOutput, limits scanLimits) (*vu
 			}
 		}
 		if n >= limits.attempts || all.Err() != nil {
-			return nil, fmt.Errorf("govulncheck %s didn't complete a scan, so nothing is known about vulnerabilities:\n%s",
+			return nil, fmt.Errorf("govulncheck %s didn't complete a scan, so nothing is known about vulnerabilities:\n%s\n\n"+
+				"What to do: if the network was at fault, run the test again. It needs the Go module proxy and vuln.go.dev.",
 				govulncheckVersion, strings.Join(failed, "\n"))
 		}
 	}
@@ -291,8 +298,12 @@ func judgeFindings(findings []vulnFinding, goMod []byte) (toFix, waiting []strin
 		if f.FixedVersion != "" {
 			fix = "fixed in " + f.FixedVersion
 		}
+		symbol := called.Function
+		if called.Receiver != "" {
+			symbol = "(" + called.Receiver + ")." + symbol
+		}
 		line := fmt.Sprintf("%s in %s %s, %s: calls %s.%s, see https://pkg.go.dev/vuln/%s",
-			f.OSV, called.Module, called.Version, fix, called.Package, called.Function, f.OSV)
+			f.OSV, called.Module, called.Version, fix, called.Package, symbol, f.OSV)
 
 		list := &toFix
 		if called.Module == "stdlib" && f.FixedVersion != "" {
@@ -300,21 +311,20 @@ func judgeFindings(findings []vulnFinding, goMod []byte) (toFix, waiting []strin
 			if err != nil {
 				return nil, nil, fmt.Errorf("the fixed version of %s: %w", f.OSV, err)
 			}
-			if fixed.Major() == ours.Major() && fixed.Minor() > ours.Minor() {
+			if fixed.Minor() > ours.Minor() {
 				list = &waiting
 			}
 		}
-		// One vulnerability comes once for each way the code reaches it.
-		if !slices.Contains(*list, line) {
-			*list = append(*list, line)
-		}
+		*list = append(*list, line)
 	}
+	// Sorted, because the scanner's order varies.
 	slices.Sort(toFix)
 	slices.Sort(waiting)
 	return toFix, waiting, nil
 }
 
-// Made-up scanner output. Modules and vulnerabilities are invented.
+// Made-up scanner output, in the form v1.11.0 writes. Modules and vulnerabilities
+// are invented: a recorded scan is large and names real ones.
 const (
 	vulnConfig   = `{"config":{"scanner_name":"govulncheck","scanner_version":"v1.11.0","go_version":"go1.26.12","scan_level":"symbol","scan_mode":"source"}}` + "\n"
 	vulnFetching = `{"progress":{"message":"Fetching vulnerabilities from the database..."}}` + "\n"
@@ -358,10 +368,14 @@ func TestVulnScanDecision(t *testing.T) {
 			want: []string{passed}, wantNot: []string{"example.test", "GO-0000"}},
 		{name: "third-party code that is called", stdout: vulnClean + vulnUncalled + vulnCalled,
 			want: []string{"example.test/parser v1.2.0", "GO-0000-0001", "fixed in v1.2.1", "upgrade each named module"}},
+		{name: "third-party code, fix with a minor version above Go's", stdout: vulnClean + strings.Replace(vulnCalled, "v1.2.1", "v1.30.0", 1),
+			want: []string{"example.test/parser", "fixed in v1.30.0"}},
+		{name: "third-party method", stdout: vulnClean + strings.Replace(vulnCalled, `"function":"Parse"`, `"function":"Parse","receiver":"*Reader"`, 1),
+			want: []string{"calls example.test/parser.(*Reader).Parse"}},
 		{name: "third-party code without a fix", stdout: vulnClean + noFix,
 			want: []string{"example.test/parser v1.2.0", "GO-0000-0001", "no fixed version known"}},
 		{name: "standard library, newer minor version", stdout: vulnClean + stdlibFinding("GO-0000-0002", "v1.27.3"), pass: true,
-			want: []string{passed, "needs a newer Go minor version", "GO-0000-0002", "v1.27.3"}},
+			want: []string{passed, "first fix after go1.26.12 needs a newer Go minor version", "GO-0000-0002", "v1.27.3"}},
 		{name: "standard library, release candidate of a newer minor version", stdout: vulnClean + stdlibFinding("GO-0000-0002", "v1.27.0-rc.2"), pass: true,
 			want: []string{passed, "GO-0000-0002"}},
 		{name: "standard library, patch release", stdout: vulnClean + stdlibFinding("GO-0000-0003", "v1.26.13"),
@@ -387,6 +401,8 @@ func TestVulnScanDecision(t *testing.T) {
 			want: []string{"didn't complete a scan", "configured"}},
 		{name: "scan that doesn't look at calls", stdout: strings.Replace(vulnClean, `"symbol"`, `"module"`, 1),
 			want: []string{"didn't complete a scan", `"module" level`}},
+		{name: "scan of a binary", stdout: strings.Replace(vulnClean, `"source"`, `"binary"`, 1),
+			want: []string{"didn't complete a scan", `"binary" mode`}},
 		{name: "end while fetching", stdout: vulnConfig + vulnFetching, stderr: "fetching vulnerabilities: made up\n",
 			want: []string{"didn't complete a scan", "fetching vulnerabilities: made up"}},
 		{name: "end after the entries, before the check", stdout: vulnConfig + vulnFetching + vulnEntry,
@@ -394,6 +410,8 @@ func TestVulnScanDecision(t *testing.T) {
 		{name: "empty vulnerability data", stdout: vulnConfig + vulnFetching + vulnChecking,
 			want: []string{"didn't complete a scan", "data was empty"}},
 		{name: "finding without a trace", stdout: vulnClean + `{"finding":{"osv":"GO-0000-0001"}}`,
+			want: []string{"didn't complete a scan"}},
+		{name: "finding without a vulnerability", stdout: vulnClean + `{"finding":{"trace":[{"module":"example.test/parser"}]}}`,
 			want: []string{"didn't complete a scan"}},
 	}
 	for _, tt := range tests {
@@ -466,6 +484,16 @@ func TestVulnScanAttempts(t *testing.T) {
 		limits := scanLimits{attempts: 3, each: time.Minute, total: 10 * time.Millisecond, pause: time.Hour}
 		if n, err := check(limits, broken("no route"), good); err == nil || n != 1 {
 			t.Errorf("attempts = %d, error = %v; want 1 and an error", n, err)
+		}
+	})
+
+	t.Run("a stopped attempt says so", func(t *testing.T) {
+		_, err := checkVulns(func(ctx context.Context) scanOutput {
+			<-ctx.Done()
+			return scanOutput{err: ctx.Err()}
+		}, scanLimits{attempts: 1, each: 10 * time.Millisecond, total: time.Minute}, []byte(vulnGoMod))
+		if err == nil || !strings.Contains(err.Error(), "stopped at the time limit") {
+			t.Errorf("error = %v; want one that names the time limit", err)
 		}
 	})
 
