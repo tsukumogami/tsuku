@@ -75,7 +75,7 @@ for pr in $OPEN_PRS; do
 
   for recipe in $RECIPES; do
     # Validate recipe name (alphanumeric, dash, underscore only)
-    if ! echo "$recipe" | grep -qE '^[a-zA-Z0-9_-]+$'; then
+    if ! grep -qE '^[a-zA-Z0-9_-]+$' <<< "$recipe"; then
       echo "  WARNING: Skipping invalid recipe name: $recipe" | tee -a "$OUTPUT_FILE"
       continue
     fi

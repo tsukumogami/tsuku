@@ -24,7 +24,7 @@ VALID_NAMES=(
 
 echo "Test 1: Valid recipe names"
 for name in "${VALID_NAMES[@]}"; do
-  if echo "$name" | grep -qE '^[a-zA-Z0-9_-]+$'; then
+  if grep -qE '^[a-zA-Z0-9_-]+$' <<< "$name"; then
     echo "  ✓ $name (valid)"
   else
     echo "  ✗ $name (invalid - should be valid)"
@@ -46,7 +46,7 @@ INVALID_NAMES=(
 
 echo "Test 2: Invalid recipe names (path traversal)"
 for name in "${INVALID_NAMES[@]}"; do
-  if echo "$name" | grep -qE '^[a-zA-Z0-9_-]+$'; then
+  if grep -qE '^[a-zA-Z0-9_-]+$' <<< "$name"; then
     echo "  ✗ $name (valid - should be invalid)"
     exit 1
   else

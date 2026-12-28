@@ -1,16 +1,26 @@
 #!/usr/bin/env bash
 set -uo pipefail
 
-# Keeps `writer | grep -q` out of every script in this folder that sets pipefail.
+# Keeps `writer | grep -q` out of the *.sh files in this folder and in scripts/ that can run
+# under pipefail.
 #
 # grep -q stops reading at its first match. A writer that still has a line to write then
 # dies of SIGPIPE, and pipefail reports a match as a miss (#2803, #2901). bash writes a
 # text of several lines one line at a time, so a short text can be misread too. Read the
 # text with a here-string instead: grep -q PATTERN <<< "$text".
 #
-# A script without pipefail takes grep's own exit status and is left alone.
+# A script that sets its own options but not pipefail takes grep's own exit status and is left
+# alone. A file with no `set` line is examined: it may be a library that runs under its
+# caller's pipefail, or get pipefail from a file it sources.
+#
+# Known limits: a script that sets other options and gets pipefail from a file it sources is
+# left alone, and so is a sourced library that sets options of its own but not pipefail, though
+# it runs under its caller's. A grep -q further down in a group or loop behind a pipe isn't
+# found, nor one behind another command such as sudo or xargs. The form in a string or in a
+# comment at the end of a line is reported too.
 
 CHECKS="$(cd "$(dirname "$0")" && pwd)"
+REPO="$(cd "$CHECKS/../../.." && pwd)"
 SCRATCH=$(mktemp -d)
 trap 'rm -rf "$SCRATCH"' EXIT
 
@@ -26,9 +36,10 @@ report() {  # report <outcome> <name> [detail]
 # pattern isn't taken for the option. What stands between grep and its -q is either such
 # words or options alone, which may hold any character.
 WORD="([^[:space:]|;&()'\"]|'[^']*'|\"[^\"]*\")+"
-# What may stand between the pipe and grep: a brace or a parenthesis, assignments, `command`
-# and a path.
-BEFORE_GREP="([{(][[:space:]]*)?([A-Za-z_][A-Za-z0-9_]*=($WORD)?[[:space:]]+)*(command[[:space:]]+)?(/[^[:space:]]*/)?"
+# What may stand between the pipe and grep: braces and parentheses, assignments, `if` and its
+# kind, a `!` behind one of those, `env`, `command` and a path.
+DIR="(/[^[:space:]]*/)?"
+BEFORE_GREP="([({][[:space:]]*|(!|if|while|until|${DIR}env|command|[A-Za-z_][A-Za-z0-9_]*=($WORD)?)[[:space:]]+)*$DIR"
 ARGS="((-[^[:space:]]+[[:space:]]+)*|(${WORD}[[:space:]]+)*)"
 QUIET="(-[A-Za-z0-9]*q|--quiet|--silent)"
 
@@ -58,7 +69,25 @@ piped_matches() {
     sort -un
 }
 
-sets_pipefail() { grep -qE '^[[:space:]]*set[[:space:]].*pipefail' "$1"; }
+# without_pipefail <script> : the script sets options of its own, and pipefail isn't one.
+without_pipefail() {
+  grep -qE '^[[:space:]]*set[[:space:]]+[-+][A-Za-z]' "$1" &&
+    ! grep -qE '^[[:space:]]*set[[:space:]].*pipefail' "$1"
+}
+
+# examine <folder> : sets examined to the number of scripts below the folder that can run
+# under pipefail, and found to their pipes into a quiet grep, each as <script>:<line>:<text>.
+examine() {
+  local script hits
+  examined=0
+  found=""
+  while IFS= read -r script; do
+    if without_pipefail "$script"; then continue; fi
+    examined=$((examined + 1))
+    hits=$(piped_matches "$script" | sed "s|^|${script#"$1"/}:|")
+    [ -z "$hits" ] || found+="$hits"$'\n'
+  done < <(find "$1" -name '*.sh' | sort)
+}
 
 echo "piped-match self-test:"
 
@@ -86,28 +115,45 @@ finds "a string that holds a pipe and a #" "echo \"$P # of tools $P\" $P grep -q
 finds "a variable set for grep" "echo \"\$x\" $P LC_ALL=C grep -q a"
 finds "grep by its path" "echo \"\$x\" $P /usr/bin/grep -q a"
 finds "grep in braces" "echo \"\$x\" $P { grep -q a; }"
+finds "a negated grep in braces" "echo \"\$x\" $P { ! grep -q a; }"
+finds "grep behind if" "echo \"\$x\" $P if grep -q a; then echo b; fi"
+finds "grep behind env" "echo \"\$x\" $P env LC_ALL=C grep -q a"
 passes_over "a here-string" "if grep -q a <<< \"\$x\" || grep -q b <<< \"\$x\"; then"
 passes_over "a grep that reads everything" "echo \"\$x\" $P grep -c a"
 passes_over "-q inside a pattern" "echo \"\$x\" $P grep -c 'a -q'"
 passes_over "a later here-string" "echo \"\$x\" $P grep -c a; grep -q b <<< \"\$x\""
 passes_over "a comment" "# never echo \"\$x\" $P grep -q a"
 
-echo "The scripts in this folder"
-examined=0
-for script in "$CHECKS"/*.sh; do
-  sets_pipefail "$script" || continue
-  examined=$((examined + 1))
-  found=$(piped_matches "$script")
-  if [ -n "$found" ]; then
-    report FAIL "${script##*/}" "pipes text into grep -q; pipefail can report a match as a miss:
+echo "The search through a folder"
+PLANT="$SCRATCH/scripts"
+mkdir -p "$PLANT/lib"
+printf '%s\n' 'set -euo pipefail' "echo \"\$x\" $P grep -q a" > "$PLANT/lib/deep.sh"
+printf '%s\n' "echo \"\$x\" $P grep -q b" > "$PLANT/lib/library.sh"
+printf '%s\n' 'set -eu' "echo \"\$x\" $P grep -q c" > "$PLANT/without.sh"
+examine "$PLANT"
+want="lib/deep.sh:2:echo \"\$x\" $P grep -q a
+lib/library.sh:1:echo \"\$x\" $P grep -q b
+"
+if [ "$found" = "$want" ]; then
+  report PASS "names a script in a subfolder and a library, not a script without pipefail"
+else
+  report FAIL "names a script in a subfolder and a library, not a script without pipefail" "$found"
+fi
+
+echo "The scripts of the repository"
+for folder in "$CHECKS" "$REPO/scripts"; do
+  name="${folder#"$REPO"/}"
+  examine "$folder"
+  if [ "$examined" -eq 0 ]; then
+    report FAIL "$name holds scripts to examine" "none can run under pipefail"
+  elif [ -n "$found" ]; then
+    report FAIL "$name" "pipes text into grep -q; pipefail can report a match as a miss.
+Use grep -q PATTERN <<< \"\$text\" instead, with a command's output in a variable first:
 $found"
+  else
+    report PASS "examined $examined scripts in $name that can run under pipefail"
   fi
 done
-if [ "$examined" -eq 0 ]; then
-  report FAIL "the folder holds scripts to examine" "none sets pipefail"
-else
-  report PASS "examined $examined scripts that set pipefail"
-fi
 
 echo "piped-match self-test: $pass passed, $fail failed."
 [ "$fail" -eq 0 ]

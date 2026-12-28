@@ -334,7 +334,7 @@ if [[ -z "$FILTER_OS" && -z "$FILTER_ARCH" && -z "$FILTER_VERSION" ]]; then
                 platform=$(echo "$filename" | rev | cut -d'-' -f1,2 | rev)
             fi
 
-            if ! echo "$ALL_PLATFORMS" | grep -qw "$platform"; then
+            if ! grep -qw "$platform" <<< "$ALL_PLATFORMS"; then
                 echo "  Removing unsupported: $file"
                 rm -f "$file"
             fi

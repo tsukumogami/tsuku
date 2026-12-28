@@ -51,7 +51,7 @@ TIER="$3"
 
 # Validate ecosystem
 VALID_ECOSYSTEMS="homebrew npm pypi rubygems crates"
-if ! echo "$VALID_ECOSYSTEMS" | grep -qw "$ECOSYSTEM"; then
+if ! grep -qw "$ECOSYSTEM" <<< "$VALID_ECOSYSTEMS"; then
   error "Invalid ecosystem: $ECOSYSTEM
 Valid options: $VALID_ECOSYSTEMS"
 fi

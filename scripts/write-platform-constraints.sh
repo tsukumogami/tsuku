@@ -165,7 +165,9 @@ if [ -n "$CONSTRAINT_LINE" ]; then
 
   if [ -n "$NEXT_SECTION" ]; then
     INSERT_AT=$((NEXT_SECTION - 1))
-    while [ "$INSERT_AT" -gt 0 ] && sed -n "${INSERT_AT}p" "$RECIPE_FILE" | grep -q '^$'; do
+    # The line goes through a variable because pipefail can report a match in
+    # `sed | grep -q` as a miss. The && ends the loop if sed fails.
+    while [ "$INSERT_AT" -gt 0 ] && LINE=$(sed -n "${INSERT_AT}p" "$RECIPE_FILE") && grep -q '^$' <<< "$LINE"; do
       INSERT_AT=$((INSERT_AT - 1))
     done
     sed -i "${INSERT_AT}a\\${CONSTRAINT_LINE}" "$RECIPE_FILE"

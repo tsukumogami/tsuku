@@ -38,8 +38,9 @@ jobs:
       # count as a miss.
       - name: Check CI consolidation check reads large blocks
         run: .github/scripts/checks/ci-patterns-lint_test.sh
-      # Keeps text piped into grep -q out of the scripts beside it that set pipefail. The two
-      # after it run a check on texts longer than a pipe holds, which that form misread.
+      # Keeps text piped into grep -q out of the scripts beside it and in scripts/ that can run
+      # under pipefail. The two after it run a check on texts longer than a pipe holds, which
+      # that form misread.
       - name: Check scripts don't pipe text into grep -q
         run: .github/scripts/checks/piped-match_test.sh
       - name: Check diagram check reads large documents
