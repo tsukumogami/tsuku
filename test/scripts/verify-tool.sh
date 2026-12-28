@@ -26,7 +26,12 @@ echo ""
 
 # Create temp directory for tests
 TEMP_DIR=$(mktemp -d)
-trap "rm -rf $TEMP_DIR" EXIT
+# A failed clean-up is reported but never decides the result: under set -e a failing
+# command in an EXIT trap would replace the exit status of the test itself.
+cleanup() {
+    rm -rf -- "$TEMP_DIR" || echo "WARNING: could not remove temporary folder $TEMP_DIR" >&2
+}
+trap cleanup EXIT
 
 verify_make() {
     # Homebrew's make provides gmake to avoid conflicting with system make
