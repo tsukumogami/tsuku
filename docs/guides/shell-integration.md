@@ -376,13 +376,13 @@ steps:
     run: echo "$HOME/.tsuku/bin" >> "$GITHUB_PATH"
 
   - name: Create shims
-    run: tsuku shim install --yes
+    run: tsuku shim install
 
   - name: Build
     run: go build ./...   # shim handles version resolution from .tsuku.toml
 ```
 
-The `--yes` flag on `tsuku shim install` skips any confirmation prompts. Since shims delegate to `tsuku run` at runtime, a tool the project declares installs on first invocation without a prompt — provided the job has configured no consent mode, which is the usual case in CI.
+`tsuku shim install` asks for no confirmation. Since shims delegate to `tsuku run` at runtime, a tool the project declares installs on first invocation without a prompt — provided the job has configured no consent mode, which is the usual case in CI.
 
 Two ways that stops, both of which surface as exit codes rather than hangs:
 

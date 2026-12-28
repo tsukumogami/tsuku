@@ -179,10 +179,12 @@ Got: def456...
    `$TSUKU_HOME/data/<tool>/` is left alone.
 
 2. **If you intentionally modified the file:**
-   This is expected behavior. Tier 4 detects post-installation changes. You can skip integrity checks:
+   This is expected behavior. Tier 4 detects post-installation changes. For a library, checksums are only compared when you pass `--integrity`, so leave it out:
    ```bash
-   tsuku verify yourtool --skip-integrity
+   tsuku verify libfoo
    ```
+
+   For a tool, the check on its binaries can't be skipped. `tsuku verify` keeps reporting the change until you reinstall the tool.
 
 ## General Troubleshooting
 
