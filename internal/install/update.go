@@ -36,8 +36,10 @@ func StaleCleanupActions(old, new []CleanupAction) []CleanupAction {
 }
 
 // ExecuteStaleCleanup runs stale cleanup actions and rebuilds shell caches
-// for affected shells. This is used during update to clean up files that the
-// old version created but the new version no longer needs.
+// for affected shells. A reinstall uses it to clean up files that the replaced
+// install created and the new one no longer needs. An update does the same
+// through ReconcileUpdate, which has already read the state and calls
+// cleanStale itself.
 //
 // A path any installed version still records is never deleted, the same guard
 // executeCleanupActions applies on removal. Version-keyed shell.d filenames
@@ -47,13 +49,31 @@ func StaleCleanupActions(old, new []CleanupAction) []CleanupAction {
 // fail silently, because CheckShellD iterates directory entries and a file that
 // is simply gone produces no mismatch.
 //
-// Failures log warnings and never block the update.
-func (m *Manager) ExecuteStaleCleanup(staleActions []CleanupAction) {
+// When the state can't be read, nothing says which paths are still needed, so
+// nothing is deleted and the returned error says why. It is a warning for the
+// user, never a reason to fail the install. A file that can't be deleted only
+// logs a warning.
+func (m *Manager) ExecuteStaleCleanup(staleActions []CleanupAction) error {
+	if len(staleActions) == 0 {
+		return nil
+	}
+
+	state, err := m.state.Load()
+	if err != nil {
+		return keptFilesError(err)
+	}
+	m.cleanStale(state, staleActions)
+	return nil
+}
+
+// cleanStale does what ExecuteStaleCleanup describes, for a state that has
+// been read.
+func (m *Manager) cleanStale(state *State, staleActions []CleanupAction) {
 	if len(staleActions) == 0 {
 		return
 	}
 
-	retained := m.recordedPaths()
+	retained := recordedPaths(state)
 
 	affectedShells := make(map[string]bool)
 	for _, ca := range staleActions {
@@ -69,12 +89,19 @@ func (m *Manager) ExecuteStaleCleanup(staleActions []CleanupAction) {
 	}
 
 	// Rebuild shell caches for any shells whose init scripts changed
-	sel := m.ShellDSelection()
+	sel := BuildShellDSelection(state)
 	for shell := range affectedShells {
 		if err := shellenv.RebuildShellCache(m.config.HomeDir, shell, sel); err != nil {
 			fmt.Printf("   Warning: failed to rebuild shell cache for %s: %v\n", shell, err)
 		}
 	}
+}
+
+// keptFilesError says that a cleanup deleted nothing because the state couldn't
+// be read, and gives the reason. It doesn't say whether there was anything to
+// delete, since that can't be known either.
+func keptFilesError(cause error) error {
+	return fmt.Errorf("deleted no old files, because tsuku can't read which files the installed versions need: %w", cause)
 }
 
 // WarnFunc reports a non-fatal finding to the user. The update paths print
@@ -133,7 +160,10 @@ func (m *Manager) SnapshotCleanup(tool string) CleanupSnapshot {
 // argument. Every caller would otherwise have to re-derive it, and re-deriving
 // it differently is how these paths drifted apart in the first place.
 //
-// warn may be nil, which drops the warning half.
+// When the state can't be read after the update, nothing is deleted and warn
+// gets the reason.
+//
+// warn may be nil, which drops the warnings.
 func (m *Manager) ReconcileUpdate(snap CleanupSnapshot, warn WarnFunc) {
 	// A snapshot with nothing in it produces no stale actions and no warnings
 	// either way; this only saves the state read below, which `--all` would
@@ -142,8 +172,13 @@ func (m *Manager) ReconcileUpdate(snap CleanupSnapshot, warn WarnFunc) {
 		return
 	}
 
+	if warn == nil {
+		warn = func(string, ...any) {}
+	}
+
 	state, err := m.state.Load()
-	if err != nil || state == nil {
+	if err != nil {
+		warn("%v", keptFilesError(err))
 		return
 	}
 	ts, ok := state.Installed[snap.Tool]
@@ -159,7 +194,7 @@ func (m *Manager) ReconcileUpdate(snap CleanupSnapshot, warn WarnFunc) {
 		return
 	}
 
-	m.ExecuteStaleCleanup(StaleCleanupActions(snap.Actions, vs.CleanupActions))
+	m.cleanStale(state, StaleCleanupActions(snap.Actions, vs.CleanupActions))
 	warnShellInitChanges(snap.Tool, snap.Actions, vs.CleanupActions, warn)
 }
 
@@ -182,10 +217,6 @@ func activeVersionOf(ts ToolState) string {
 // because shell.d filenames carry a version key, so every fragment has a new
 // path in every version and a path-keyed comparison would never match.
 func warnShellInitChanges(toolName string, old, new []CleanupAction, warn WarnFunc) {
-	if warn == nil {
-		return
-	}
-
 	type fragment struct{ target, shell string }
 
 	oldHashes := make(map[fragment]string)
@@ -215,13 +246,11 @@ func warnShellInitChanges(toolName string, old, new []CleanupAction, warn WarnFu
 
 // recordedPaths is the set of cleanup paths every installed version of every
 // tool still references. A path in this set belongs to something that is still
-// installed and must not be deleted.
-func (m *Manager) recordedPaths() map[string]bool {
+// installed and must not be deleted. It takes a state that has been read: an
+// empty set says that nothing is needed, and an unreadable state says no such
+// thing.
+func recordedPaths(state *State) map[string]bool {
 	paths := make(map[string]bool)
-	state, err := m.state.Load()
-	if err != nil || state == nil {
-		return paths
-	}
 	for _, ts := range state.Installed {
 		for _, vs := range ts.Versions {
 			for _, ca := range vs.CleanupActions {

@@ -254,7 +254,7 @@ func runAdditionalVerifications(additional []recipe.AdditionalVerify, version, i
 		output, err := cmdExec.CombinedOutput()
 		outputStr := strings.TrimSpace(string(output))
 		if err != nil {
-			return fmt.Errorf("additional verification %d failed: %s: %w\nOutput: %s", i+1, command, err, outputStr)
+			return withOutput(fmt.Errorf("additional verification %d failed: %s: %w", i+1, command, err), output)
 		}
 
 		if !strings.Contains(outputStr, pattern) {
@@ -322,7 +322,7 @@ func runHiddenToolVerification(r *recipe.Recipe, toolName, version, installDir s
 
 	output, err := cmdExec.CombinedOutput()
 	if err != nil {
-		return fmt.Errorf("verification command failed: %w\nOutput: %s", err, string(output))
+		return withOutput(fmt.Errorf("verification command failed: %w", err), output)
 	}
 
 	outputStr := strings.TrimSpace(string(output))
@@ -405,7 +405,7 @@ func runVisibleToolVerification(r *recipe.Recipe, toolName string, toolState *in
 
 	output, err := cmdExec.CombinedOutput()
 	if err != nil {
-		return fmt.Errorf("installation verification failed: %w\nOutput: %s", err, string(output))
+		return withOutput(fmt.Errorf("installation verification failed: %w", err), output)
 	}
 	outputStr := strings.TrimSpace(string(output))
 	if opts.Verbose {
@@ -1176,4 +1176,13 @@ installed before this feature will show "Integrity: SKIPPED".`,
 
 		printInfof("%s is working correctly\n", name)
 	},
+}
+
+// withOutput adds what a failed command printed to its error.
+func withOutput(err error, output []byte) error {
+	text := strings.TrimSpace(string(output))
+	if text == "" {
+		return err
+	}
+	return fmt.Errorf("%w\nOutput: %s", err, text)
 }

@@ -19,9 +19,10 @@ var rollbackCmd = &cobra.Command{
 Rollback is one level deep: it switches to the immediately preceding version.
 For deeper rollback, use 'tsuku install <tool>@<version>'.
 
-Rollback does not change the version pin (Requested field), so auto-update
-may re-apply the update on the next cycle. This is intentional: rollback is
-a temporary fix for a broken release, not a permanent pin change.`,
+Rollback does not change the version pin (Requested field). The version rolled
+back from stays installed, so auto-update doesn't switch to it again, but it
+still applies a newer version that fits the pin. This is intentional: rollback
+is a temporary fix for a broken release, not a permanent pin change.`,
 	Args: cobra.ExactArgs(1),
 	Run: func(cmd *cobra.Command, args []string) {
 		toolName := args[0]
@@ -73,7 +74,7 @@ a temporary fix for a broken release, not a permanent pin change.`,
 		}
 
 		printInfof("Rolled back %s from %s to %s\n", toolName, currentVersion, ts.PreviousVersion)
-		printInfo("Note: auto-update may re-apply this update on the next cycle.")
+		printInfo("Note: auto-update still applies a newer version when there is one.")
 		printInfo("To permanently pin a version, use: tsuku install " + toolName + "@" + ts.PreviousVersion)
 	},
 }
