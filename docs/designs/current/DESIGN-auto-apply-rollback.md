@@ -311,6 +311,17 @@ Deliverables:
 - One-level rollback matches R9. `tsuku install tool@version` is the escape hatch for deeper rollback.
 - Feature 7 adds a `consecutive_failures` counter to notice files, capturing "how long has this been broken" without needing full history.
 
+### When a recipe's source changes
+
+A recipe keeps its name when it moves to another source, and what it installs then can be a different program. `internal/toolsource` compares the sources named by the recipe with those in the stored plan of the active version. The background check marks a tool whose source changed with `held_back` in its cache entry, and `IsPendingEntry` skips it. The install compares again before it changes anything, which covers entries written earlier, `tsuku update` and `tsuku update --all`.
+
+- A changed source is not a failure: nothing is rolled back, and the notice (`source_changed`) names both sources and the command to switch. `reported_source_change` in the tool's state keeps it to one notice per change.
+- A source that can't be told holds the tool back too. A tool without a stored plan updates as before, and so does a hidden dependency.
+- `tsuku install` is the person's decision and switches, for a named tool and for the tools of a project's `.tsuku.toml`. Only its calls set `MaySwitchSource`; every other install of a tool by its recipe stops. `tsuku install --plan` and libraries aren't compared.
+- `tsuku run` never switches. It runs the installed version if that fits the version the project declares, and prints the message once per change. Otherwise it prints the message each time, runs nothing and exits with 17. A declared version from another source that is on disk and was installed after the active one is what a rollback leaves behind, so it doesn't run either.
+- State that can't be read ends the install. A stored plan that says nothing counts as a source that can't be told, not as a missing plan.
+- Two programs downloaded from the same host count as one source, unless the address shows a GitHub or GitLab project.
+
 ### Resilience to corruption
 
 The auto-apply system follows the same self-healing principles as Feature 2:

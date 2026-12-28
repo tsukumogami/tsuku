@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -12,6 +13,7 @@ import (
 	"github.com/tsukumogami/tsuku/internal/installevents"
 	"github.com/tsukumogami/tsuku/internal/progress"
 	"github.com/tsukumogami/tsuku/internal/telemetry"
+	"github.com/tsukumogami/tsuku/internal/toolsource"
 )
 
 var (
@@ -25,6 +27,10 @@ var updateCmd = &cobra.Command{
 	Long: `Update an installed tool to its latest version within pin boundaries.
 
 Use --all to update all installed tools at once.
+
+If a tool's recipe installs from another source now than the installed version
+came from, update leaves the tool as it is, prints both sources and the command
+to switch, and exits with code 17. With --all, the other tools are still updated.
 
 Examples:
   tsuku update kubectl
@@ -80,12 +86,21 @@ Examples:
 		// where a local or central recipe with the same name would take
 		// priority in the chain. The recipe is cached in the loader so
 		// runInstall can find it.
-		state, _ := mgr.GetState().Load()
-		if r, err := loadRecipeForTool(context.Background(), toolName, state, cfg); err == nil && r != nil {
+		state, err := mgr.GetState().Load()
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "Failed to load state: %v\n", err)
+			exitWithCode(ExitGeneral)
+		}
+		r, err := loadRecipeForTool(context.Background(), toolName, state, cfg)
+		if err == nil && r != nil {
 			loader.CacheRecipe(toolName, r)
 		}
 
 		if updateDryRun {
+			if held := heldUpdate(globalCtx, toolName, state, r); held != nil {
+				logHeld(printStderrf, held)
+				exitWithCode(ExitSourceChanged)
+			}
 			printInfof("Checking updates for %s...\n", toolName)
 			if err := runDryRun(toolName, ""); err != nil {
 				printError(err)
@@ -122,6 +137,12 @@ Examples:
 				Reporter:        reporter,
 			})
 		})
+		var held *toolsource.Held
+		if errors.As(err, &held) {
+			logHeld(reporter.Log, held)
+			reporter.Stop()
+			exitWithCode(ExitSourceChanged)
+		}
 		if err != nil {
 			reporter.Stop()
 			// UpdateFailed event was already published from Manager.Install
@@ -282,11 +303,15 @@ func runUpdateAll(cmd *cobra.Command) {
 		return
 	}
 
-	state, _ := mgr.GetState().Load()
+	state, err := mgr.GetState().Load()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Failed to load state: %v\n", err)
+		exitWithCode(ExitGeneral)
+	}
 	telemetryClient := telemetry.NewClient()
 	telemetry.ShowNoticeIfNeeded()
 
-	var updated, upToDate, failed, skipped int
+	var updated, upToDate, failed, skipped, undecided int
 
 	for _, tool := range tools {
 		// mgr.List returns one entry per retained version. Update each
@@ -311,18 +336,23 @@ func runUpdateAll(cmd *cobra.Command) {
 			continue
 		}
 
+		// Load recipe from correct source
+		r, loadErr := loadRecipeForTool(context.Background(), tool.Name, state, cfg)
+		if loadErr == nil && r != nil {
+			loader.CacheRecipe(tool.Name, r)
+		}
+
 		if updateDryRun {
 			printInfof("Checking %s...\n", tool.Name)
+			if held := heldUpdate(globalCtx, tool.Name, state, r); held != nil {
+				logHeld(printStderrf, held)
+				continue
+			}
 			if err := runDryRun(tool.Name, ""); err != nil {
 				printError(err)
 				failed++
 			}
 			continue
-		}
-
-		// Load recipe from correct source
-		if r, loadErr := loadRecipeForTool(context.Background(), tool.Name, state, cfg); loadErr == nil && r != nil {
-			loader.CacheRecipe(tool.Name, r)
 		}
 
 		previousVersion := tool.Version
@@ -340,6 +370,14 @@ func runUpdateAll(cmd *cobra.Command) {
 				Reporter:        toolReporter,
 			})
 		})
+		// A tool whose source changed waits for its owner. The others go on.
+		var held *toolsource.Held
+		if errors.As(err, &held) {
+			logHeld(toolReporter.Log, held)
+			toolReporter.Stop()
+			undecided++
+			continue
+		}
 		if err != nil {
 			toolReporter.Log("failed to update %s: %v", tool.Name, err)
 			toolReporter.Stop()
@@ -386,7 +424,7 @@ func runUpdateAll(cmd *cobra.Command) {
 		return
 	}
 
-	total := updated + upToDate + failed
+	total := updated + upToDate + failed + undecided
 	if total == 0 {
 		if skipped > 0 {
 			printInfo("All tools are exact-pinned, nothing to update.")
@@ -396,14 +434,22 @@ func runUpdateAll(cmd *cobra.Command) {
 		return
 	}
 
-	switch {
-	case failed == 0 && updated == 0:
-		printInfo("All tools are up to date.")
-	case failed == 0:
-		printInfof("Updated %d, up to date %d.\n", updated, upToDate)
-	default:
-		printInfof("Updated %d, up to date %d, failed %d.\n", updated, upToDate, failed)
+	printInfo(updateAllSummary(updated, upToDate, failed, undecided))
+}
+
+// updateAllSummary is the last line of 'tsuku update --all'.
+func updateAllSummary(updated, upToDate, failed, undecided int) string {
+	if failed == 0 && updated == 0 && undecided == 0 {
+		return "All tools are up to date."
 	}
+	summary := fmt.Sprintf("Updated %d, up to date %d", updated, upToDate)
+	if failed > 0 {
+		summary += fmt.Sprintf(", failed %d", failed)
+	}
+	if undecided > 0 {
+		summary += fmt.Sprintf(", waiting for your decision %d", undecided)
+	}
+	return summary + "."
 }
 
 func init() {

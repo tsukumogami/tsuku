@@ -186,6 +186,11 @@ type ToolState struct {
 	// Cleared on explicit install with a pinned version.
 	PreviousVersion string `json:"previous_version,omitempty"`
 
+	// ReportedSourceChange is the change of source this tool's owner has
+	// already been told about, so that a background check tells it once.
+	// Empty when the recipe still installs from the recorded source.
+	ReportedSourceChange string `json:"reported_source_change,omitempty"`
+
 	IsExplicit            bool     `json:"is_explicit"`                    // User requested this tool directly
 	RequiredBy            []string `json:"required_by"`                    // Tools that depend on this tool
 	IsHidden              bool     `json:"is_hidden"`                      // Hidden from PATH and default list output

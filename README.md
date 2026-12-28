@@ -84,6 +84,8 @@ Applications installed via cask recipes are stored in `$TSUKU_HOME/apps/` and sy
 tsuku update kubectl
 ```
 
+If the tool's recipe has moved to another source since you installed it, the update stops, because the recipe may install a different program now. tsuku shows both sources and the command to switch, and exits with code 17. Background updates and `tsuku update --all` leave such a tool as it is and go on with the others. `tsuku run` uses the installed version if it fits the project's `.tsuku.toml` and has the command, and otherwise exits with 17 without running anything.
+
 ### Self-Update
 
 tsuku keeps itself up to date automatically. During regular background update checks, it downloads and applies new versions of itself. On the next invocation after a successful update, you'll see a brief notice: "tsuku has been updated to vX.Y.Z".
@@ -108,6 +110,7 @@ tsuku shows brief notifications on stderr when updates are relevant:
 
 - **Applied updates:** When auto-apply is enabled, tsuku spawns a detached background subprocess that installs pending updates without delaying your command. The result — success or failure — appears as a notice on the *next* invocation after the background apply completes.
 - **Failed updates:** If a background update fails (and gets rolled back), the next command shows what happened and how to recover.
+- **Changed source:** If a tool's recipe installs from another source than your version came from, the tool isn't updated. A notice shows both sources and the command to switch, once per change.
 - **Self-update results:** After tsuku updates itself, the next invocation shows the new version.
 - **Available updates:** When auto-apply is off, tsuku shows `N updates available. Run 'tsuku update' to apply.` once per check cycle.
 

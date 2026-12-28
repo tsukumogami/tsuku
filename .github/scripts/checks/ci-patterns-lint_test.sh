@@ -97,6 +97,16 @@ assert_block "large, tmp fail file on top" clean -- \
 assert_block "large, braced file on top" clean -- \
   '          echo "$t" >> "${OUT}"' "$FILLER" "$GROUP" "$LOOP"
 
+echo "tsuku validate reads the checkout's recipes"
+VALIDATE='          ./tsuku validate --strict "$r"'
+NO_ADDRESS="w.yml::'tsuku validate' needs 'TSUKU_REGISTRY_URL: \${{ github.workspace }}'"
+assert_block "validate without an address" "$NO_ADDRESS" -- "$VALIDATE"
+assert_block "validate with a network address" "$NO_ADDRESS" -- "$VALIDATE" \
+  '        env:' '          TSUKU_REGISTRY_URL: https://example.invalid/${{ github.workspace }}'
+assert_block "validate with the checkout" clean -- "$VALIDATE" \
+  '        env:' '          TSUKU_REGISTRY_URL: ${{ github.workspace }}'
+assert_block "validate in a comment" clean -- '          # ./tsuku validate checks a recipe'
+
 # echo takes a bare -n, -e or -E as an option instead of printing it; a here-string passes
 # it on. No pattern matches such a line, so the findings must not depend on it. The check's
 # blank-line test still uses echo, which is why one of these at column 0 doesn't end the

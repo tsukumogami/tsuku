@@ -7,6 +7,9 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/tsukumogami/tsuku/internal/recipe"
+	"github.com/tsukumogami/tsuku/internal/toolsource"
 )
 
 // SentinelFile is the name of the sentinel file used for global staleness detection.
@@ -45,6 +48,11 @@ type UpdateCheckEntry struct {
 	// ExpiresAt is when this entry should be considered stale for per-tool reads.
 	ExpiresAt time.Time `json:"expires_at"`
 
+	// HeldBack is true when the recipe installs from another source now than
+	// the active version came from. The versions above then belong to another
+	// program, so nothing offers or applies them.
+	HeldBack bool `json:"held_back,omitempty"`
+
 	// Error records a non-empty string if the check failed for this tool.
 	Error string `json:"error,omitempty"`
 
@@ -55,6 +63,11 @@ type UpdateCheckEntry struct {
 	// GitHub rate limit) never reaches the apply stage at all, so without this
 	// counter the failure has no persisted trail. See RunUpdateCheck.
 	ConsecutiveCheckFailures int `json:"consecutive_check_failures,omitempty"`
+
+	// recipe and source carry a check's findings to the code that writes the
+	// notice. They aren't stored.
+	recipe *recipe.Recipe
+	source toolsource.Comparison
 }
 
 // ReadEntry reads a single tool's update check cache entry.

@@ -15,6 +15,7 @@ on:
       - '**/*.go'
       - 'go.mod'
       - 'go.sum'
+      - 'Makefile'
       - 'test/scripts/**'
       - 'test/functional/**'
       - 'test-matrix.json'
@@ -29,6 +30,7 @@ on:
       - '**/*.go'
       - 'go.mod'
       - 'go.sum'
+      - 'Makefile'
       - 'test/scripts/**'
       - 'test/functional/**'
       - 'test-matrix.json'
@@ -422,6 +424,7 @@ jobs:
               - '**/*.go'
               - 'go.mod'
               - 'go.sum'
+              - 'Makefile'
               - 'test/functional/**'
               - '.github/workflows/**'
             rust:
@@ -483,6 +486,9 @@ jobs:
 
       # Copied into .claude/shirabe-extensions/verification-map.json (the /work-on verification map), with any deliberate differences noted in work-on.md beside it; change all three together.
       - name: Validate all recipes
+        env:
+          # Look up dependencies in this checkout's recipes, not in main's over the network.
+          TSUKU_REGISTRY_URL: ${{ github.workspace }}
         run: |
           failed=0
           passed=0

@@ -7,6 +7,9 @@ set -euo pipefail
 # What this checks:
 #   1. Any for/while loop that runs tsuku install should have ::group:: markers
 #   2. Such loops should collect failures (FAILED+=, file-based, or equivalent)
+#   3. A workflow that runs tsuku validate should point it at the checkout's recipes. This
+#      looks at the file as a whole, not at each step, and finds only the plain command in
+#      a .yml file, not a script that runs it.
 #
 # What this intentionally ignores:
 #   - Loops that don't run tsuku install (validation, file processing, etc.)
@@ -18,7 +21,7 @@ set -euo pipefail
 # contain a tsuku install command. Other loops have their own error handling
 # conventions and aren't test serialization.
 #
-# Every match reads a here-string, never `echo "$x" | grep -q`. grep -q stops at its first
+# Every match reads a file or a here-string, never `echo "$x" | grep -q`. grep -q stops at its first
 # match, a writer still going then dies of SIGPIPE, and pipefail reports the match as a
 # miss (#2803).
 
@@ -124,8 +127,20 @@ check_run_block() {
   fi
 }
 
+# Without a registry address, tsuku validate looks up dependencies in main's recipes over
+# the network.
+check_validate_reads_checkout() {
+  local file="$1"
+  if grep -qE '^[^#]*tsuku validate ' "$file" &&
+    ! grep -qE '^\s+TSUKU_REGISTRY_URL: \$\{\{ github\.workspace \}\}$' "$file"; then
+    echo "::error file=${file}::'tsuku validate' needs 'TSUKU_REGISTRY_URL: \${{ github.workspace }}' in the step's env"
+    FAILED=1
+  fi
+}
+
 for workflow in "$WORKFLOW_DIR"/*.yml; do
   check_loops_have_groups "$workflow"
+  check_validate_reads_checkout "$workflow"
 done
 
 if [ "$FAILED" -eq 0 ]; then

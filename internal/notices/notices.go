@@ -25,6 +25,9 @@ const (
 	KindVersionFallback = "version_fallback"
 	KindShellInitChange = "shell_init_change"
 	KindCheckFailure    = "check_failure"
+	// KindSourceChanged identifies a tool that wasn't updated because its
+	// recipe installs from another source now. Messages holds the whole text.
+	KindSourceChanged = "source_changed"
 )
 
 // Notice represents a failed auto-update for a single tool.

@@ -104,6 +104,8 @@ func renderUnshownNotices(noticesDir string) {
 			fmt.Fprintf(os.Stderr, "\nWarning: update checks for %s have failed %d times in a row: %s\n",
 				n.Tool, n.ConsecutiveFailures, n.Error)
 			fmt.Fprintf(os.Stderr, "  %s is not being considered for auto-update until a check succeeds. Run 'tsuku outdated' to retry.\n", n.Tool)
+		case n.Kind == notices.KindSourceChanged:
+			fmt.Fprintf(os.Stderr, "\n%s\n", strings.Join(n.Messages, "\n"))
 		case strings.HasPrefix(n.Tool, notices.LibraryNoticePrefix):
 			renderLibraryNotice(n)
 		case n.Tool == SelfToolName:
@@ -270,7 +272,7 @@ func renderAvailableSummary(cacheDir string) {
 
 	var count int
 	for _, e := range entries {
-		if e.LatestWithinPin != "" && e.Error == "" && e.LatestWithinPin != e.ActiveVersion {
+		if !e.HeldBack && e.LatestWithinPin != "" && e.Error == "" && e.LatestWithinPin != e.ActiveVersion {
 			count++
 		}
 	}
@@ -349,7 +351,7 @@ func renderOutOfChannelNotifications(cacheDir string, now time.Time) {
 			continue
 		}
 		// Skip entries without overall version data
-		if e.LatestOverall == "" || e.Error != "" {
+		if e.LatestOverall == "" || e.Error != "" || e.HeldBack {
 			continue
 		}
 		// Skip if overall matches within-pin (no out-of-channel version)
