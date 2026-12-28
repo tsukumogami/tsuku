@@ -47,13 +47,19 @@ func StaleCleanupActions(old, new []CleanupAction) []CleanupAction {
 // fail silently, because CheckShellD iterates directory entries and a file that
 // is simply gone produces no mismatch.
 //
-// Failures log warnings and never block the update.
-func (m *Manager) ExecuteStaleCleanup(staleActions []CleanupAction) {
+// When the state can't be read, nothing says which paths are still needed, so
+// nothing is deleted and the returned error says why. It is a warning for the
+// user, never a reason to fail the update. A file that can't be deleted only
+// logs a warning.
+func (m *Manager) ExecuteStaleCleanup(staleActions []CleanupAction) error {
 	if len(staleActions) == 0 {
-		return
+		return nil
 	}
 
-	retained := m.recordedPaths()
+	retained, err := m.recordedPaths()
+	if err != nil {
+		return keptFilesError(err)
+	}
 
 	affectedShells := make(map[string]bool)
 	for _, ca := range staleActions {
@@ -75,6 +81,13 @@ func (m *Manager) ExecuteStaleCleanup(staleActions []CleanupAction) {
 			fmt.Printf("   Warning: failed to rebuild shell cache for %s: %v\n", shell, err)
 		}
 	}
+	return nil
+}
+
+// keptFilesError says that a cleanup deleted nothing because the state couldn't
+// be read, and gives the reason.
+func keptFilesError(cause error) error {
+	return fmt.Errorf("kept the files of the replaced version, because tsuku can't read which files the installed versions need: %w", cause)
 }
 
 // WarnFunc reports a non-fatal finding to the user. The update paths print
@@ -133,7 +146,9 @@ func (m *Manager) SnapshotCleanup(tool string) CleanupSnapshot {
 // argument. Every caller would otherwise have to re-derive it, and re-deriving
 // it differently is how these paths drifted apart in the first place.
 //
-// warn may be nil, which drops the warning half.
+// When the state can't be read, nothing is deleted and warn gets the reason.
+//
+// warn may be nil, which drops the warnings.
 func (m *Manager) ReconcileUpdate(snap CleanupSnapshot, warn WarnFunc) {
 	// A snapshot with nothing in it produces no stale actions and no warnings
 	// either way; this only saves the state read below, which `--all` would
@@ -142,8 +157,13 @@ func (m *Manager) ReconcileUpdate(snap CleanupSnapshot, warn WarnFunc) {
 		return
 	}
 
+	if warn == nil {
+		warn = func(string, ...any) {}
+	}
+
 	state, err := m.state.Load()
-	if err != nil || state == nil {
+	if err != nil {
+		warn("%v", keptFilesError(err))
 		return
 	}
 	ts, ok := state.Installed[snap.Tool]
@@ -159,7 +179,9 @@ func (m *Manager) ReconcileUpdate(snap CleanupSnapshot, warn WarnFunc) {
 		return
 	}
 
-	m.ExecuteStaleCleanup(StaleCleanupActions(snap.Actions, vs.CleanupActions))
+	if err := m.ExecuteStaleCleanup(StaleCleanupActions(snap.Actions, vs.CleanupActions)); err != nil {
+		warn("%v", err)
+	}
 	warnShellInitChanges(snap.Tool, snap.Actions, vs.CleanupActions, warn)
 }
 
@@ -215,13 +237,14 @@ func warnShellInitChanges(toolName string, old, new []CleanupAction, warn WarnFu
 
 // recordedPaths is the set of cleanup paths every installed version of every
 // tool still references. A path in this set belongs to something that is still
-// installed and must not be deleted.
-func (m *Manager) recordedPaths() map[string]bool {
-	paths := make(map[string]bool)
+// installed and must not be deleted. An unreadable state is an error, since an
+// empty set would say that nothing is needed.
+func (m *Manager) recordedPaths() (map[string]bool, error) {
 	state, err := m.state.Load()
-	if err != nil || state == nil {
-		return paths
+	if err != nil {
+		return nil, err
 	}
+	paths := make(map[string]bool)
 	for _, ts := range state.Installed {
 		for _, vs := range ts.Versions {
 			for _, ca := range vs.CleanupActions {
@@ -229,5 +252,5 @@ func (m *Manager) recordedPaths() map[string]bool {
 			}
 		}
 	}
-	return paths
+	return paths, nil
 }

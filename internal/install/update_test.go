@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sort"
+	"strings"
 	"testing"
 	"time"
 
@@ -159,7 +160,9 @@ func TestExecuteStaleCleanup_DeletesStaleFiles(t *testing.T) {
 		{Action: "delete_file", Path: "share/shell.d/tool.fish"},
 	}
 
-	mgr.ExecuteStaleCleanup(staleActions)
+	if err := mgr.ExecuteStaleCleanup(staleActions); err != nil {
+		t.Errorf("ExecuteStaleCleanup: %v", err)
+	}
 
 	// Stale file should be deleted
 	if _, err := os.Stat(staleFile); !os.IsNotExist(err) {
@@ -180,8 +183,12 @@ func TestExecuteStaleCleanup_NoOpWhenEmpty(t *testing.T) {
 	mgr := New(cfg)
 
 	// Should not panic or error with nil/empty actions
-	mgr.ExecuteStaleCleanup(nil)
-	mgr.ExecuteStaleCleanup([]CleanupAction{})
+	if err := mgr.ExecuteStaleCleanup(nil); err != nil {
+		t.Errorf("ExecuteStaleCleanup: %v", err)
+	}
+	if err := mgr.ExecuteStaleCleanup([]CleanupAction{}); err != nil {
+		t.Errorf("ExecuteStaleCleanup: %v", err)
+	}
 }
 
 // TestExecuteStaleCleanup_FailureDoesNotPanic tests that cleanup of
@@ -198,7 +205,29 @@ func TestExecuteStaleCleanup_FailureDoesNotPanic(t *testing.T) {
 	}
 
 	// Should not panic
-	mgr.ExecuteStaleCleanup(staleActions)
+	if err := mgr.ExecuteStaleCleanup(staleActions); err != nil {
+		t.Errorf("ExecuteStaleCleanup: %v", err)
+	}
+}
+
+// TestExecuteStaleCleanup_UnreadableStateSaysWhy covers what the caller gets to
+// pass on when the state can't be read, and that an empty list asks for nothing.
+func TestExecuteStaleCleanup_UnreadableStateSaysWhy(t *testing.T) {
+	cfg, cleanup := testutil.NewTestConfig(t)
+	defer cleanup()
+	mgr := New(cfg)
+
+	if err := os.WriteFile(filepath.Join(cfg.HomeDir, "state.json"), []byte("{"), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	err := mgr.ExecuteStaleCleanup([]CleanupAction{{Action: "delete_file", Path: "share/shell.d/mytool@1.0.0.bash"}})
+	if err == nil || !strings.Contains(err.Error(), "failed to parse state file") {
+		t.Errorf("ExecuteStaleCleanup() = %v, want the reason the state can't be read", err)
+	}
+	if err := mgr.ExecuteStaleCleanup(nil); err != nil {
+		t.Errorf("ExecuteStaleCleanup(nil) = %v, want nil", err)
+	}
 }
 
 // TestUpdateStaleCleanup_EndToEnd tests the full update stale cleanup flow:
@@ -262,7 +291,9 @@ func TestUpdateStaleCleanup_EndToEnd(t *testing.T) {
 	}
 
 	// Execute stale cleanup
-	mgr.ExecuteStaleCleanup(stale)
+	if err := mgr.ExecuteStaleCleanup(stale); err != nil {
+		t.Errorf("ExecuteStaleCleanup: %v", err)
+	}
 
 	// Fish file should be gone
 	fishFile := filepath.Join(shellDDir, "tool.fish")

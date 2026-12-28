@@ -189,7 +189,9 @@ func TestExecuteStaleCleanup_KeepsPathsAnInstalledVersionRecords(t *testing.T) {
 		t.Fatalf("expected the old version's fragment to read as stale, got %v", stale)
 	}
 
-	mgr.ExecuteStaleCleanup(stale)
+	if err := mgr.ExecuteStaleCleanup(stale); err != nil {
+		t.Errorf("ExecuteStaleCleanup: %v", err)
+	}
 
 	// The rollback target's fragment must survive.
 	rollbackFragment := filepath.Join(cfg.HomeDir, "share", "shell.d", "mytool@1.0.0.bash")
