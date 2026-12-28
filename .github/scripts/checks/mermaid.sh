@@ -240,17 +240,35 @@ fi
 
 # MM08: Only one issue dependency diagram per doc
 # Count mermaid blocks that contain I<number> or M<number> nodes (not just any diagram)
+# awk has no portable word edge (\b is a backspace there), so each line is split into words.
 ISSUE_DIAGRAM_COUNT=$(awk '
-    /^```mermaid/ { in_mermaid = 1; block = ""; next }
+    /^```mermaid/ { in_mermaid = 1; split("", nodes); split("", subgraphs); next }
     /^```/ && in_mermaid {
         in_mermaid = 0
         # Check if block contains I<number> or M<number> nodes (not as subgraph names)
-        if (match(block, /\bI[0-9]+\b/) || match(block, /\bM[0-9]+\[/)) {
-            count++
+        for (node in nodes) {
+            if (!(node in subgraphs)) { count++; break }
         }
         next
     }
-    in_mermaid { block = block "\n" $0 }
+    in_mermaid && /^[ \t]*subgraph[ \t]/ {
+        sub(/^[ \t]*subgraph[ \t]+/, "")
+        sub(/[^A-Za-z0-9_].*/, "")
+        subgraphs[$0] = 1
+        next
+    }
+    in_mermaid {
+        # An M<number> counts only where its label starts, so "[" stays on the word before it
+        gsub(/\[/, "[ ")
+        gsub(/[^A-Za-z0-9_[]+/, " ")
+        words = split($0, word, " ")
+        for (i = 1; i <= words; i++) {
+            if (word[i] ~ /^(I[0-9]+\[?|M[0-9]+\[)$/) {
+                sub(/\[/, "", word[i])
+                nodes[word[i]] = 1
+            }
+        }
+    }
     END { print count+0 }
 ' "$DOC_PATH")
 
