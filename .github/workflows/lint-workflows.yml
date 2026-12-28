@@ -128,6 +128,10 @@ jobs:
       # Hermetic: a stand-in answers instead of tsuku.
       - name: Check the results of the batch's validation
         run: .github/scripts/checks/batch-validate_test.sh
+      # The switch that pauses the scheduled batch runs, and that the batch's own commits
+      # leave it as it is on main. Hermetic: local repositories, and a stand-in for `gh`.
+      - name: Check the switch for the scheduled batch runs
+        run: .github/scripts/checks/batch-schedule_test.py
       # The cleanup after a failed family in the sandbox jobs. A helper that podman leaves
       # behind once held the script's pipe open, so no other family ran. Hermetic: `podman`
       # and `tsuku` are stand-ins, and a hang fails its case after ten seconds.
