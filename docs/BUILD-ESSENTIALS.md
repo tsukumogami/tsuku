@@ -31,11 +31,11 @@ Autotools-based builds using the classic `./configure && make && make install` p
 ```toml
 [[steps]]
 action = "configure_make"
-url = "https://ftp.gnu.org/gnu/gdbm/gdbm-1.23.tar.gz"
-configure_flags = ["--disable-shared"]
+source_dir = "gdbm-{version}"
+configure_args = ["--disable-shared"]
 ```
 
-**Implicit dependencies:** make, zig (if no system compiler)
+**Implicit dependencies:** make, zig (used if there is no system compiler), pkg-config
 
 ### cmake_build
 
@@ -56,7 +56,7 @@ executables = ["ninja"]
 cmake_args = ["-DBUILD_TESTING=OFF"]
 ```
 
-**Implicit dependencies:** cmake, make, zig (if no system compiler)
+**Implicit dependencies:** cmake, make, zig (used if there is no system compiler), pkg-config
 
 ### setup_build_env
 
@@ -187,7 +187,7 @@ Build actions automatically configure PKG_CONFIG_PATH to include all dependency 
 
 Build essentials are validated on:
 - Linux x86_64 (ubuntu-latest)
-- macOS Apple Silicon (macos-14)
+- macOS Apple Silicon (macos-15)
 
 Note: arm64 Linux is not currently supported for Homebrew bottles due to upstream availability limitations.
 
@@ -208,25 +208,27 @@ decision is recorded in #2614.
 ### Building from Source with Autotools
 
 When you install a tool that uses configure_make, tsuku:
-1. Auto-installs make and zig (if no system compiler)
+1. Auto-installs make, zig (used if there is no system compiler) and pkg-config, unless the recipe or its step has its own `dependencies` list
 2. Configures PKG_CONFIG_PATH, CPPFLAGS, LDFLAGS
 3. Runs `./configure` with specified flags
 4. Runs `make` and `make install`
 
-Example installation:
+Example installation (pcre2 is built from source on Linux only; on macOS tsuku installs the Homebrew bottle):
 ```bash
-tsuku install gdbm
+tsuku install pcre2
 ```
 
 Behind the scenes (from recipe):
 ```toml
 [[steps]]
 action = "configure_make"
-url = "https://ftp.gnu.org/gnu/gdbm/gdbm-1.23.tar.gz"
-configure_flags = ["--disable-shared"]
+when = { os = ["linux"], libc = ["glibc", "musl"] }
+source_dir = "pcre2-{version}"
+configure_args = ["--disable-bzip2", "--disable-readline", "--disable-shared", "--enable-static"]
+executables = ["pcre2grep", "pcre2test"]
 
 # tsuku automatically:
-# - Installs make, zig as implicit dependencies
+# - Installs make, zig, pkg-config as implicit dependencies
 # - Sets CC=zig cc (if no system compiler)
 # - Configures PKG_CONFIG_PATH for dependency discovery
 ```
@@ -247,7 +249,7 @@ executables = ["ninja"]
 cmake_args = ["-DBUILD_TESTING=OFF"]
 
 # tsuku automatically:
-# - Installs cmake, make, zig as implicit dependencies
+# - Installs cmake, make, zig, pkg-config as implicit dependencies
 # - Sets CMAKE_PREFIX_PATH for dependency discovery
 # - Runs cmake and make to build ninja
 ```

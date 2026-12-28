@@ -13,7 +13,6 @@ import (
 	"github.com/tsukumogami/tsuku/internal/log"
 	"github.com/tsukumogami/tsuku/internal/notices"
 	"github.com/tsukumogami/tsuku/internal/project"
-	"github.com/tsukumogami/tsuku/internal/telemetry"
 	"github.com/tsukumogami/tsuku/internal/toolsource"
 	"github.com/tsukumogami/tsuku/internal/userconfig"
 )
@@ -74,9 +73,10 @@ func effectivePin(tool string, entry UpdateCheckEntry, projectCfg *project.Confi
 // tsuku process is running. If the lock can't be acquired, auto-apply silently skips
 // and the cached entries persist for the next command invocation.
 //
-// On install failure, auto-rollback activates the previous version and writes a
-// failure notice to $TSUKU_HOME/notices/.
-func MaybeAutoApply(cfg *config.Config, userCfg *userconfig.Config, projectCfg *project.ConfigResult, installFn InstallFunc, tc *telemetry.Client) []ApplyResult {
+// On failure, auto-rollback activates the previous version and UpdateFailed is
+// published on bus, unless install.Manager already published it. The notices
+// subscriber turns the event into a notice in $TSUKU_HOME/notices/.
+func MaybeAutoApply(cfg *config.Config, userCfg *userconfig.Config, projectCfg *project.ConfigResult, installFn InstallFunc, bus *installevents.Bus) []ApplyResult {
 	if userCfg == nil || !userCfg.UpdatesAutoApplyEnabled() {
 		return nil
 	}
@@ -153,7 +153,7 @@ func MaybeAutoApply(cfg *config.Config, userCfg *userconfig.Config, projectCfg *
 			previousVersion = ts.ActiveVersion
 		}
 
-		applyErr := applyUpdate(entry, installFn)
+		applyErr := installFn(entry.Tool, entry.LatestWithinPin, entry.Requested)
 
 		// The install stops before it changes the tool when the source changed
 		// since the entry was written, or when the recipe shows its source
@@ -170,15 +170,16 @@ func MaybeAutoApply(cfg *config.Config, userCfg *userconfig.Config, projectCfg *
 			Tool:       entry.Tool,
 			OldVersion: entry.ActiveVersion,
 			NewVersion: entry.LatestWithinPin,
-			Err:        applyErr,
+		}
+		if applyErr != nil {
+			ar.Err = fmt.Errorf("install %s@%s: %w", entry.Tool, entry.LatestWithinPin, applyErr)
 		}
 		results = append(results, ar)
 
 		if applyErr == nil {
-			// Telemetry success event and the on-disk success notice are
-			// emitted from install.Manager via the install lifecycle bus
-			// when applyUpdate runs the install through Manager.Install.
-			// This loop no longer writes them directly.
+			// The success notice isn't written here: install.Manager
+			// publishes the success on the install lifecycle bus when
+			// installFn runs the install through it.
 			//
 			// Garbage-collect old version directories (the design's notice
 			// store reconciliation handles notices; tool directories are
@@ -193,17 +194,11 @@ func MaybeAutoApply(cfg *config.Config, userCfg *userconfig.Config, projectCfg *
 		}
 
 		if applyErr != nil {
-			// Manager.Install has already published UpdateFailed (or
-			// InstallFailed) via the bus; the telemetry and notices
-			// subscribers receive it. This loop no longer emits telemetry
-			// or writes notices directly.
-			//
-			// Defensive symlink restore: Manager.Install's failure leaves
-			// state.json untouched (atomic rename), but a partial symlink
-			// update could have left current/ pointing at a now-deleted
-			// new-version directory. Activate(previousVersion) re-creates
-			// the symlinks for the prior version. Activate is internal;
-			// no additional bus event is published.
+			// Go back to the previous version: the new one is already active
+			// when its verification fails. After any earlier failure
+			// state.json still names the previous version as active, and
+			// Activate returns without touching the symlinks. Activate
+			// publishes no bus event.
 			if previousVersion != "" {
 				// Background defensive rollback runs under SourceAuto:
 				// the bus requires a non-empty Source even though Activate
@@ -214,6 +209,24 @@ func MaybeAutoApply(cfg *config.Config, userCfg *userconfig.Config, projectCfg *
 						"tool", entry.Tool, "error", rollbackErr)
 				}
 			}
+
+			// Manager.Install publishes only its own failures. The recipe,
+			// the plan, the steps and the verification fail outside it.
+			if !installevents.FailurePublished(applyErr, entry.Tool) {
+				var activeAfter string
+				if ts, _ := mgr.GetState().GetToolState(entry.Tool); ts != nil {
+					activeAfter = ts.ActiveVersion
+				}
+				bus.Publish(installevents.UpdateFailed{
+					Tool:             entry.Tool,
+					AttemptedVersion: entry.LatestWithinPin,
+					FromVersion:      previousVersion,
+					ActiveAfter:      activeAfter,
+					Err:              applyErr,
+					Source:           installevents.SourceAuto,
+					Timestamp:        time.Now(),
+				})
+			}
 		}
 
 		// Remove consumed cache entry regardless of success/failure
@@ -221,14 +234,6 @@ func MaybeAutoApply(cfg *config.Config, userCfg *userconfig.Config, projectCfg *
 	}
 
 	return results
-}
-
-// applyUpdate attempts to install a single tool update via the callback.
-func applyUpdate(entry UpdateCheckEntry, installFn InstallFunc) error {
-	if err := installFn(entry.Tool, entry.LatestWithinPin, entry.Requested); err != nil {
-		return fmt.Errorf("install %s@%s: %w", entry.Tool, entry.LatestWithinPin, err)
-	}
-	return nil
 }
 
 // IsPendingEntry reports whether an update check entry should be processed by

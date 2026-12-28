@@ -71,7 +71,7 @@ A new `InboxReporter` must implement `progress.Reporter` so the background subpr
 
 #### Chosen: Flush-on-Stop accumulation
 
-`InboxReporter` holds all `Warn()` and `DeferWarn()` messages in an in-memory slice. On `Stop()`, it writes a single `Notice` to disk via `notices.WriteNotice()`. Deferred messages are flushed into the slice before the write, in order (immediate warns first, then deferred warns). One file write per install run; one notice per tool per run.
+`InboxReporter` holds all `Warn()` and `DeferWarn()` messages in an in-memory slice. On `Stop()`, it stores them via `notices.AddMessages()`, which adds them to the notice the run wrote for the tool. Deferred messages are flushed into the slice before the write, in order (immediate warns first, then deferred warns). One file write per install run; one notice per tool per run.
 
 The `Notice` struct gains one field:
 
@@ -168,7 +168,7 @@ This is also the simplest implementation — `ttyReporter` for interactive, `Inb
 
 ### Summary
 
-The background `apply-updates` subprocess gains an `InboxReporter` in place of the current ttyReporter-against-devnull. `InboxReporter` implements `progress.Reporter` and accumulates all `Warn()` and `DeferWarn()` calls in an in-memory slice. When `Stop()` is called at the end of the install, it writes one `Notice` to `$TSUKU_HOME/notices/<tool>.json` with a `Messages []string` field containing all accumulated warnings. If a version fallback message was accumulated, the notice Kind is escalated to `KindVersionFallback`; otherwise it defaults to `KindAutoApplyResult`. The swap point is the existing `runInstallWithExternalReporter` entry point in `cmd_apply_updates.go` — no changes to `actions/`, `executor/`, or `install/`.
+The background `apply-updates` subprocess gains an `InboxReporter` in place of the current ttyReporter-against-devnull. `InboxReporter` implements `progress.Reporter` and accumulates all `Warn()` and `DeferWarn()` calls in an in-memory slice. When `Stop()` is called at the end of the install, it adds all accumulated warnings to the tool's `Notice` at `$TSUKU_HOME/notices/<tool>.json`, in its `Messages []string` field. If a version fallback message was accumulated, the notice Kind is escalated to `KindVersionFallback`; otherwise it defaults to `KindAutoApplyResult`. The swap point is the existing `runInstallWithExternalReporter` entry point in `cmd_apply_updates.go` — no changes to `actions/`, `executor/`, or `install/`.
 
 Version fallback detection is added inside `GitHubArchiveAction.Decompose` (wildcard patterns only). When `FetchReleaseAssets` returns no matching asset for the requested version, `Decompose` retries with preceding versions via `ctx.Resolver.ListGitHubVersions`, selects the first version with a matching asset, and calls `ctx.GetReporter().Warn(...)` with a structured fallback message. This requires one new field on `EvalContext` — `Reporter progress.Reporter`, with a `GetReporter()` nil-safe accessor — mirroring `ExecutionContext.Reporter`. Callers that generate plans for the background install path pass the same `InboxReporter` through both the executor and the plan generator; other callers (validation pipelines, eval paths) are unaffected because `GetReporter()` returns a `NoopReporter{}` when nil.
 
@@ -183,6 +183,10 @@ Static asset patterns (non-wildcard `github_archive` recipes) are out of scope f
 The cache staleness tradeoff — `UpdateCheckEntry.LatestWithinPin` records X, but X-1 was installed — is accepted for this design. The next background check will see X still as "latest within pin" and attempt X again. If X still has no assets, `Decompose` will fall back again and a new notice will fire. This creates a benign loop until upstream fixes the release; it's preferable to fetching asset lists during the background check phase, which would add significant latency to every background check run.
 
 ## Solution Architecture
+
+> The success notice this section has `MaybeAutoApply` write is now written by the
+> notices subscriber of the install event bus. See
+> [DESIGN-notices-install-event-bus.md](DESIGN-notices-install-event-bus.md).
 
 ### Overview
 
@@ -202,7 +206,7 @@ Background path:
 
 **`internal/progress/inbox_reporter.go`** (new)
 
-`InboxReporter` implements `progress.Reporter`. It accumulates `Warn()` and `DeferWarn()` messages in memory and writes a single `Notice` to disk on `Stop()`. `Status()` and `Log()` are no-ops (no terminal, no log sink). `FlushDeferred()` moves deferred messages to the immediate slice without writing to disk.
+`InboxReporter` implements `progress.Reporter`. It accumulates `Warn()` and `DeferWarn()` messages in memory and adds them to the tool's `Notice` on `Stop()`. `Status()` and `Log()` are no-ops (no terminal, no log sink). `FlushDeferred()` moves deferred messages to the immediate slice without writing to disk.
 
 ```go
 type InboxReporter struct {
@@ -230,13 +234,7 @@ func (r *InboxReporter) Stop() {
             break
         }
     }
-    _ = notices.WriteNotice(r.noticesDir, &notices.Notice{
-        Tool:      r.toolName,
-        Timestamp: time.Now(),
-        Shown:     false,
-        Kind:      kind,
-        Messages:  msgs,
-    })
+    _ = notices.AddMessages(r.noticesDir, r.toolName, kind, msgs, r.started)
 }
 ```
 
@@ -314,7 +312,7 @@ _ = notices.WriteNotice(noticesDir, &notices.Notice{
 })
 ```
 
-This write happens inside `runInstallWithExternalReporter`, before the deferred `reporter.Stop()`. The ordering is deliberate: `InboxReporter.Stop()` runs after and overwrites this notice only if warnings accumulated. If no warnings fired, `Stop()` returns early and the success notice from apply.go is preserved. This means warnings always win (they include `Messages`), and the success-only path gets the simple success notice. Both notices set `AttemptedVersion` so the installed version is always visible.
+This write happens inside `runInstallWithExternalReporter`, before the deferred `reporter.Stop()`. The ordering is deliberate: `InboxReporter.Stop()` runs after and adds its `Messages` to this notice if warnings accumulated. If no warnings fired, `Stop()` returns early and the notice stays as it is. Either way `AttemptedVersion` stays, so the version the update was for is always recorded. After a version fallback the warning names the version that was installed. A failure notice keeps its error, its count and its `Kind`.
 
 **`cmd/tsuku/update.go`** (modified)
 
@@ -347,8 +345,8 @@ apply-updates subprocess
             └─ InboxReporter.Stop()
                  ├─ msgs = ["version_fallback: vX-1 instead of vX"]
                  ├─ kind = KindVersionFallback (escalated)
-                 └─ WriteNotice(tool, Kind=KindVersionFallback, Messages=[...])
-                      └─ overwrites success notice from apply.go (correct)
+                 └─ AddMessages(tool, Kind=KindVersionFallback, Messages=[...])
+                      └─ adds the messages to the update's notice
 
 Next interactive command:
   DisplayNotifications → renderUnshownNotices
@@ -445,14 +443,14 @@ The existing `progress.Reporter` contract prohibits passing secrets (API tokens,
 
 ### Negative
 
-- `InboxReporter.Stop()` writes a notice only when warnings accumulated. If the success notice from `apply.go` and the InboxReporter both write, the InboxReporter's `WriteNotice` overwrites the apply.go notice. If ordering is wrong (apply.go writes after InboxReporter.Stop()), the success notice clobbers warnings. This requires careful ordering discipline.
+- `InboxReporter.Stop()` writes a notice only when warnings accumulated. It adds them to the notice the update wrote. If ordering is wrong (the update's notice is written after InboxReporter.Stop()), that notice clobbers the warnings. This requires careful ordering discipline.
 - Cache staleness: `LatestWithinPin` records version X, but X-1 was installed. The next background check will queue X again. If the release is permanently broken, users see a version fallback notice on every background check cycle.
 - Static pattern recipes get no fallback in v1. Users of deno, eza, ripgrep, and similar static-pattern tools won't benefit from fallback detection.
 - The `version_fallback:` structured prefix in `Warn()` messages is an informal convention. If another Warn message happens to contain that string, `InboxReporter.Stop()` will incorrectly escalate the Kind.
 
 ### Mitigations
 
-- Ordering discipline: `apply.go` success-notice write executes inside `runInstallWithExternalReporter` before the deferred `Stop()`. The defer guarantee ensures InboxReporter.Stop() always runs after, with its overwrite semantics producing the correct result. This is documented explicitly in the implementation.
+- Ordering discipline: `apply.go` success-notice write executes inside `runInstallWithExternalReporter` before the deferred `Stop()`. The defer guarantee ensures InboxReporter.Stop() always runs after, so the warnings are added to the update's notice. This is documented explicitly in the implementation.
 - Cache staleness loop is benign: once upstream fixes the release (uploads the missing asset), the next background check finds a healthy asset and installs it without fallback. The loop terminates naturally.
 - Static pattern limitation is documented as a known gap. The wildcard path proves the approach; follow-on work can add HEAD checks for static patterns once the real-world failure frequency justifies it.
 - The structured prefix convention is internal to `InboxReporter` and not part of the public `Reporter` interface. It can be replaced with a typed warning mechanism (e.g., `WarnKind(kind, format, ...)`) in a follow-on without breaking call sites.

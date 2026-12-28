@@ -91,4 +91,4 @@ To add a recipe to the embedded list:
 
 ### Design Reference
 
-See [DESIGN-embedded-recipe-list.md](designs/DESIGN-embedded-recipe-list.md) for the complete design rationale and validation approach.
+See [DESIGN-embedded-recipe-list.md](designs/current/DESIGN-embedded-recipe-list.md) for the complete design rationale and validation approach.

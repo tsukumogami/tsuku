@@ -395,9 +395,9 @@ binaries = ["Contents/Resources/app/bin/code"]
 
 | Composite | Decomposes To | Example Recipe Use |
 |-----------|---------------|--------------------|
-| `cargo_install` | download + extract + cargo_build | Install Rust crate from source |
+| `cargo_install` | cargo_build | Install Rust crate from source |
 | `gem_install` | download + extract + gem_exec | Install Ruby gem from source |
-| `go_install` | download + extract + go_build | Install Go module from source |
+| `go_install` | go_build | Install Go module from source |
 | `nix_install` | nix_realize | Install from Nix flake |
 | `npm_install` | download + extract + npm_exec | Install Node.js package from source |
 | `pipx_install` | download + extract + pip_exec | Install Python package from source |
@@ -413,7 +413,7 @@ When you run `tsuku eval`, tsuku processes the recipe and:
 1. Loads the recipe and resolves version information
 2. For each composite action, calls its decomposition logic
 3. For `github_archive`, this includes:
-   - Resolving asset patterns (e.g., `rg-*-x86_64-linux.tar.gz`)
+   - Resolving asset patterns (e.g., `ripgrep-*-x86_64-unknown-linux-musl.tar.gz`)
    - Constructing download URLs
    - Pre-downloading to compute checksums
 4. Returns a plan containing only primitives
@@ -437,10 +437,10 @@ Plans should never contain composite actions because:
 Recipe with `github_archive` composite:
 
 ```toml
-[[recipe.actions]]
+[[steps]]
 action = "github_archive"
 repo = "BurntSushi/ripgrep"
-asset_pattern = "rg-*-x86_64-unknown-linux-musl.tar.gz"
+asset_pattern = "ripgrep-*-x86_64-unknown-linux-musl.tar.gz"
 strip_dirs = 1
 binaries = ["rg"]
 ```
@@ -453,8 +453,8 @@ After `tsuku eval`, the plan contains:
     {
       "action": "download_file",
       "params": {
-        "url": "https://github.com/BurntSushi/ripgrep/releases/download/14.1.0/rg-14.1.0-x86_64-unknown-linux-musl.tar.gz",
-        "dest": "rg-14.1.0-x86_64-unknown-linux-musl.tar.gz"
+        "url": "https://github.com/BurntSushi/ripgrep/releases/download/14.1.0/ripgrep-14.1.0-x86_64-unknown-linux-musl.tar.gz",
+        "dest": "ripgrep-14.1.0-x86_64-unknown-linux-musl.tar.gz"
       },
       "checksum": "sha256:1234567890abcdef...",
       "size": 2048576
@@ -462,7 +462,7 @@ After `tsuku eval`, the plan contains:
     {
       "action": "extract",
       "params": {
-        "archive": "rg-14.1.0-x86_64-unknown-linux-musl.tar.gz",
+        "archive": "ripgrep-14.1.0-x86_64-unknown-linux-musl.tar.gz",
         "format": "tar.gz",
         "strip_dirs": 1
       }
@@ -575,10 +575,11 @@ tsuku eval lazygit | jq '.deterministic'
 Recipe authors write composites for convenience:
 
 ```toml
-[[recipe.actions]]
+[[steps]]
 action = "github_archive"
 repo = "BurntSushi/ripgrep"
-asset_pattern = "rg-*-{{os}}-{{arch}}.tar.gz"
+asset_pattern = "ripgrep-{version}-x86_64-unknown-linux-musl.tar.gz"
+strip_dirs = 1
 binaries = ["rg"]
 ```
 
@@ -605,23 +606,21 @@ Ecosystem primitives handle complex build scenarios that require external toolin
 Recipe defines a Go module to build:
 
 ```toml
-[[recipe.actions]]
-action = "go_build"
+[[steps]]
+action = "go_install"
 module = "github.com/jesseduffield/lazygit"
 executables = ["lazygit"]
 ```
 
 During eval, tsuku:
-1. Downloads source at specified version
-2. Runs `go mod download` to fetch dependencies
-3. Captures go.sum into the plan
-4. Records Go version
+1. Runs `go get` for the module at the specified version, in a temporary module
+2. Captures go.sum into the plan
+3. Records Go version
 
 During exec, tsuku:
-1. Downloads source (same version)
-2. Writes captured go.sum
-3. Runs `go build` with `GOPROXY=off` (use only local cache)
-4. Installs resulting binary
+1. Writes captured go.sum
+2. Runs `go mod download` and `go mod verify`
+3. Runs `go install` for the same version, with network access
 
 Result: Reproducible Go builds with locked dependencies, but compiler version may vary.
 
@@ -630,15 +629,15 @@ Result: Reproducible Go builds with locked dependencies, but compiler version ma
 Recipe defines a Rust crate:
 
 ```toml
-[[recipe.actions]]
-action = "cargo_build"
+[[steps]]
+action = "cargo_install"
 crate = "ripgrep"
 executables = ["rg"]
 ```
 
 During eval, tsuku:
 1. Downloads crate at specified version
-2. Runs `cargo fetch` to download dependencies
+2. Uses the crate's own Cargo.lock, or runs `cargo generate-lockfile` if it has none
 3. Captures Cargo.lock into plan
 4. Records Rust version
 
@@ -664,15 +663,18 @@ Use pre-built binaries (prefer file primitives) or Nix:
 
 ```toml
 # Option 1: Pre-built binaries (deterministic)
-[[recipe.actions]]
+[[steps]]
 action = "github_archive"
 repo = "BurntSushi/ripgrep"
+asset_pattern = "ripgrep-{version}-x86_64-unknown-linux-musl.tar.gz"
+strip_dirs = 1
 binaries = ["rg"]
 
 # Option 2: Nix (fully deterministic if built locally)
-[[recipe.actions]]
-action = "nix_realize"
-flake_ref = "nixpkgs#ripgrep"
+[[steps]]
+action = "nix_install"
+package = "ripgrep"
+executables = ["rg"]
 ```
 
 ## Build Environment Configuration
@@ -690,13 +692,13 @@ This ensures autotools and cmake can find tsuku-provided dependencies without ma
 Example:
 ```toml
 # This recipe depends on zlib
-[[recipe.actions]]
+[[steps]]
 action = "configure_make"
-url = "https://ftp.gnu.org/gnu/gdbm/gdbm-1.23.tar.gz"
-configure_flags = ["--disable-shared"]
+source_dir = "gdbm-{version}"
+configure_args = ["--disable-shared"]
 
 # During build, tsuku automatically:
-# 1. Installs make and zig as implicit dependencies
+# 1. Installs make, zig and pkg-config as implicit dependencies
 # 2. Sets CC=zig cc (if no system compiler)
 # 3. Sets CPPFLAGS=-I$TSUKU_HOME/tools/zlib-x.y.z/include
 # 4. Sets LDFLAGS=-L$TSUKU_HOME/tools/zlib-x.y.z/lib

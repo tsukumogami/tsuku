@@ -16,7 +16,8 @@ var noticesCmd = &cobra.Command{
 	Long: `Display recent auto-update results.
 
 Shows tool name, attempted version, error message (if any), and timestamp for
-each update result. Failure notices persist until the tool is successfully updated.
+each update result, followed by any warnings the update gave. Failure notices
+persist until the tool is successfully updated.
 Success notices are shown once and cleared after viewing. A tool that wasn't
 updated because its recipe installs from another source now is listed with both
 sources and the command to switch.`,
@@ -70,9 +71,20 @@ sources and the command to switch.`,
 				errMsg,
 				n.Timestamp.Format("2006-01-02 15:04:05"),
 			)
-			if n.Error != "" {
+			if errMsg != n.Error {
+				fmt.Printf("  Error: %s\n", n.Error)
+			}
+			if n.ActiveVersion != "" {
+				fmt.Printf("  Active version: %s\n", n.ActiveVersion)
+			}
+			for _, msg := range n.MessageLines() {
+				fmt.Printf("  Warning: %s\n", msg)
+			}
+			switch {
+			case n.Error != "":
 				failures++
-			} else {
+			case n.AttemptedVersion != "":
+				// Without a version the notice holds only warnings.
 				successes++
 			}
 		}
@@ -82,7 +94,7 @@ sources and the command to switch.`,
 			printInfof("\n%d failure(s), %d success(es). Failed updates were auto-rolled back. Success entries cleared after viewing.\n", failures, successes)
 		case failures > 0:
 			printInfof("\n%d failure(s). Failed updates were auto-rolled back.\n", failures)
-		default:
+		case successes > 0:
 			printInfof("\n%d success(es). Cleared after viewing.\n", successes)
 		}
 

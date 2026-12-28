@@ -123,7 +123,7 @@ func TestRunSourceChange_InstalledVersionRuns(t *testing.T) {
 				if h.newProgramInstalled() || h.movedState().ActiveVersion != movedOldVersion {
 					t.Error("the program from the new source was installed")
 				}
-				n, _ := notices.ReadNotice(notices.NoticesDir(h.cfg.HomeDir), movedTool)
+				n, _ := notices.ReadNotice(notices.NoticesDir(h.cfg.HomeDir), notices.SourceNoticePrefix+movedTool)
 				if n == nil || n.Kind != notices.KindSourceChanged || !n.Shown {
 					t.Errorf("notice = %+v, want one that is listed and not shown again", n)
 				}
@@ -275,7 +275,7 @@ func TestRunSourceChange_TellsWhatTheBackgroundFound(t *testing.T) {
 	latest := "latest"
 	h.runMoved(autoinstall.ModeAuto, &latest, true)
 	dir := notices.NoticesDir(h.cfg.HomeDir)
-	n, err := notices.ReadNotice(dir, movedTool)
+	n, err := notices.ReadNotice(dir, notices.SourceNoticePrefix+movedTool)
 	if err != nil || n == nil {
 		t.Fatalf("notice = %v, error %v", n, err)
 	}

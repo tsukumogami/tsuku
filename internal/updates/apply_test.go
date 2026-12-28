@@ -1,6 +1,7 @@
 package updates
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -9,10 +10,10 @@ import (
 	"time"
 
 	"github.com/tsukumogami/tsuku/internal/config"
+	"github.com/tsukumogami/tsuku/internal/installevents"
 	"github.com/tsukumogami/tsuku/internal/notices"
 	"github.com/tsukumogami/tsuku/internal/progress"
 	"github.com/tsukumogami/tsuku/internal/project"
-	"github.com/tsukumogami/tsuku/internal/telemetry"
 	"github.com/tsukumogami/tsuku/internal/userconfig"
 )
 
@@ -95,13 +96,12 @@ func TestMaybeAutoApplySuccessfulUpdate(t *testing.T) {
 	t.Setenv("CI", "")
 	userCfg := userconfig.DefaultConfig()
 
-	tc := telemetry.NewClientWithOptions("", 0, true, false) // disabled client for test coverage
 	var installedTool, installedVersion string
 	results := MaybeAutoApply(cfg, userCfg, nil, func(toolName, version, constraint string) error {
 		installedTool = toolName
 		installedVersion = version
 		return nil
-	}, tc)
+	}, nil)
 
 	if installedTool != "test-tool" {
 		t.Errorf("installed tool = %q, want %q", installedTool, "test-tool")
@@ -129,10 +129,8 @@ func TestMaybeAutoApplySuccessfulUpdate(t *testing.T) {
 // TestMaybeAutoApplyFailureRemovesCacheEntry verifies that a failed
 // install attempt removes the cache entry (preventing repeated attempts).
 //
-// The notice-writing-on-failure behavior moved to install.Manager via
-// the install lifecycle event bus and is covered by
-// internal/notices/subscriber_test.go and the e2e integration test in
-// test/functional/. apply.go itself no longer writes notices directly.
+// The event a failure publishes is covered by
+// TestMaybeAutoApplyPublishesFailureOnce.
 func TestMaybeAutoApplyFailureRemovesCacheEntry(t *testing.T) {
 	dir := t.TempDir()
 	cacheDir := filepath.Join(dir, "cache", "updates")
@@ -166,15 +164,68 @@ func TestMaybeAutoApplyFailureRemovesCacheEntry(t *testing.T) {
 	t.Setenv("CI", "")
 	userCfg := userconfig.DefaultConfig()
 
-	tc := telemetry.NewClientWithOptions("", 0, true, false) // disabled client for test coverage
 	MaybeAutoApply(cfg, userCfg, nil, func(_, _, _ string) error {
 		return fmt.Errorf("download failed: network error")
-	}, tc)
+	}, nil)
 
 	// Cache entry should be removed (prevents repeated attempts)
 	remaining, _ := ReadEntry(cacheDir, "fail-tool")
 	if remaining != nil {
 		t.Error("cache entry should be removed after failed apply")
+	}
+}
+
+// eventLog records the events published on a bus.
+type eventLog struct{ events []installevents.Event }
+
+func (l *eventLog) Handle(e installevents.Event) { l.events = append(l.events, e) }
+
+// TestMaybeAutoApplyPublishesFailureOnce covers who publishes a failure:
+// install.Manager for its own, marked on the error, and MaybeAutoApply for
+// every other one.
+func TestMaybeAutoApplyPublishesFailureOnce(t *testing.T) {
+	stepErr := errors.New("step 1 failed")
+	cases := []struct {
+		name      string
+		err       error
+		published bool
+	}{
+		{"success", nil, false},
+		{"a step fails", stepErr, true},
+		{"the manager published it", &installevents.PublishedError{Tool: "bg-tool", Err: stepErr}, false},
+		{"the manager published it, wrapped", fmt.Errorf("x: %w", &installevents.PublishedError{Tool: "bg-tool", Err: stepErr}), false},
+		{"the manager published a dependency's failure", fmt.Errorf("x: %w", &installevents.PublishedError{Tool: "dep", Err: stepErr}), true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg, userCfg := setupBackgroundApplyTest(t, "bg-tool")
+			published := &eventLog{}
+			bus := installevents.NewBus(nil)
+			bus.Subscribe("log", published)
+
+			results := MaybeAutoApply(cfg, userCfg, nil, func(_, _, _ string) error { return tc.err }, bus)
+
+			if len(results) != 1 || !errors.Is(results[0].Err, tc.err) {
+				t.Errorf("results = %+v, want one with error %v", results, tc.err)
+			}
+			if !tc.published {
+				if len(published.events) != 0 {
+					t.Errorf("published %+v, want nothing", published.events)
+				}
+				return
+			}
+			if len(published.events) != 1 {
+				t.Fatalf("published %d events, want 1: %+v", len(published.events), published.events)
+			}
+			e, ok := published.events[0].(installevents.UpdateFailed)
+			if !ok {
+				t.Fatalf("published %T, want UpdateFailed", published.events[0])
+			}
+			if e.Tool != "bg-tool" || e.AttemptedVersion != "1.1.0" || e.FromVersion != "1.0.0" ||
+				e.ActiveAfter != "1.0.0" || e.Source != installevents.SourceAuto || !errors.Is(e.Err, tc.err) {
+				t.Errorf("published %+v", e)
+			}
+		})
 	}
 }
 
@@ -332,11 +383,10 @@ func TestMaybeAutoApplyProjectPrefixPinAllows(t *testing.T) {
 	}
 
 	var installedVersion string
-	tc := telemetry.NewClientWithOptions("", 0, true, false)
 	MaybeAutoApply(cfg, userCfg, projCfg, func(_, version, _ string) error {
 		installedVersion = version
 		return nil
-	}, tc)
+	}, nil)
 
 	if installedVersion != "20.17.0" {
 		t.Errorf("project pin '20' should allow 20.17.0 update, got installed=%q", installedVersion)
@@ -348,11 +398,10 @@ func TestMaybeAutoApplyProjectNilConfigUnchanged(t *testing.T) {
 		`{"installed":{"ripgrep":{"active_version":"13.0.0","versions":{"13.0.0":{"requested":""}}}}}`)
 
 	var installedVersion string
-	tc := telemetry.NewClientWithOptions("", 0, true, false)
 	MaybeAutoApply(cfg, userCfg, nil, func(_, version, _ string) error {
 		installedVersion = version
 		return nil
-	}, tc)
+	}, nil)
 
 	if installedVersion != "14.0.0" {
 		t.Errorf("nil project config should allow update, got installed=%q", installedVersion)
@@ -370,11 +419,10 @@ func TestMaybeAutoApplyProjectUndeclaredToolUnchanged(t *testing.T) {
 	}
 
 	var installedVersion string
-	tc := telemetry.NewClientWithOptions("", 0, true, false)
 	MaybeAutoApply(cfg, userCfg, projCfg, func(_, version, _ string) error {
 		installedVersion = version
 		return nil
-	}, tc)
+	}, nil)
 
 	if installedVersion != "14.0.0" {
 		t.Errorf("undeclared tool should use global pin, got installed=%q", installedVersion)
@@ -449,11 +497,10 @@ func TestBackgroundApplySuccessNoNoticeFromApplyDirectly(t *testing.T) {
 	}
 }
 
-// TestBackgroundApplyWarningOverwritesSuccessNotice verifies the integration
-// between MaybeAutoApply and InboxReporter on the warning path: apply.go
-// writes the success notice first; InboxReporter.Stop() then overwrites it
-// with a KindVersionFallback notice containing the accumulated messages.
-func TestBackgroundApplyWarningOverwritesSuccessNotice(t *testing.T) {
+// TestBackgroundApplyFallbackWarningIsStored verifies the integration between
+// MaybeAutoApply and InboxReporter on the warning path: InboxReporter.Stop()
+// stores the accumulated messages under KindVersionFallback.
+func TestBackgroundApplyFallbackWarningIsStored(t *testing.T) {
 	cfg, userCfg := setupBackgroundApplyTest(t, "bg-fallback-tool")
 	noticesDir := notices.NoticesDir(cfg.HomeDir)
 
@@ -468,7 +515,6 @@ func TestBackgroundApplyWarningOverwritesSuccessNotice(t *testing.T) {
 	MaybeAutoApply(cfg, userCfg, nil, installFn, nil)
 
 	// Mirror cmd_apply_updates.go: stop reporters after MaybeAutoApply.
-	// Reporter.Stop() overwrites the success notice with the richer warning.
 	for _, r := range reporters {
 		r.Stop()
 	}
