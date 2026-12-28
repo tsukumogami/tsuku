@@ -1,0 +1,172 @@
+#!/usr/bin/env bash
+set -uo pipefail
+
+# Proves mermaid.sh gives the right answer however long the text it tests is.
+#
+# The check once piped each text into grep -q. grep -q stops at its first match, a writer
+# with text left then died of SIGPIPE, and pipefail reported the match as a miss (#2901).
+# Each "long" case puts the match first and far more text than a pipe holds behind it, so
+# the old form failed it on every run. Where a miss could both hide a finding and invent
+# one, both are here.
+#
+# mermaid.sh runs as a copy in a scratch folder, beside stand-ins for the two scripts it
+# calls, and with a stand-in `gh` on PATH. Nothing here reaches GitHub.
+
+CHECKS="$(cd "$(dirname "$0")" && pwd)"
+SCRATCH=$(mktemp -d)
+trap 'rm -rf "$SCRATCH"' EXIT
+
+pass=0; fail=0
+report() {  # report <outcome> <name> [detail]
+  case "$1" in
+    PASS) pass=$((pass + 1)); echo "  [PASS] $2" ;;
+    FAIL) fail=$((fail + 1)); echo "  [FAIL] $2${3:+ -- $3}" >&2 ;;
+  esac
+}
+
+mkdir -p "$SCRATCH/checks" "$SCRATCH/bin"
+cp "$CHECKS/mermaid.sh" "$CHECKS/common.sh" "$SCRATCH/checks/"
+cat > "$SCRATCH/extract-design-issues.sh" <<'STUB'
+#!/usr/bin/env bash
+cat "$STUB_DIR/table.json"
+STUB
+cat > "$SCRATCH/extract-closing-issues.sh" <<'STUB'
+#!/usr/bin/env bash
+cat "$STUB_DIR/closing.json"
+STUB
+cat > "$SCRATCH/bin/gh" <<'STUB'
+#!/usr/bin/env bash
+case "$1 $2" in
+  "repo view") echo owner/repo ;;
+  "issue view") cat "$STUB_DIR/issue.json" ;;
+  *) echo "stand-in gh: unexpected call: $*" >&2; exit 99 ;;
+esac
+STUB
+chmod +x "$SCRATCH/extract-design-issues.sh" "$SCRATCH/extract-closing-issues.sh" "$SCRATCH/bin/gh"
+
+# table <issue>... , closing <issue>... : what the two extractors answer. The numbers are
+# JSON strings, so that jq prints a very long one as it stands. An answer that can't be
+# written ends the test: a case run without it would prove nothing.
+unwritten() { echo "mermaid self-test: a stand-in's answer could not be written" >&2; exit 1; }
+table() { jq -n '{milestones: [{entries: [$ARGS.positional[] | {type: "issue", number: .}]}]}' --args "$@" > "$SCRATCH/table.json" || unwritten; }
+closing() { jq -n '$ARGS.positional' --args "$@" > "$SCRATCH/closing.json" || unwritten; }
+
+# doc <diagram line>... : writes a Planned document holding the diagram
+doc() {
+  {
+    printf '%s\n' '---' 'status: Planned' '---' '' '## Implementation Issues' '' '```mermaid'
+    printf '%s\n' "$@"
+    printf '%s\n' '```' '' '**Legend**: Green = done'
+  } > "$SCRATCH/doc.md"
+}
+
+# expect <name> <rules it must report, in order and separated by spaces, or clean> <option>...
+# A rule reported that isn't named fails the case, as does a named one that's missing.
+expect() {
+  local name="$1" want="$2" out rc got want_rc=1; shift 2
+  if [ "$want" = clean ]; then want=""; want_rc=0; fi
+  out=$(STUB_DIR="$SCRATCH" PATH="$SCRATCH/bin:$PATH" \
+        bash "$SCRATCH/checks/mermaid.sh" "$@" "$SCRATCH/doc.md" 2>&1); rc=$?
+  out=$(sed -E 's/0{40,}/0../g' <<< "$out")
+  got=$(sed -nE 's/^\[FAIL\] .*: (MM[0-9]+[a-z]?): .*/\1/p' <<< "$out" | tr '\n' ' ')
+  got="${got% }"
+  if [ "$rc" -eq "$want_rc" ] && [ "$got" = "$want" ]; then
+    report PASS "$name"
+  else
+    report FAIL "$name" "exit $rc, reported '${got:-nothing}', wanted '${want:-nothing}'; $HINT $out"
+  fi
+}
+
+echo "mermaid self-test:"
+HINT=""
+table 1; closing
+
+echo "Short diagrams"
+doc 'graph TD' '    I1["one"]' '    I1 --> M2["two"]' '    classDef done fill:#c8e6c9' '    class I1,M2 done'
+expect "a good diagram is clean" clean --skip-status-check
+doc 'graph' '    I1["one"]' '    class I1 done'
+expect "a missing direction" "MM02" --skip-status-check
+doc 'graph LR' '    subgraph Group["g"]' '    I1["one"] ' '    I1 --> M2' '    end' '    class I1,M2 done'
+expect "an edge inside a subgraph" "MM03" --skip-status-check
+doc 'graph LR' '    subgraph Group["g"]' '    I1["one"]' '    end' '    I1 --> M2' '    class I1,M2 done'
+expect "an edge after a subgraph" clean --skip-status-check
+doc 'graph LR' '    class I1,M2 done' '    I1 --> M2'
+expect "a class before an edge" "MM04" --skip-status-check
+doc 'graph LR' '    I1["one"]' '    class I1 finished'
+expect "an unknown class" "MM05" --skip-status-check
+doc 'graph LR' '    I1["one"]' '    classDef done fill:#000000' '    class I1 done'
+expect "a wrong class color" "MM12" --skip-status-check
+doc 'graph LR' '    I1["one"]' '    class I1 done' '    style Group fill:#000000,stroke:#111111'
+expect "wrong subgraph colors" "MM13 MM13" --skip-status-check
+doc 'graph LR' '    I2["two"]' '    Other["x"]' '    class I3 done'
+expect "a wrong name, a missing and an orphan node, no class" "MM10 MM06 MM09 MM09 MM11" --skip-status-check
+
+# A Linux pipe holds 65,536 characters by default and grep reads less than 100,000 at a
+# time. One argument can hold 131,071, and the check passes each node's name as one.
+echo "Long texts"
+HINT="pipefail can report a match as a miss (#2901):"
+ZEROS=$(printf '%0120000d' 0)
+FILLER="$ZEROS$ZEROS$ZEROS"
+
+doc 'flowchart LR' '    I1["one"]' "    %% $FILLER" '    class I1 done'
+expect "long, flowchart on top is reported" "MM01" --skip-status-check
+
+doc 'graph LR' '    subgraph M5["m"]' '    I1["one"]' '    end' "    subgraph Z$FILLER" '    end' '    class I1 done'
+expect "long, a subgraph named M5 is not taken for a node" clean --skip-status-check
+doc 'graph LR' '    subgraph Group["g"]' '    I1["one"]' '    end' "    subgraph Z$FILLER" '    end' '    class I1 done'
+expect "long, a subgraph's name is not a badly named node" clean --skip-status-check
+
+table 1 "2$ZEROS" "3$ZEROS" "4$ZEROS"
+doc 'graph LR' '    I1["one"]' "    class I1,I2$ZEROS,I3$ZEROS,I4$ZEROS done"
+expect "long, the first issue is found in table, diagram and classes" clean --skip-status-check
+table 1
+
+closing 1 "2$ZEROS" "3$ZEROS" "4$ZEROS"
+issue() {  # issue <state> <label>... : what GitHub says of every issue
+  local state="$1"; shift
+  jq -n --arg state "$state" '{state: $state, labels: [$ARGS.positional[] | {name: .}]}' --args "$@" > "$SCRATCH/issue.json" || unwritten
+}
+issue OPEN
+printf '{"I1": {"state": "OPEN"}}\n' > "$SCRATCH/state.json"
+for source in "a state file" "GitHub"; do
+  options=(--pr 7)
+  if [ "$source" = "a state file" ]; then options+=(--github-state "$SCRATCH/state.json"); fi
+  doc 'graph LR' '    I1["one"]' '    class I1 done'
+  expect "long, an issue the pull request closes may be done ($source)" clean "${options[@]}"
+  doc 'graph LR' '    I1["one"]' '    class I1 ready'
+  expect "long, an issue the pull request closes must be done ($source)" "MM15" "${options[@]}"
+done
+closing
+
+# label, the class it asks for, the rule for a missing class, the rule for a missing label
+LABELS="needs-design needsDesign MM16a MM16b
+needs-prd needsPrd MM16e MM16f
+needs-spike needsSpike MM16g MM16h
+needs-decision needsDecision MM16i MM16j
+tracks-design tracksDesign MM16c MM16d
+tracks-plan tracksPlan MM16k MM16l"
+
+while read -r label class no_class no_label; do
+  issue OPEN "$label" "a$ZEROS" "b$ZEROS" "c$ZEROS"
+  doc 'graph LR' '    I1["one"]' '    class I1 ready'
+  expect "long, label $label asks for its class" "$no_class" --pr 7
+  # A tracks- class also needs a child row (MM21), which has nothing to do with labels.
+  child=""; if [[ "$class" == tracks* ]]; then child="MM21"; fi
+  doc 'graph LR' '    I1["one"]' "    class I1 $class"
+  expect "long, class $class has its label" "${child:-clean}" --pr 7
+  HINT=""
+  issue OPEN "$label-x" "x-$label"
+  expect "a label that only contains $label doesn't count" "$no_label${child:+ $child}" --pr 7
+  HINT="pipefail can report a match as a miss (#2901):"
+done <<< "$LABELS"
+
+echo "Label answers jq can't read"
+HINT=""
+doc 'graph LR' '    I1["one"]' '    class I1 needsDesign'
+printf '{"state": "OPEN"}\n' > "$SCRATCH/issue.json"
+expect "no labels field counts as no label" "MM16b" --pr 7
+printf '{"state": "OPEN", "labels": [{"name": "needs-design"}, "x"]}\n' > "$SCRATCH/issue.json"
+expect "labels jq fails on count as no label" "MM16b" --pr 7
+
+echo "mermaid self-test: $pass passed, $fail failed."
+[ "$fail" -eq 0 ]

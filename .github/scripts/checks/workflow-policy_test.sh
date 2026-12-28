@@ -48,7 +48,7 @@ run_mutation() {
   out=$(python3 "$CHECK" --registry "$sandbox/registry.yml" --workflows "$sandbox/workflows" 2>&1); rc=$?
   if [ "$rc" -ne "$want_exit" ]; then
     report FAIL "$name" "exit $rc, wanted $want_exit"
-  elif [ -n "$want_text" ] && ! printf '%s' "$out" | grep -qF -- "$want_text"; then
+  elif [ -n "$want_text" ] && ! grep -qF -- "$want_text" <<< "$out"; then
     report FAIL "$name" "output lacked: $want_text"
   else
     report PASS "$name"
@@ -188,7 +188,7 @@ echo "Floor and pin"
 # Zero-floor: point it at a directory with no workflows at all.
 empty_dir=$(mktemp -d); mkdir -p "$empty_dir/workflows"
 out=$(python3 "$CHECK" --registry "$REGISTRY" --workflows "$empty_dir/workflows" 2>&1); rc=$?
-if [ $rc -eq 2 ] && printf '%s' "$out" | grep -qF "examined nothing"; then
+if [ $rc -eq 2 ] && grep -qF "examined nothing" <<< "$out"; then
   report PASS "an empty workflow directory fails the zero-floor"
 else
   report FAIL "an empty workflow directory fails the zero-floor" "exit $rc"
@@ -197,7 +197,7 @@ rm -rf "$empty_dir"
 
 # The pinned count is a real assertion, not decoration.
 out=$(python3 "$CHECK" --registry "$REGISTRY" --workflows "$WORKFLOWS" --expect-scheduled 23 2>&1); rc=$?
-if [ $rc -eq 1 ] && printf '%s' "$out" | grep -qF "expected 23"; then
+if [ $rc -eq 1 ] && grep -qF "expected 23" <<< "$out"; then
   report PASS "a count differing from the pin is reported"
 else
   report FAIL "a count differing from the pin is reported" "exit $rc"
@@ -254,7 +254,7 @@ elif git -C "$REPO_ROOT" diff --quiet -- "$reg"; then
     report VOID "--ref reads the registry from the ref, not from disk" "mutation changed nothing"
   else
     out=$(python3 "$CHECK" --registry "$reg" --workflows "$WORKFLOWS" --ref HEAD 2>&1); rc=$?
-    if [ $rc -eq 0 ] && ! printf '%s' "$out" | grep -q 'Working Tree'; then
+    if [ $rc -eq 0 ] && ! grep -q 'Working Tree' <<< "$out"; then
       report PASS "--ref reads the registry from the ref, not from disk"
     else
       report FAIL "--ref reads the registry from the ref, not from disk" "exit $rc; working-tree entry leaked into a ref run"
