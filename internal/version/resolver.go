@@ -74,7 +74,7 @@ func validateIP(ip net.IP, host string) error {
 // If github_token is available (via env var or config file), it will be used for authenticated requests.
 // Options can be used to override default registry URLs for testing.
 func New(opts ...Option) *Resolver {
-	var githubHTTPClient *http.Client
+	githubHTTPClient := &http.Client{}
 	authenticated := false
 
 	// Check for GitHub token via secrets package (env var, then config file)
@@ -85,8 +85,8 @@ func New(opts ...Option) *Resolver {
 	}
 
 	r := &Resolver{
-		client:              github.NewClient(githubHTTPClient),
-		httpClient:          NewHTTPClient(),                   // HTTP client with proper timeouts
+		client:              github.NewClient(withRetry(githubHTTPClient)),
+		httpClient:          withRetry(NewHTTPClient()),        // HTTP client with proper timeouts
 		registry:            NewRegistry(),                     // Initialize with default resolvers
 		npmRegistryURL:      "https://registry.npmjs.org",      // Production default
 		pypiRegistryURL:     "https://pypi.org",                // Production default
