@@ -301,24 +301,27 @@ if [[ -n "$GRAPH_LINE" ]]; then
     fi
 fi
 
-# BARE_CONTENT is the diagram with the text of quoted node labels taken out, so that an arrow in
-# one isn't read as an edge. Only quotes directly inside their own brackets count, with no such
-# bracket in the text: in I1["one] --> I2[two"] the arrow stays. An arrow in any other label
-# stays too, since where such a label ends can't be told from an edge: MM03 and MM04 refuse it.
-# The last group in the pattern steps over every other quoted text and every label without quotes
-# and keeps it (\1), so that a bracket or quote in one can't pair with one in the next.
-# With an odd number of quotes on any line, a label may run over the line's end or a quote has no
-# pair. Which quotes belong together is unsure then, so the whole diagram stays as it is.
+# BARE_CONTENT is the diagram without the labels of nodes that stand alone on their line, so that
+# an arrow in such a label isn't read as an edge. A line with anything else on it, an edge above
+# all, stays whole, and so does a label with its own kind of bracket in its text: I1["one] -->
+# I2[two"] is one label to Mermaid, but two with a quote mark missing in each to whoever wrote it.
+# Labels go only if it's certain which quotes belong together: every line with a quote mark has to
+# be one node or one subgraph with such a label. A quote in a name, a label over two lines or a %
+# (it can start a comment) leaves the whole diagram as it is, and so do click and accDescr, whose
+# text can hold a quote mark without a pair. MM03 and MM04 then refuse an arrow in a label too,
+# but they don't miss an edge.
+LABEL='(\["[^]["%]*"\]|\("[^()"%]*"\)|\{"[^{}"%]*"\})'
 BARE_CONTENT=$MERMAID_CONTENT
-if ! grep -qvE '^[^"]*("[^"]*"[^"]*)*$' <<< "$MERMAID_CONTENT"; then
-    BARE_CONTENT=$(sed -E 's#\["[^]["]*"\]|\("[^()"]*"\)|\{"[^{}"]*"\}|("[^"]*"|\[[^][(){}"/\][^]]*\]|\([^][(){}"/\][^)]*\)|\{[^][(){}"/\][^}]*\})#""\1#g' <<< "$MERMAID_CONTENT")
+if ! grep -qvE '^[^"]*$|^\s*(subgraph\s+)?[A-Za-z0-9_]+'"$LABEL"'\s*$' <<< "$MERMAID_CONTENT" \
+    && ! grep -qE 'click|accDescr' <<< "$MERMAID_CONTENT"; then
+    BARE_CONTENT=$(sed -E 's/^(\s*[A-Za-z0-9_]+)'"$LABEL"'\s*$/\1/' <<< "$MERMAID_CONTENT")
 fi
 
 # MM03: Check for edges inside subgraph blocks
 # Track subgraph depth and detect edges (-->, ---)
 IN_SUBGRAPH=0
 LINE_NUM=0
-while IFS= read -r line && IFS= read -r BARE_LINE <&3; do
+while IFS= read -r line; do
     LINE_NUM=$((LINE_NUM + 1))
     # Skip empty lines and comments
     [[ -z "$line" || "$line" =~ ^[[:space:]]*%% ]] && continue
@@ -333,16 +336,16 @@ while IFS= read -r line && IFS= read -r BARE_LINE <&3; do
 
     # Check for edge while inside subgraph
     if [[ $IN_SUBGRAPH -gt 0 ]]; then
-        if grep -qE -- '-->|---' <<< "$BARE_LINE"; then
+        if grep -qE -- '-->|---' <<< "$line"; then
             # Extract the edge for error message
-            EDGE=$(echo "$BARE_LINE" | grep -oE -- '[A-Za-z0-9_]+\s*(-->|---)\s*[A-Za-z0-9_]+' | head -1 || true)
+            EDGE=$(echo "$line" | grep -oE -- '[A-Za-z0-9_]+\s*(-->|---)\s*[A-Za-z0-9_]+' | head -1 || true)
             # An edge from a labelled node doesn't match: show the whole line instead
             [[ -n "$EDGE" ]] || EDGE=$(echo "$line" | sed 's/^\s*//; s/\s*$//')
             emit_fail "MM03: Mermaid edge inside subgraph will not render: '$EDGE'. See: .github/scripts/docs/MM03.md"
             FAILED=1
         fi
     fi
-done <<< "$MERMAID_CONTENT" 3<<< "$BARE_CONTENT"
+done <<< "$BARE_CONTENT"
 
 # MM04: Check class definitions come after all edges
 # Find line numbers of last edge and first class/classDef
