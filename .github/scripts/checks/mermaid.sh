@@ -50,6 +50,8 @@
 #   1 - One or more checks failed
 #   2 - Operational error
 
+# An assignment whose pipeline fails ends the script here with no message. One that greps for
+# something a diagram may lack, or that ends in head, needs `|| true`.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -298,7 +300,9 @@ while IFS= read -r line; do
     if [[ $IN_SUBGRAPH -gt 0 ]]; then
         if grep -qE -- '-->|---' <<< "$line"; then
             # Extract the edge for error message
-            EDGE=$(echo "$line" | grep -oE -- '[A-Za-z0-9_]+\s*(-->|---)\s*[A-Za-z0-9_]+' | head -1)
+            EDGE=$(echo "$line" | grep -oE -- '[A-Za-z0-9_]+\s*(-->|---)\s*[A-Za-z0-9_]+' | head -1 || true)
+            # An edge from a labelled node doesn't match: show the whole line instead
+            [[ -n "$EDGE" ]] || EDGE=$(echo "$line" | sed 's/^\s*//; s/\s*$//')
             emit_fail "MM03: Mermaid edge inside subgraph will not render: '$EDGE'. See: .github/scripts/docs/MM03.md"
             FAILED=1
         fi
@@ -421,7 +425,7 @@ fi
 # MM11: Every node must have a class assigned
 # Extract all nodes that have class assignments
 CLASSED_NODES=$(echo "$MERMAID_CONTENT" | grep -E '^\s*class\s+' | \
-    sed 's/^\s*class\s*//' | sed 's/\s*[a-zA-Z]*$//' | tr ',' '\n' | tr -d ' ' | sort -u)
+    sed 's/^\s*class\s*//' | sed 's/\s*[a-zA-Z]*$//' | tr ',' '\n' | tr -d ' ' | sort -u || true)
 
 if [[ -n "$DIAGRAM_NODES" ]]; then
     while IFS= read -r node; do
@@ -483,7 +487,7 @@ if [[ "$SKIP_STATUS_CHECK" -eq 0 ]] && { [[ -n "$GITHUB_STATE_FILE" ]] || comman
         # Match edges: I/M nodes connected by --> or ---
         if grep -qE -- '[IM][0-9]+\s*(-->|---)\s*[IM][0-9]+' <<< "$line"; then
             # Extract source and target
-            SOURCE=$(echo "$line" | grep -oE '[IM][0-9]+' | head -1)
+            SOURCE=$(echo "$line" | grep -oE '[IM][0-9]+' | head -1 || true)
             TARGET=$(echo "$line" | grep -oE '[IM][0-9]+' | tail -1)
             if [[ -n "$SOURCE" && -n "$TARGET" && "$SOURCE" != "$TARGET" ]]; then
                 # Add source as a blocker of target
@@ -498,7 +502,8 @@ if [[ "$SKIP_STATUS_CHECK" -eq 0 ]] && { [[ -n "$GITHUB_STATE_FILE" ]] || comman
         if grep -qE '^\s*class\s+' <<< "$line"; then
             # Format: class I123,I456 done
             CLASS_NAME=$(echo "$line" | awk '{print $NF}')
-            NODES_STR=$(echo "$line" | sed 's/^\s*class\s*//' | sed "s/\s*${CLASS_NAME}$//" | tr -d ' ')
+            # The name comes off as plain text: in a sed pattern, one like a/b is an error
+            NODES_STR=$(echo "${line%"$CLASS_NAME"}" | sed 's/^\s*class\s*//; s/\s*$//' | tr -d ' ')
             IFS=',' read -ra NODE_LIST <<< "$NODES_STR"
             for node in "${NODE_LIST[@]}"; do
                 [[ -n "$node" ]] && ACTUAL_CLASS[$node]="$CLASS_NAME"
@@ -868,7 +873,7 @@ if [[ -n "$DIAGRAM_NODES" ]] && grep -q "^## Implementation Issues" "$DOC_PATH";
         while IFS= read -r line; do
             if grep -qE '^\s*class\s+' <<< "$line"; then
                 CLASS_NAME=$(echo "$line" | awk '{print $NF}')
-                NODES_STR=$(echo "$line" | sed 's/^\s*class\s*//' | sed "s/\s*${CLASS_NAME}$//" | tr -d ' ')
+                NODES_STR=$(echo "${line%"$CLASS_NAME"}" | sed 's/^\s*class\s*//; s/\s*$//' | tr -d ' ')
                 IFS=',' read -ra NODE_LIST <<< "$NODES_STR"
                 for node in "${NODE_LIST[@]}"; do
                     [[ -n "$node" ]] && ACTUAL_CLASS[$node]="$CLASS_NAME"
