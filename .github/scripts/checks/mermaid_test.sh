@@ -310,6 +310,41 @@ doc 'graph LR' '    I1["one"]' '    class I1 tracksDesign '
 printf '%s\n' '| [#1: one](u/1) | None |' >> "$SCRATCH/doc.md"
 expect "a class with a blank after it is checked against the child rows" "MM21" --skip-status-check
 
+# Every rule that reads nodes, their classes or the state of an issue, each with a document it
+# must refuse. The arrow in I1's label and the blanks after the classes must not hide the fault.
+echo "Faults beside a blank and an arrow in a label"
+HINT="a blank after a class or an arrow in a label hides the fault (#2918):"
+table 1 2 3
+# hidden <rules> <class of I2> <state of I2> <label of I2 on GitHub, or ""> [diagram line]...
+hidden() {
+  local rules="$1" class="$2" state="$3" label="$4"; shift 4
+  jq -n --arg state "$state" --arg label "$label" '{I1: {state: "OPEN"}, I3: {state: "OPEN"},
+    I2: {state: $state, labels: [$label | select(. != "")]}}' > "$SCRATCH/state.json" || unwritten
+  doc 'graph LR' '    I1["rename I3 --> I2"]' '    I2["two"]' '    I3["three"]' "$@" \
+    '    class I1,I3 ready ' "    class I2 $class "
+  expect "$rules, I2 is $class and $state${label:+, labelled $label}" "$rules" --github-state "$SCRATCH/state.json"
+}
+hidden MM09 ready OPEN "" '    I4["four"]' '    class I4 ready '
+hidden MM10 ready OPEN "" '    Other["x"]'
+hidden MM11 ready OPEN "" '    M4["four"]'
+hidden MM15 ready CLOSED ""
+hidden MM15 "done" OPEN ""
+while read -r label class no_class no_label; do
+  hidden "$no_class MM17" blocked OPEN "$label"
+  child=""; if [[ "$class" == tracks* ]]; then child=" MM21"; fi
+  hidden "$no_label$child" "$class" OPEN ""
+done <<< "$LABELS"
+hidden MM17 blocked OPEN ""
+hidden MM18 ready OPEN "" '    I3 --> I2'
+hidden MM19 needsDesign OPEN needs-design '    I3 --> I2'
+table 1 2 3 4
+hidden MM06 ready OPEN ""
+table 1
+printf '%s\n' '---' 'status: Current' '---' > "$SCRATCH/DESIGN-c.md"
+doc 'graph LR' '    I1["old --> new"]' '    class I1 tracksDesign '
+printf '%s\n' '| [#1: one](u/1) | None |' '| ^_Child: [DESIGN-c.md](DESIGN-c.md)_ | |' >> "$SCRATCH/doc.md"
+expect "MM20, a finished child design" "MM20" --skip-status-check
+
 # text <line>... : writes a Planned document with these lines and nothing else
 text() { printf '%s\n' '---' 'status: Planned' '---' '' "$@" > "$SCRATCH/doc.md"; }
 OTHER=('```mermaid' 'graph LR' '    A --> B' '```' '')
