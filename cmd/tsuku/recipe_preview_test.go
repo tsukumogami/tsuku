@@ -148,8 +148,8 @@ func answerPreview(t *testing.T, answer string, command func()) commandOutcome {
 
 	close(ended)
 	os.Stdin, isInteractive = origStdin, origInteractive
+	_ = stdin.Close() // ends a write nobody reads
 	<-done
-	_ = stdin.Close()
 	return out
 }
 

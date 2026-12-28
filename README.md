@@ -147,7 +147,7 @@ tsuku install <tool>
 
 When a recipe doesn't exist, tsuku queries the curated registry first, then parallel-probes package registries (npm, PyPI, crates.io, RubyGems, Go, CPAN, Homebrew Cask) within 3 seconds. If multiple registries have the tool, tsuku picks the highest-priority match.
 
-Use `--from` to override automatic discovery with an explicit source (see below). It stops if `$TSUKU_HOME/recipes/` already has a different recipe with that name; add `--force` to replace it, which also skips security warnings and the recipe preview. The two are compared after the recipe was generated, so a run with a language model has its cost even if it stops. If you cancel the recipe preview, tsuku installs nothing and exits with code 13.
+Use `--from` to override automatic discovery with an explicit source (see below). It stops if `$TSUKU_HOME/recipes/` already has a different recipe with that name; add `--force` to replace it, which also skips security warnings and the recipe preview. The two are compared after the recipe was generated, so a run with a language model has its cost even if it stops. If you cancel the recipe preview, tsuku stops with exit code 13 and leaves the tool as it was.
 
 ### Install from distributed sources
 

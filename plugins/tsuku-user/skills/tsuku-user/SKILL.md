@@ -408,7 +408,8 @@ When a command fails, the exit code tells you what went wrong:
 Codes 10 through 14 come from `tsuku run` and so from the command-not-found
 hook and from shims — see the section above for what each one means in
 practice. Code 13 also comes from `tsuku install`, when somebody declines the
-install or cancels the recipe preview; nothing is installed then.
+install or cancels the recipe preview. That tool isn't installed then; tools
+named before it in the same command stay installed.
 Code 16 comes from `tsuku install` with no arguments, and it is the
 one worth scripting against rather than retrying: a retry cannot supply an
 approval nobody gave. It outranks the install-failure codes, so a run that both
