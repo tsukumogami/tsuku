@@ -1,7 +1,9 @@
 package main
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 
 	"github.com/tsukumogami/tsuku/internal/install"
 )
@@ -29,8 +31,9 @@ func (e *failedVerification) Error() string {
 	switch {
 	case e.stepBackErr != nil && e.after.Active == "":
 		outcome += fmt.Sprintf("; no version is active now (tsuku couldn't go back: %v)", e.stepBackErr)
-	case e.stepBackErr != nil && e.after.Active == e.version:
-		outcome += fmt.Sprintf("; %s is active now, and 'tsuku rollback %s' tries again (tsuku couldn't go back: %v)",
+	// Rollback can't help if the old version's folder is gone.
+	case e.stepBackErr != nil && e.after.Active == e.version && !errors.Is(e.stepBackErr, fs.ErrNotExist):
+		outcome += fmt.Sprintf("; %s is active now, and 'tsuku rollback %s' switches back (tsuku couldn't go back: %v)",
 			e.after.Active, e.tool, e.stepBackErr)
 	case e.stepBackErr != nil:
 		outcome += fmt.Sprintf("; %s is active now (tsuku couldn't go back: %v)", e.after.Active, e.stepBackErr)

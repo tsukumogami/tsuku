@@ -26,7 +26,6 @@ type ToolSnapshot struct {
 	name   string
 	before *ToolState // nil if the tool wasn't installed
 
-	onDisk  map[string]bool      // versions that had a folder
 	current map[string]savedPath // every entry of tools/current, by path
 	outside map[string]savedPath // files the installed versions recorded, by path
 	err     error                // why the snapshot is incomplete
@@ -52,7 +51,6 @@ func (m *Manager) SnapshotTool(name string, before *ToolState) *ToolSnapshot {
 		m:       m,
 		name:    name,
 		before:  before,
-		onDisk:  make(map[string]bool),
 		current: make(map[string]savedPath),
 		outside: make(map[string]savedPath),
 	}
@@ -70,17 +68,6 @@ func (m *Manager) SnapshotTool(name string, before *ToolState) *ToolSnapshot {
 	if activeVersionOf(state.Installed[name]) != activeVersionOf(*before) {
 		s.err = errOtherVersionActive
 		return s
-	}
-
-	prefix := name + "-"
-	dirs, err := os.ReadDir(m.config.ToolsDir)
-	if err != nil && !os.IsNotExist(err) {
-		s.err = err
-	}
-	for _, d := range dirs {
-		if version, ok := strings.CutPrefix(d.Name(), prefix); ok {
-			s.onDisk[version] = true
-		}
 	}
 
 	entries, err := os.ReadDir(m.config.CurrentDir)
@@ -178,8 +165,9 @@ func (s *ToolSnapshot) StepBack(version string) (StepBackResult, error) {
 	s.m.rebuildShellCachesForTool(s.name, shells)
 
 	result := StepBackResult{Active: old}
-	_, recorded := s.before.Versions[version]
-	if recorded || s.onDisk[version] {
+	// A folder without a record doesn't count: it is left over from a removal,
+	// and the installation has replaced what was in it.
+	if _, recorded := s.before.Versions[version]; recorded {
 		return result, nil
 	}
 	if s.usedByAnotherTool(version, state) {
@@ -348,8 +336,8 @@ func (s *ToolSnapshot) remove(version string, failed VersionState) error {
 	if active {
 		return errOtherVersionActive
 	}
-	// From here on the version is gone. What can't be deleted is left over but
-	// does no harm.
+	// From here on the version is gone. The next installation replaces a folder
+	// that can't be deleted.
 	_ = os.RemoveAll(s.m.config.ToolDir(s.name, version))
 
 	retained := s.m.recordedPaths()

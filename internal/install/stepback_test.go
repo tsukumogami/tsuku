@@ -287,6 +287,22 @@ func TestStepBack_AnotherCommandSwitchesDuringTheStepBack(t *testing.T) {
 	}
 }
 
+// A folder left over from an earlier removal isn't a version from before.
+func TestStepBack_LeftoverFolder(t *testing.T) {
+	c := newStepBackCase(t)
+	c.write(filepath.Join(c.cfg.ToolDir("tool", "2.0"), "leftover"), "")
+	s := c.snapshot()
+	c.installNew()
+
+	if got, err := s.StepBack("2.0"); err != nil || !got.Removed {
+		t.Fatalf("StepBack() = %+v, %v; want 2.0 removed", got, err)
+	}
+	c.wantOldInPlace()
+	if _, err := os.Stat(c.cfg.ToolDir("tool", "2.0")); !os.IsNotExist(err) {
+		t.Errorf("2.0's folder is still there (%v)", err)
+	}
+}
+
 // The failed version isn't removed if another command activated it again.
 func TestStepBack_ActiveVersionIsNotRemoved(t *testing.T) {
 	c := newStepBackCase(t)

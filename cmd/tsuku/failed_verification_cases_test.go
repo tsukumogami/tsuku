@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -254,7 +255,7 @@ func TestFailedVerification_BackgroundStepBackFails(t *testing.T) {
 				t.Fatalf("active version = %s, want dev, since going back failed", got)
 			}
 			n := b.stored()
-			b.wantAll("the notice", n.Error, "dev is active now, and 'tsuku rollback madeup' tries again (tsuku couldn't go back: ")
+			b.wantAll("the notice", n.Error, "dev is active now, and 'tsuku rollback madeup' switches back (tsuku couldn't go back: ")
 			if n.ActiveVersion != "dev" {
 				t.Errorf("the notice names %q as active, want dev", n.ActiveVersion)
 			}
@@ -337,6 +338,38 @@ func TestFailedVerification_InstallOfANamedVersion(t *testing.T) {
 	b.wantError(err, "madeup 2.0.0 failed its verification and was removed; 1.0.0 is active again", "wrong library")
 	if ts := b.toolState(); ts.ActiveVersion != "1.0.0" || len(ts.Versions) != 1 || ts.Versions["1.0.0"].Requested != "1" {
 		t.Errorf("state = %+v, want only 1.0.0, active and with its own pin", ts)
+	}
+}
+
+// A hidden tool counts as not installed, but it has a version to go back to.
+func TestFailedVerification_HiddenToolStaysHidden(t *testing.T) {
+	b := newBgUpdate(t)
+	b.setToolState(func(ts *install.ToolState) { ts.IsHidden = true })
+	r := madeupRecipe("false")
+	r.Version = recipe.VersionSection{Source: "http_json", URL: "https://unused.invalid/", VersionPath: "version"}
+	loader.CacheRecipe(bgTool, r)
+
+	// Without a version, the install would only expose the hidden one.
+	b.wantError(b.installByHand(installArgs{ReqVersion: "2.0.0", VersionConstraint: "2.0.0"}), "1.0.0 is active again")
+	if ts := b.toolState(); ts.ActiveVersion != "1.0.0" || !ts.IsHidden || len(ts.Versions) != 1 {
+		t.Errorf("state = %+v, want only 1.0.0, active and hidden", ts)
+	}
+}
+
+// The tool that wanted the failed version isn't recorded as a dependent.
+func TestFailedVerification_ForgetsTheParent(t *testing.T) {
+	b := newBgUpdate(t)
+	r := madeupRecipe("false")
+	r.Version = recipe.VersionSection{Source: "http_json", URL: "https://unused.invalid/", VersionPath: "version"}
+	loader.CacheRecipe(bgTool, r)
+	b.setToolState(func(ts *install.ToolState) { ts.RequiredBy = []string{"before"} })
+
+	err := installWithDependencies(installevents.WithSource(globalCtx, installevents.SourceManual), installArgs{
+		Tool: bgTool, ReqVersion: "2.0.0", VersionConstraint: "2.0.0", Parent: "parent", Reporter: &countingReporter{},
+	}, map[string]bool{})
+	b.wantError(err, "1.0.0 is active again")
+	if got := strings.Join(b.toolState().RequiredBy, ","); got != "before" {
+		t.Errorf("required by %q, want only the dependent from before", got)
 	}
 }
 
@@ -437,6 +470,10 @@ func TestFailedVerification_Messages(t *testing.T) {
 			install.StepBackResult{Active: "1.5.0"}, switched,
 			"; 1.5.0 is active now (tsuku couldn't go back: switched)",
 		},
+		"the old folder is gone": {
+			install.StepBackResult{Active: "2.0.0"}, fmt.Errorf("stat: %w", os.ErrNotExist),
+			"; 2.0.0 is active now (tsuku couldn't go back: stat: file does not exist)",
+		},
 		"another tool uses the version": {
 			install.StepBackResult{Active: "1.0.0", InUse: true}, nil,
 			"; 1.0.0 is active again and 2.0.0 stays installed, because another tool seems to use it",
@@ -488,9 +525,11 @@ func TestFailedVerification_Library(t *testing.T) {
 	for name, tc := range map[string]struct {
 		oldFile, newFile string // what the version has as lib.so, if anything
 		fails            bool
+		reinstall        bool // the version was there before
 	}{
-		"new version broken": {newFile: "not a library", fails: true},
-		"old version broken": {oldFile: "not a library"},
+		"new version broken":         {newFile: "not a library", fails: true},
+		"reinstalled version broken": {newFile: "not a library", fails: true, reinstall: true},
+		"old version broken":         {oldFile: "not a library"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			// Several times, because a map has no fixed order.
@@ -509,6 +548,14 @@ func TestFailedVerification_Library(t *testing.T) {
 				if err := mgr.GetState().UpdateLibrary(lib, "1.0", func(*install.LibraryVersionState) {}); err != nil {
 					t.Fatal(err)
 				}
+				if tc.reinstall {
+					if err := os.MkdirAll(mgr.LibDir(lib, "2.0"), 0o755); err != nil {
+						t.Fatal(err)
+					}
+					if err := mgr.GetState().UpdateLibrary(lib, "2.0", func(*install.LibraryVersionState) {}); err != nil {
+						t.Fatal(err)
+					}
+				}
 				step := "mkdir -p {install_dir}/lib"
 				if tc.newFile != "" {
 					step += " && printf '" + tc.newFile + "' > {install_dir}/lib/lib.so"
@@ -520,18 +567,22 @@ func TestFailedVerification_Library(t *testing.T) {
 				})
 
 				err := installWithDependencies(installevents.WithSource(globalCtx, installevents.SourceManual), installArgs{
-					Tool: lib, ReqVersion: "2.0", VersionConstraint: "2.0", IsExplicit: true, Reporter: &countingReporter{},
+					Tool: lib, ReqVersion: "2.0", VersionConstraint: "2.0", IsExplicit: true, Reinstall: tc.reinstall, Reporter: &countingReporter{},
 				}, map[string]bool{})
 				n := b.notice(notices.LibraryNoticePrefix + lib)
 				if tc.fails {
-					b.wantError(err, "library madeuplib 2.0 failed its verification and was removed")
+					if tc.reinstall {
+						b.wantError(err, "is still installed in "+mgr.LibDir(lib, "2.0"), "tsuku install madeuplib@2.0 --reinstall")
+					} else {
+						b.wantError(err, "library madeuplib 2.0 failed its verification and was removed")
+					}
 					if n == nil || n.Error == "" {
 						t.Errorf("stored notice = %+v, want the failure", n)
 					}
 				} else if err != nil || n == nil || n.Error != "" {
 					t.Errorf("install = %v with notice %+v, want a success", err, n)
 				}
-				if there := mgr.IsLibraryInstalled(lib, "2.0"); there == tc.fails {
+				if there := mgr.IsLibraryInstalled(lib, "2.0"); there != (tc.reinstall || !tc.fails) {
 					t.Errorf("2.0 there = %v", there)
 				}
 				if !mgr.IsLibraryInstalled(lib, "1.0") {
