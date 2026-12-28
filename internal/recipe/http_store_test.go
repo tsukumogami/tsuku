@@ -409,6 +409,9 @@ func TestHTTPStore_ErrorsLeaveOutTheLogin(t *testing.T) {
 				if strings.Contains(err.Error(), "example-password") || strings.Contains(err.Error(), "example-token") {
 					t.Errorf("error = %q, want it without the login", err)
 				}
+				if IsNotFound(err) {
+					t.Errorf("error = %q counts as a missing recipe", err)
+				}
 			}
 		})
 	}

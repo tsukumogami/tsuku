@@ -254,7 +254,7 @@ func (s *HTTPStore) handleStaleError(data []byte, meta *CacheMeta, fetchErr erro
 type HTTPError struct {
 	StatusCode int
 	Status     string
-	URL        string
+	URL        string        // for messages: without a login, query and fragment
 	RetryAfter time.Duration // Populated for 429 responses
 }
 

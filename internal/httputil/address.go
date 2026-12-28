@@ -9,9 +9,11 @@ import (
 // quotedText matches a piece of text that net/url quotes in its errors.
 var quotedText = regexp.MustCompile(` ?"(?:[^"\\]|\\.)*"`)
 
-// PrintableURL returns u without the parts that can hold a login or a token:
-// the user information, the query and the fragment. Without a host, the path is
-// left out too, since a mistyped address has its login there.
+// PrintableURL returns u without the user information, the query and the
+// fragment. With a host, it keeps the path, and with it a token that is part of
+// the path. Without one, the path is left out too, since a mistyped address has
+// its login there. log.SanitizeURL isn't enough here: it keeps a user name given
+// alone, and returns an address it can't parse unchanged.
 func PrintableURL(u *url.URL) string {
 	printable := url.URL{Scheme: u.Scheme, Host: u.Host}
 	if u.Host != "" {

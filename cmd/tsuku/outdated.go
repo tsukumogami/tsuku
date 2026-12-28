@@ -91,7 +91,8 @@ version are left out.`,
 		var toolUpdates []updateInfo
 		var heldTools []*toolsource.Held
 
-		// A tool is listed once per installed version, and reported once.
+		// A tool is listed once per installed version, and reported once. List
+		// sorts by name, so the versions of a tool follow each other.
 		var unchecked []uncheckedTool
 		couldNotCheck := func(name string, err error) {
 			if n := len(unchecked); n == 0 || unchecked[n-1].Name != name {

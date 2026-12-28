@@ -105,7 +105,7 @@ func TestOutdatedLookup_FailedLookup(t *testing.T) {
 		t.Errorf("stdout = %q, want old and young in the table", got.stdout)
 	}
 	if !strings.Contains(got.stderr, "  silent: ") {
-		t.Errorf("stderr = %q, want silent below the table too", got.stderr)
+		t.Errorf("stderr = %q, want silent beside a table too", got.stderr)
 	}
 
 	got = runOutdated(t, true)

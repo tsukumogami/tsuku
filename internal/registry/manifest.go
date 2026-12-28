@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	neturl "net/url"
 	"os"
 	"path/filepath"
 
@@ -108,6 +109,12 @@ func (r *Registry) FetchManifest(ctx context.Context) (*Manifest, error) {
 			return nil, fmt.Errorf("failed to read manifest from local registry: %w", err)
 		}
 	} else {
+		if u, parseErr := neturl.Parse(url); parseErr == nil && u.Scheme != "http" && u.Scheme != "https" {
+			// What stands before the first colon can be part of a login, so
+			// the error doesn't repeat the value.
+			return nil, fmt.Errorf("%s has to be a web address, since the registry isn't a local folder", EnvManifestURL)
+		}
+
 		req, reqErr := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 		if reqErr != nil {
 			return nil, &RegistryError{

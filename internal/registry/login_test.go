@@ -83,3 +83,18 @@ func TestFetchManifest_WebAddressWithALocalRegistry(t *testing.T) {
 		t.Errorf("error = %q, want it to ask for a file path, without the login", err)
 	}
 }
+
+func TestFetchManifest_NoWebAddressWithAWebRegistry(t *testing.T) {
+	t.Setenv(EnvRegistryURL, "https://registry.invalid")
+	for _, address := range []string{"/srv/recipes.json", "example-token:example-password@registry.invalid/recipes.json"} {
+		t.Setenv(EnvManifestURL, address)
+
+		_, err := New(t.TempDir()).FetchManifest(t.Context())
+		if err == nil {
+			t.Fatalf("FetchManifest() with %q succeeded", address)
+		}
+		if !strings.Contains(err.Error(), "TSUKU_MANIFEST_URL has to be a web address") || strings.Contains(err.Error(), "example-") {
+			t.Errorf("error = %q, want it to ask for a web address, without the login", err)
+		}
+	}
+}
