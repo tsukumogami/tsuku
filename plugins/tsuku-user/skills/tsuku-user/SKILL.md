@@ -581,7 +581,7 @@ Or configure via `config.toml` (see below).
 ### Checking Manually
 
 ```bash
-# See what's outdated
+# See what's outdated (names the tools it couldn't check)
 tsuku outdated
 
 # Update one tool
@@ -593,6 +593,23 @@ tsuku update --all
 # Preview changes
 tsuku update --all --dry-run
 ```
+
+"All tools are up to date!" from `tsuku outdated` means that every tool was
+checked, apart from those pinned to an exact version, which it leaves out. A tool
+it couldn't check is named on stderr with the reason. That's the case when its
+recipe or its latest version couldn't be loaded, and always when its recipe
+doesn't say where versions come from:
+
+```
+Couldn't check for updates:
+  example: pypi resolver: unexpected status code: 503
+```
+
+The exit code is 0 either way, so a script should read `--json`: `unchecked`
+lists these tools with `name` and `reason`, and is left out when there are none.
+An empty `updates` alone doesn't say that everything is current. A pinned tool can
+be in both lists: the version within its pin is known then, and the latest one
+overall isn't.
 
 ## User Configuration
 

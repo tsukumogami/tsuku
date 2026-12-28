@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/tsukumogami/tsuku/internal/httputil"
 )
 
 // HTTPStore is a BackingStore that fetches files via HTTP with a built-in
@@ -140,16 +142,16 @@ func (s *HTTPStore) CacheStats() (*DiskCacheStats, error) {
 
 // fetchAndCache performs an unconditional HTTP GET, caches the result, and returns it.
 func (s *HTTPStore) fetchAndCache(ctx context.Context, key string) ([]byte, error) {
-	url := s.baseURL + "/" + key
+	address := s.baseURL + "/" + key
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
 	if err != nil {
-		return nil, fmt.Errorf("creating request for %s: %w", url, err)
+		return nil, fmt.Errorf("creating request for %s: %w", key, httputil.HideLogin(err))
 	}
 
 	resp, err := s.client.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("fetching %s: %w", url, err)
+		return nil, fmt.Errorf("fetching %s: %w", key, httputil.HideLogin(err))
 	}
 	defer resp.Body.Close()
 
@@ -159,7 +161,7 @@ func (s *HTTPStore) fetchAndCache(ctx context.Context, key string) ([]byte, erro
 
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return nil, fmt.Errorf("reading response from %s: %w", url, err)
+		return nil, fmt.Errorf("reading response for %s: %w", key, err)
 	}
 
 	meta := s.cache.NewMeta(body)
@@ -178,11 +180,11 @@ func (s *HTTPStore) fetchAndCache(ctx context.Context, key string) ([]byte, erro
 // On 304 Not Modified, it refreshes metadata and returns cached data.
 // On 200 OK, it updates the cache with new data.
 func (s *HTTPStore) conditionalFetch(ctx context.Context, key string, meta *CacheMeta) ([]byte, error) {
-	url := s.baseURL + "/" + key
+	address := s.baseURL + "/" + key
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
 	if err != nil {
-		return nil, fmt.Errorf("creating request for %s: %w", url, err)
+		return nil, fmt.Errorf("creating request for %s: %w", key, httputil.HideLogin(err))
 	}
 
 	if meta.ETag != "" {
@@ -194,7 +196,7 @@ func (s *HTTPStore) conditionalFetch(ctx context.Context, key string, meta *Cach
 
 	resp, err := s.client.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("fetching %s: %w", url, err)
+		return nil, fmt.Errorf("fetching %s: %w", key, httputil.HideLogin(err))
 	}
 	defer resp.Body.Close()
 
@@ -225,7 +227,7 @@ func (s *HTTPStore) conditionalFetch(ctx context.Context, key string, meta *Cach
 
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return nil, fmt.Errorf("reading response from %s: %w", url, err)
+		return nil, fmt.Errorf("reading response for %s: %w", key, err)
 	}
 
 	newMeta := s.cache.NewMeta(body)
@@ -252,7 +254,7 @@ func (s *HTTPStore) handleStaleError(data []byte, meta *CacheMeta, fetchErr erro
 type HTTPError struct {
 	StatusCode int
 	Status     string
-	URL        string
+	URL        string        // for messages: without a login, query and fragment
 	RetryAfter time.Duration // Populated for 429 responses
 }
 
@@ -276,7 +278,7 @@ func checkHTTPResponse(resp *http.Response) error {
 	httpErr := &HTTPError{
 		StatusCode: resp.StatusCode,
 		Status:     resp.Status,
-		URL:        resp.Request.URL.String(),
+		URL:        httputil.PrintableURL(resp.Request.URL),
 	}
 
 	if resp.StatusCode == http.StatusTooManyRequests {
