@@ -184,7 +184,7 @@ Got: def456...
    tsuku verify libfoo
    ```
 
-   For a tool, the check can't be skipped. `tsuku verify` keeps reporting the change until you reinstall the tool.
+   For a tool, the check on its binaries can't be skipped. `tsuku verify` keeps reporting the change until you reinstall the tool.
 
 ## General Troubleshooting
 

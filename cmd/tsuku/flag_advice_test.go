@@ -26,11 +26,13 @@ import (
 //
 // docs/designs, docs/prds, docs/briefs and docs/plans are left out on purpose.
 // They record what was planned at the time, so a flag that was later renamed or
-// never built is not a mistake there.
+// never built is not a mistake there. The groups below are the pages people
+// follow; the rest of docs is not read either.
 //
-// A flag named in prose without its command ("use `--force` to overwrite it")
-// is not checked: nothing in the text says for certain which command it
-// belongs to.
+// A flag that stands apart from its command ("use `--force` to overwrite it",
+// "the `--mode` flag of `tsuku run`") is not checked, except in a table row:
+// nothing in the text says for certain which command it belongs to. Neither is
+// a command whose program is a variable (`"$BINARY" install --force`).
 
 // flagAdviceGroup is a set of files the scan reads together. Each group has to
 // yield at least one checked flag, so a moved folder or a changed format can't
@@ -161,8 +163,13 @@ func joinAdviceLines(text string, markdown bool) []adviceLine {
 // tsukuWord matches the program's name where a command can start. The name may
 // carry a path or the suffix of a build the guides make (tsuku-test,
 // tsuku-linux-amd64). A colon is not allowed in the path, which keeps the
-// repository's URL from reading as a command.
-var tsukuWord = regexp.MustCompile("(^|[\\s`'\"(=|&;])((?:[^\\s:`'\"(=|&;]*/)?tsuku(?:-test|-(?:linux|darwin)-(?:amd64|arm64))?)(?:[\\s`]|$)")
+// repository's URL from reading as a command. In Go source the name can follow
+// an escape: "Run:\n\ttsuku ...".
+var tsukuWord = regexp.MustCompile("(^|[\\s`'\"(=|&;]|\\\\[nt])((?:[^\\s:`'\"(=|&;]*/)?tsuku(?:-test|-(?:linux|darwin)-(?:amd64|arm64))?)(?:[\\s`]|$)")
+
+// goAdviceStart matches the text before a command that a Go message prints on a
+// line of its own or after a label: "  tsuku ...", "\ttsuku ...", "Run: tsuku ...".
+var goAdviceStart = regexp.MustCompile("([`'\":]|\\\\[nt])\\s*$")
 
 // flagAdviceInText returns every flag that text shows on a tsuku command.
 func flagAdviceInText(file, text string) []flagAdvice {
@@ -195,8 +202,11 @@ func flagAdviceInText(file, text string) []flagAdvice {
 			// Prose uses the program's name too ("tsuku looks for --x"). Text
 			// that isn't written as a command is only checked when the words
 			// after the name are one.
-			written := l.fenced || strings.TrimSpace(l.text[:start]) == "" || strings.ContainsAny(l.text[start-1:start], "`'\"")
-			if cmd, ok := resolveCommand(words); ok || written {
+			written := l.fenced || strings.TrimSpace(l.text[:start]) == "" ||
+				strings.ContainsAny(l.text[start-1:start], "`'\"") ||
+				!markdown && goAdviceStart.MatchString(l.text[:start])
+			cmd, ok := resolveCommand(words)
+			if (ok || written) && !cmd.placeholder {
 				add(cmd, words)
 				if firstCommand == nil {
 					firstCommand = &cmd
@@ -277,6 +287,9 @@ func commandWords(text string, start, end int) []adviceWord {
 type adviceCommand struct {
 	cobra *cobra.Command // nil when tsuku has no such command
 	name  string
+	// placeholder marks a word that stands for any command, as in
+	// `tsuku <command> --help`. Its flags can't be checked.
+	placeholder bool
 }
 
 // resolveCommand looks the command up the way the program does, subcommands
@@ -285,11 +298,17 @@ func resolveCommand(words []adviceWord) (adviceCommand, bool) {
 	args := make([]string, len(words))
 	for i, w := range words {
 		args[i] = strings.TrimRight(w.text, ".,:!?")
+		if args[i] == "" {
+			args[i] = w.text // "...": cobra skips an empty word
+		}
 	}
 	cmd, _, err := rootCmd.Find(args)
 	if err != nil {
 		name := args[slices.IndexFunc(args, func(arg string) bool { return !strings.HasPrefix(arg, "-") })]
-		return adviceCommand{name: "tsuku " + name}, false
+		// Every command starts with a small letter; <command>, [command],
+		// COMMAND, $cmd and ... don't.
+		placeholder := name[0] < 'a' || name[0] > 'z'
+		return adviceCommand{name: "tsuku " + name, placeholder: placeholder}, false
 	}
 	return adviceCommand{cobra: cmd, name: cmd.CommandPath()}, true
 }
@@ -353,7 +372,7 @@ func TestFlagAdviceNamesRegisteredFlags(t *testing.T) {
 			}
 			for _, a := range found {
 				if !a.known {
-					t.Error(a)
+					t.Errorf("%s; correct the text, or write a placeholder as --<flag>", a)
 				}
 			}
 			t.Logf("checked %d flags", len(found))
@@ -525,13 +544,17 @@ func TestFlagAdviceInText(t *testing.T) {
 			want: []string{"!1 tsuku frobnicate --json"},
 		},
 		{
+			name: "placeholder for the command",
+			text: fenced("tsuku <command> --help\ntsuku [command] --nope\ntsuku COMMAND --nope\ntsuku $cmd --nope\ntsuku ... --nope\ntsuku --quiet <command>"),
+		},
+		{
 			name: "table row",
 			text: "| `tsuku plan export <tool>` | For `tsuku install --plan` | `-o`, `--nope`, `--output FILE` |\n| `X` | `--other` |",
 			want: []string{"1 tsuku install --plan", "1 tsuku plan export -o", "!1 tsuku plan export --nope", "1 tsuku plan export --output"},
 		},
 		{
 			name: "fence inside a longer fence",
-			text: "````\n```\ntsuku frobnicate --a\n```\ntsuku frobnicate --b\n````\nThen tsuku says --c.",
+			text: "````\n```\nA=1 tsuku frobnicate --a\n```\nA=1 tsuku frobnicate --b\n````\nThen tsuku says --c.",
 			want: []string{"!3 tsuku frobnicate --a", "!5 tsuku frobnicate --b"},
 		},
 		{
@@ -539,6 +562,12 @@ func TestFlagAdviceInText(t *testing.T) {
 			file: "x.go",
 			text: "sb.WriteString(\"Run 'tsuku install <tool> --reinstall' to restore it, not --nope\")\nfmt.Print(\"  tsuku update --all\\n\", \"--nope\")\n// tsuku on its own, for --help",
 			want: []string{"1 tsuku install --reinstall", "2 tsuku update --all"},
+		},
+		{
+			name: "commands that a Go message prints after an escape, a label or spaces",
+			file: "x.go",
+			text: "\"Try:\\ntsuku install jq --nope\"\n\"\\ttsuku verify jq --nope\"\n\"Run: tsuku frobnicate --a\"\n\"  tsuku frobnicate --b\"\n// the program tsuku has no --c",
+			want: []string{"!1 tsuku install --nope", "!2 tsuku verify --nope", "!3 tsuku frobnicate --a", "!4 tsuku frobnicate --b"},
 		},
 	}
 
