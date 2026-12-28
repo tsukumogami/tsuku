@@ -1,7 +1,9 @@
 package functional
 
 import (
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -55,5 +57,135 @@ func TestCIJobRunsEveryScenario(t *testing.T) {
 		if strings.Contains(workflow, filter) {
 			t.Errorf("the workflow sets %s, which leaves scenarios out", filter)
 		}
+	}
+}
+
+// fullSuiteCall is what `make test-functional` has to run: every scenario.
+const fullSuiteCall = "test -v ./test/functional/..."
+
+// functionalTargetProblems runs `make test-functional` on a copy of the Makefile
+// and returns what keeps the target from running every scenario.
+//
+// The copy sits alone in a temporary folder, and the only `go` that make can
+// find is a stand-in. It writes down how it was called and fails every
+// `go test`, so no scenario runs, and a target that hides a failure shows.
+// Running the target, unlike `make -n` or reading the text, also sees a filter
+// that the Makefile exports.
+func functionalTargetProblems(t *testing.T, makefile string) []string {
+	t.Helper()
+	makePath, err := exec.LookPath("make")
+	if err != nil {
+		if os.Getenv("CI") != "" {
+			t.Fatal("make is missing, so nothing checks what `make test-functional` runs")
+		}
+		t.Skip("make is not installed")
+	}
+	rmPath, err := exec.LookPath("rm")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	dir, bin := t.TempDir(), t.TempDir()
+	calls := filepath.Join(bin, "calls")
+	standIn := `#!/bin/sh
+{
+  echo "$*"
+  if [ "$1" = test ]; then
+    echo "binary=$TSUKU_TEST_BINARY"
+    echo "tags=$TSUKU_TEST_TAGS"
+    echo "paths=$TSUKU_TEST_PATHS"
+    echo "goflags=$GOFLAGS"
+  fi
+} >>'` + calls + `'
+[ "$1" != test ]
+`
+	if err := os.WriteFile(filepath.Join(bin, "go"), []byte(standIn), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(rmPath, filepath.Join(bin, "rm")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "Makefile"), []byte(makefile), 0644); err != nil {
+		t.Fatal(err)
+	}
+	// The target removes files, so it must never run in the repository.
+	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 1 {
+		t.Fatalf("%s doesn't hold the Makefile alone (%v, %v); not running make there", dir, entries, err)
+	}
+
+	cmd := exec.Command(makePath, "test-functional")
+	cmd.Dir = dir
+	// Nothing is inherited: this test also runs under `make test-functional`
+	// and `make test-functional-critical`, whose settings would reach the
+	// target. CI is set as it is in the job.
+	cmd.Env = []string{"PATH=" + bin, "HOME=" + dir, "CI=true", "GITHUB_ACTIONS=true"}
+	out, makeErr := cmd.CombinedOutput()
+
+	data, err := os.ReadFile(calls)
+	if err != nil {
+		return []string{fmt.Sprintf("the target never calls go: %s", out)}
+	}
+	// Each go test call is followed by the lines about its environment.
+	var problems, tests []string
+	for _, line := range strings.Split(strings.TrimSpace(string(data)), "\n") {
+		if strings.HasPrefix(line, "test ") {
+			tests = append(tests, line)
+		}
+		switch line {
+		case "binary=":
+			problems = append(problems, "TSUKU_TEST_BINARY isn't set, so the suite skips itself")
+		case "tags=", "paths=", "goflags=":
+		default:
+			if name, value, ok := strings.Cut(line, "="); ok && slices.Contains([]string{"tags", "paths", "goflags"}, name) {
+				problems = append(problems, fmt.Sprintf("%s is set to %q, which can leave scenarios out", name, value))
+			}
+		}
+	}
+	if len(tests) == 0 {
+		return append(problems, fmt.Sprintf("the target never calls go test: %s", out))
+	}
+	if !slices.Equal(tests, []string{fullSuiteCall}) {
+		problems = append(problems, fmt.Sprintf("the target runs go %q, want only %q", tests, fullSuiteCall))
+	}
+	if makeErr == nil {
+		problems = append(problems, "the target passes although go test failed")
+	}
+	return problems
+}
+
+// TestMakeTargetRunsEveryScenario checks the command behind the Functional Tests
+// job, which TestCIJobRunsEveryScenario holds to `make test-functional`.
+func TestMakeTargetRunsEveryScenario(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("..", "..", "Makefile"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	makefile := string(data)
+	for _, problem := range functionalTargetProblems(t, makefile) {
+		t.Error(problem)
+	}
+
+	const command = "TSUKU_TEST_BINARY=$(CURDIR)/tsuku-test go " + fullSuiteCall + "\n"
+	if strings.Count(makefile, command) != 1 {
+		t.Fatalf("the Makefile doesn't hold %q once; update the planted breaks below", command)
+	}
+	planted := func(replacement string) string { return strings.Replace(makefile, command, replacement, 1) }
+	for _, tt := range []struct{ name, makefile, want string }{
+		{"tag exported at the top", "export TSUKU_TEST_TAGS = @critical\n" + makefile, `tags is set to "@critical"`},
+		{"tag in the target", planted("TSUKU_TEST_TAGS=@critical " + command), `tags is set to "@critical"`},
+		{"one feature file", planted("TSUKU_TEST_PATHS=features/list.feature " + command), `paths is set to "features/list.feature"`},
+		{"-run in GOFLAGS", "export GOFLAGS = -run=TestNone\n" + makefile, `goflags is set to "-run=TestNone"`},
+		{"-run argument", planted(strings.Replace(command, "-v", "-v -run TestNone", 1)), "the target runs go"},
+		{"narrower package", planted(strings.Replace(command, "functional/...", "functional/features", 1)), "the target runs go"},
+		{"no binary", planted("go " + fullSuiteCall + "\n"), "TSUKU_TEST_BINARY isn't set"},
+		{"no go test", planted("true\n"), "the target never calls go test"},
+		{"hidden failure", planted(strings.TrimSuffix(command, "\n") + " || true\n"), "the target passes although go test failed"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			got := functionalTargetProblems(t, tt.makefile)
+			if len(got) != 1 || !strings.HasPrefix(got[0], tt.want) {
+				t.Errorf("problems = %q, want one that starts with %q", got, tt.want)
+			}
+		})
 	}
 }
