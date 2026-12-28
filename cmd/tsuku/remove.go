@@ -51,19 +51,26 @@ Examples:
 
 		mgr := install.New(cfg)
 
-		// Check if tool is required by others (only when removing all versions)
+		// A state that can't be read is unknown, not empty: another tool may
+		// need this one. --force doesn't help, since it overrides a dependency
+		// that was found.
 		state, err := mgr.GetState().Load()
-		if err == nil {
-			if ts, ok := state.Installed[toolName]; ok {
-				if len(ts.RequiredBy) > 0 && targetVersion == "" {
-					// Only warn when removing all versions
-					fmt.Fprintf(os.Stderr, "Warning: %s is required by: %s\n", toolName, strings.Join(ts.RequiredBy, ", "))
-					if !forceRemove {
-						fmt.Fprintf(os.Stderr, "Use --force to remove anyway.\n")
-						exitWithCode(ExitDependencyFailed)
-					}
-					fmt.Fprintf(os.Stderr, "Proceeding with removal due to --force flag.\n")
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "Failed to remove %s: %v\n", toolName, err)
+			fmt.Fprintf(os.Stderr, "Nothing was removed.\n")
+			exitWithCode(ExitGeneral)
+		}
+
+		// Check if tool is required by others (only when removing all versions)
+		if ts, ok := state.Installed[toolName]; ok {
+			if len(ts.RequiredBy) > 0 && targetVersion == "" {
+				// Only warn when removing all versions
+				fmt.Fprintf(os.Stderr, "Warning: %s is required by: %s\n", toolName, strings.Join(ts.RequiredBy, ", "))
+				if !forceRemove {
+					fmt.Fprintf(os.Stderr, "Use --force to remove anyway.\n")
+					exitWithCode(ExitDependencyFailed)
 				}
+				fmt.Fprintf(os.Stderr, "Proceeding with removal due to --force flag.\n")
 			}
 		}
 
@@ -71,10 +78,8 @@ Examples:
 		var removedVersion string
 		if targetVersion != "" {
 			removedVersion = targetVersion
-		} else if state != nil {
-			if ts, ok := state.Installed[toolName]; ok {
-				removedVersion = ts.ActiveVersion
-			}
+		} else if ts, ok := state.Installed[toolName]; ok {
+			removedVersion = ts.ActiveVersion
 		}
 
 		// Perform removal. Wrap globalCtx with SourceManual once so the
