@@ -398,8 +398,9 @@ func offerToolchainInstall(info *toolchain.Info, ecosystem string, autoApprove b
 	}
 
 	if err := runInstall(installevents.WithSource(globalCtx, installevents.SourceManual), installArgs{
-		Tool:   info.TsukuRecipe,
-		Parent: "create",
+		Tool:         info.TsukuRecipe,
+		Parent:       "create",
+		AsDependency: true,
 	}); err != nil {
 		fmt.Fprintf(os.Stderr, "Error: failed to install required toolchain '%s': %v\n", info.TsukuRecipe, err)
 		return false

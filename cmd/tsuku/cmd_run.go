@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
+	"slices"
 	"syscall"
 
 	"github.com/spf13/cobra"
@@ -13,9 +15,12 @@ import (
 	"github.com/tsukumogami/tsuku/internal/autoinstall"
 	"github.com/tsukumogami/tsuku/internal/config"
 	"github.com/tsukumogami/tsuku/internal/index"
+	"github.com/tsukumogami/tsuku/internal/install"
 	"github.com/tsukumogami/tsuku/internal/installevents"
+	"github.com/tsukumogami/tsuku/internal/notices"
 	"github.com/tsukumogami/tsuku/internal/project"
 	"github.com/tsukumogami/tsuku/internal/recipe"
+	"github.com/tsukumogami/tsuku/internal/toolsource"
 	"github.com/tsukumogami/tsuku/internal/updates"
 	"github.com/tsukumogami/tsuku/internal/userconfig"
 )
@@ -80,7 +85,12 @@ Exit codes:
   11  Binary index not built
   12  Confirm mode requires a terminal
   13  User declined installation
-  14  Forbidden (e.g., running as root)`,
+  14  Forbidden (e.g., running as root)
+  17  The tool's recipe installs from another source now, and the installed
+      version can't be used here. Nothing was installed or run.
+
+tsuku run never replaces an installed tool with one from another source. It
+runs the installed version if that fits the project file, and says so once.`,
 	Args:                  cobra.MinimumNArgs(1),
 	DisableFlagParsing:    false,
 	DisableFlagsInUseLine: true,
@@ -121,7 +131,10 @@ Exit codes:
 		// declared anything at all.
 		runner.IsTerminal = func() bool { return term.IsTerminal(int(os.Stdin.Fd())) }
 		runner.SourceRegistered = sourceRegisteredIn(userCfg)
-		runner.Installer = &runInstaller{}
+		installer := &runInstaller{cfg: cfg, command: command}
+		runner.BeforeInstall = installer.checkSource
+		runner.BeforeDeclared = installer.checkDeclared
+		runner.Installer = installer
 		runner.Exec = func(binary string, execArgs []string, env []string) error {
 			return syscall.Exec(binary, execArgs, env)
 		}
@@ -148,8 +161,12 @@ Exit codes:
 		// another route, so a script that already distinguishes it needs no
 		// new handling.
 		var ambiguous *autoinstall.AmbiguousDeclarationError
+		var held *toolsource.Held
 
 		switch {
+		case errors.As(runErr, &held):
+			// The installer has printed why.
+			exitWithCode(ExitSourceChanged)
 		case errors.As(runErr, &ambiguous):
 			exitWithCode(ExitAmbiguous)
 		case errors.Is(runErr, autoinstall.ErrIndexNotBuilt):
@@ -217,18 +234,150 @@ func newRunWiring(cfg *config.Config, cwd string) runWiring {
 }
 
 // runInstaller wraps the existing install pipeline for use by autoinstall.Runner.
-type runInstaller struct{}
+type runInstaller struct {
+	cfg     *config.Config
+	command string
+}
 
 func (i *runInstaller) Install(ctx context.Context, recipeName, version string) error {
 	// `tsuku run` triggers auto-installation when the project config (or the
 	// user-elected consent mode) approves it. Tag every event published by
 	// the install pipeline with SourceProjectAuto.
-	return runInstall(installevents.WithSource(ctx, installevents.SourceProjectAuto), installArgs{
+	//
+	// Nobody asked for another source here, not even by answering the prompt,
+	// which doesn't mention one. So MaySwitchSource stays unset.
+	err := runInstall(installevents.WithSource(ctx, installevents.SourceProjectAuto), installArgs{
 		Tool:              recipeName,
 		ReqVersion:        version,
 		VersionConstraint: version,
 		IsExplicit:        true,
 	})
+	// checkSource has met every change the recipe itself shows. This one
+	// showed only in the plan.
+	var held *toolsource.Held
+	if !errors.As(err, &held) {
+		return err
+	}
+	mgr := install.New(i.cfg)
+	ts, stateErr := mgr.GetToolState(recipeName)
+	if stateErr != nil || ts == nil {
+		return err
+	}
+	return i.keepSource(mgr, ts, held, version)
+}
+
+// checkSource looks at a tool's source before tsuku run asks or installs
+// anything. It returns nil when the install may go on.
+func (i *runInstaller) checkSource(ctx context.Context, recipeName, version string) error {
+	mgr := install.New(i.cfg)
+	state, err := mgr.GetState().Load()
+	if err != nil {
+		return fmt.Errorf("failed to read the installed tools: %w", err)
+	}
+	installed, ok := state.Installed[recipeName]
+	if !ok {
+		return nil
+	}
+	ts := &installed
+	if _, err := os.Stat(i.cfg.ToolDir(recipeName, ts.ActiveVersion)); err != nil {
+		return nil // no longer there, so there is nothing to replace
+	}
+	// The recipe comes from where the tool's recipe came from, for the install
+	// that may follow as well.
+	r, err := loadRecipeForTool(ctx, recipeName, state, i.cfg)
+	if err != nil {
+		return nil // the install reports it
+	}
+	loader.CacheRecipe(recipeName, r)
+	// Once the change has been found, a command that can run needs no lookup of
+	// the new source's versions. The background check may have been first.
+	change := toolsource.CompareRecipe(recipeName, ts, r)
+	if change.Stops() && ts.ReportedSourceChange == change.Key() && i.canRun(ts, version) == "" {
+		for _, line := range updates.TakeUnseenSourceChange(notices.NoticesDir(i.cfg.HomeDir), recipeName) {
+			printStderrf("%s", line)
+		}
+		return autoinstall.ErrUseInstalled
+	}
+	if held := toolsource.Check(ctx, recipeName, ts, r, version); held != nil {
+		return i.keepSource(mgr, ts, held, version)
+	}
+	return nil
+}
+
+// checkDeclared looks at a declared version that is on disk but isn't active.
+// If it was installed after the active one and comes from another source, the
+// person went back from it, and running it would be a switch.
+func (i *runInstaller) checkDeclared(recipeName, version string) error {
+	mgr := install.New(i.cfg)
+	ts, err := mgr.GetToolState(recipeName)
+	if err != nil {
+		return fmt.Errorf("failed to read the installed tools: %w", err)
+	}
+	if ts == nil || ts.ActiveVersion == version {
+		return nil
+	}
+	declared, ok := ts.Versions[version]
+	if !ok || !declared.InstalledAt.After(ts.Versions[ts.ActiveVersion].InstalledAt) {
+		return nil
+	}
+	change := toolsource.ComparePlan(recipeName, ts, declared.Plan)
+	if !change.Stops() {
+		return nil
+	}
+	if change.Verdict == toolsource.Unknown {
+		printStderrf("tsuku can't tell whether %s %s comes from the same source as the active version.", recipeName, version)
+	} else {
+		printStderrf("%s %s comes from a different source than the active version.", recipeName, version)
+	}
+	printStderrf("  active:   %s from %s", ts.ActiveVersion, change.Was)
+	printStderrf("  declared: %s from %s", version, change.Now)
+	printStderrf("To switch, run: tsuku activate %s %s", recipeName, version)
+	printStderrf("To keep %s, change the version in .tsuku.toml. Nothing was run.", ts.ActiveVersion)
+	return &toolsource.Held{Comparison: change, Offered: version}
+}
+
+// keepSource decides what happens with a tool that may not be replaced. If its
+// active version can run the command, that version is used, and the person is
+// told once per change. Otherwise the run ends.
+func (i *runInstaller) keepSource(mgr *install.Manager, ts *install.ToolState, held *toolsource.Held, version string) error {
+	problem := i.canRun(ts, version)
+	if problem == "" {
+		if updates.TellSourceChange(mgr, notices.NoticesDir(i.cfg.HomeDir), held) {
+			logHeld(printStderrf, held)
+		}
+		return autoinstall.ErrUseInstalled
+	}
+	if install.PinLevelFromRequested(version) == install.PinExact {
+		held.Pin = version // no other version ends the refusal
+	}
+	logHeld(printStderrf, held)
+	printStderrf("%s Nothing was run.", problem)
+	return held
+}
+
+// canRun says why the active version can't run the command for a project that
+// declares version, or "" if it can.
+//
+// A channel such as @lts can't be compared with a version number. The active
+// version fits if it was installed for the same channel.
+func (i *runInstaller) canRun(ts *install.ToolState, version string) string {
+	active := ts.ActiveVersion
+	// A version lookup takes "v1.2.3" for 1.2.3 as well.
+	number := version
+	if len(version) > 1 && version[0] == 'v' && version[1] >= '0' && version[1] <= '9' {
+		number = version[1:]
+	}
+	if !install.VersionMatchesPin(active, number) && ts.Versions[active].Requested != version {
+		return fmt.Sprintf("The project declares version %s, and %s is installed.", version, active)
+	}
+	// The command there can belong to another tool. A version without a list
+	// of its commands can't tell.
+	binaries := ts.Versions[active].Binaries
+	own := len(binaries) == 0 || slices.ContainsFunc(binaries, func(b string) bool { return filepath.Base(b) == i.command })
+	if _, err := os.Stat(filepath.Join(i.cfg.CurrentDir, i.command)); err != nil || !own {
+		return fmt.Sprintf("The installed version %s has no command %s.", active, i.command)
+	}
+	return ""
 }
 
 // resolveMode applies the four-step priority chain to determine the active

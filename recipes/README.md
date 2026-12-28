@@ -59,7 +59,7 @@ pattern = "{version}"
 
 1. Create `{first-letter}/{tool-name}.toml`
 2. Follow the recipe format above
-3. Test locally: `tsuku install --recipe-file path/to/recipe.toml`
+3. Test locally: `tsuku install --recipe path/to/recipe.toml`
 4. Submit PR
 
 ## Validation

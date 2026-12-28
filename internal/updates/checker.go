@@ -13,6 +13,7 @@ import (
 	"github.com/tsukumogami/tsuku/internal/log"
 	"github.com/tsukumogami/tsuku/internal/notices"
 	"github.com/tsukumogami/tsuku/internal/recipe"
+	"github.com/tsukumogami/tsuku/internal/toolsource"
 	"github.com/tsukumogami/tsuku/internal/userconfig"
 	"github.com/tsukumogami/tsuku/internal/version"
 )
@@ -105,6 +106,12 @@ func RunUpdateCheck(ctx context.Context, cfg *config.Config, userCfg *userconfig
 
 		entry := checkTool(ctx, tool, requested, state, cfg, loader, res, factory)
 		recordConsecutiveCheckFailures(cacheDir, noticesDir, entry)
+		switch {
+		case entry.HeldBack:
+			reportSourceChange(mgr, noticesDir, toolsource.Hold(ctx, entry.source, entry.recipe, requested))
+		case entry.source.Verdict == toolsource.Same:
+			ClearSourceChange(mgr, noticesDir, tool.Name)
+		}
 
 		// Write result (best effort, matching version cache pattern)
 		_ = WriteEntry(cacheDir, entry)
@@ -187,7 +194,49 @@ func recordConsecutiveCheckFailures(cacheDir, noticesDir string, entry *UpdateCh
 
 // checkTool checks a single tool and returns an UpdateCheckEntry.
 // Errors are captured in the entry's Error field rather than returned.
+//
+// The entry also says whether the tool is held back because of its source. A
+// change of source counts even when the new source's versions can't be looked
+// up, so that it isn't reported as a failed check.
 func checkTool(
+	ctx context.Context,
+	tool install.InstalledTool,
+	requested string,
+	state *install.State,
+	cfg *config.Config,
+	loader RecipeLoader,
+	res *version.Resolver,
+	factory *version.ProviderFactory,
+) *UpdateCheckEntry {
+	entry := resolveTool(ctx, tool, requested, state, cfg, loader, res, factory)
+	compareSource(entry, state)
+	return entry
+}
+
+// compareSource marks an entry as held back when the tool's source stops the
+// update.
+func compareSource(entry *UpdateCheckEntry, state *install.State) {
+	if entry.recipe == nil || state == nil {
+		return
+	}
+	ts, ok := state.Installed[entry.Tool]
+	if !ok {
+		return
+	}
+	entry.source = toolsource.CompareRecipe(entry.Tool, &ts, entry.recipe)
+	switch entry.source.Verdict {
+	case toolsource.Changed:
+		entry.HeldBack = true
+		entry.Error = ""
+	case toolsource.Unknown:
+		// Without another version there is nothing to decide, as in
+		// toolsource.Check.
+		entry.HeldBack = entry.LatestWithinPin != "" && entry.LatestWithinPin != entry.ActiveVersion
+	}
+}
+
+// resolveTool loads a tool's recipe and looks up its latest versions.
+func resolveTool(
 	ctx context.Context,
 	tool install.InstalledTool,
 	requested string,
@@ -212,6 +261,7 @@ func checkTool(
 		entry.Error = fmt.Sprintf("load recipe: %v", err)
 		return entry
 	}
+	entry.recipe = r
 
 	// Create provider
 	provider, err := factory.ProviderFromRecipe(res, r)

@@ -215,6 +215,16 @@ type Runner struct {
 	// Lookup resolves a command name to binary index matches.
 	Lookup LookupFunc
 
+	// BeforeInstall is asked before the consent mode is applied, when the
+	// command needs an install. ErrUseInstalled runs the active version
+	// instead, any other error ends the run, and nil goes on. A nil function
+	// goes on too; the Installer has to refuse what it may not install.
+	BeforeInstall func(ctx context.Context, recipe, version string) error
+
+	// BeforeDeclared is asked before a declared version that is already on
+	// disk runs. An error ends the run. A nil function goes on.
+	BeforeDeclared func(recipe, version string) error
+
 	// Installer performs the recipe installation.
 	Installer Installer
 

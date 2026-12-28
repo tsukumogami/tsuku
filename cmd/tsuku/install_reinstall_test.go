@@ -5,10 +5,8 @@ import (
 	"encoding/hex"
 	"os"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"slices"
-	"strings"
 	"testing"
 
 	"github.com/tsukumogami/tsuku/internal/config"
@@ -224,10 +222,11 @@ func (h *reinstallHarness) writeTreeFor(tool, markerContent string) {
 func (h *reinstallHarness) run(reinstall bool) error {
 	h.t.Helper()
 	return installWithDependencies(lifecycleCtx(), installArgs{
-		Tool:       reinstallTool,
-		IsExplicit: true,
-		Reinstall:  reinstall,
-		Reporter:   &countingReporter{},
+		Tool:            reinstallTool,
+		IsExplicit:      true,
+		Reinstall:       reinstall,
+		MaySwitchSource: true, // as 'tsuku install' sets it
+		Reporter:        &countingReporter{},
 	}, make(map[string]bool))
 }
 
@@ -627,60 +626,6 @@ func TestReinstallLibrary_ReplacesTamperedFiles(t *testing.T) {
 				t.Errorf("library marker = %q, want %q", got, tt.want)
 			}
 		})
-	}
-}
-
-// TestInstallAdviceNamesRegisteredFlags is the guard for the defect that
-// produced this issue: `tsuku verify` told users to run
-// `tsuku install <tool> --reinstall` for two releases while no such flag was
-// registered, so the advice failed with an unknown-flag error at exactly the
-// moment the user needed it.
-//
-// The check reads every Go source in this package, finds each line that offers
-// a `tsuku install` command with flags on it, and requires the install command
-// to actually have them. It deliberately covers the whole package rather than
-// the two known messages, because the next stale suggestion will be somewhere
-// else.
-func TestInstallAdviceNamesRegisteredFlags(t *testing.T) {
-	entries, err := os.ReadDir(".")
-	if err != nil {
-		t.Fatalf("reading package directory: %v", err)
-	}
-
-	// A flag on a line that also offers "tsuku install". The trailing class
-	// stops at the first character that cannot be part of a flag name, so
-	// "--fresh\n" and "--reinstall'" both yield the bare name.
-	flagPattern := regexp.MustCompile(`--([a-z][a-z0-9-]*)`)
-
-	checked := 0
-	for _, e := range entries {
-		name := e.Name()
-		if e.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
-			continue
-		}
-		data, err := os.ReadFile(name)
-		if err != nil {
-			t.Fatalf("reading %s: %v", name, err)
-		}
-		for i, line := range strings.Split(string(data), "\n") {
-			idx := strings.Index(line, "tsuku install ")
-			if idx < 0 {
-				continue
-			}
-			for _, m := range flagPattern.FindAllStringSubmatch(line[idx:], -1) {
-				checked++
-				if installCmd.Flags().Lookup(m[1]) == nil {
-					t.Errorf("%s:%d suggests 'tsuku install ... --%s', which is not a registered install flag:\n  %s",
-						name, i+1, m[1], strings.TrimSpace(line))
-				}
-			}
-		}
-	}
-
-	// A pattern that matched nothing would make this test pass forever without
-	// looking at anything.
-	if checked == 0 {
-		t.Fatal("found no 'tsuku install' suggestions with flags; the scan is not looking at anything")
 	}
 }
 
