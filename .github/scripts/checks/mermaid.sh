@@ -516,7 +516,8 @@ if [[ "$SKIP_STATUS_CHECK" -eq 0 ]] && { [[ -n "$GITHUB_STATE_FILE" ]] || comman
     # Edge A --> B means A blocks B (B depends on A)
     declare -A BLOCKERS
     while IFS= read -r line; do
-        # Match edges: I/M nodes connected by --> or ---
+        # Match edges: I/M nodes connected by --> or ---. An edge from a node with its label on
+        # the same line doesn't match, so it adds no blocker.
         if grep -qE -- '[IM][0-9]+\s*(-->|---)\s*[IM][0-9]+' <<< "$line"; then
             # Extract source and target
             SOURCE=$(echo "$line" | grep -oE '[IM][0-9]+' | head -1 || true)
@@ -526,7 +527,7 @@ if [[ "$SKIP_STATUS_CHECK" -eq 0 ]] && { [[ -n "$GITHUB_STATE_FILE" ]] || comman
                 BLOCKERS[$TARGET]="${BLOCKERS[$TARGET]:-} $SOURCE"
             fi
         fi
-    done <<< "$MERMAID_CONTENT"
+    done <<< "$(empty_labels <<< "$MERMAID_CONTENT")"
 
     # Get actual class assignments from diagram
     declare -A ACTUAL_CLASS
