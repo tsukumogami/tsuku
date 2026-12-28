@@ -70,7 +70,7 @@ func TestRunUpdateCheck_TellsASourceChangeOnce(t *testing.T) {
 	cfg, userCfg := movedHome(t)
 	dir := notices.NoticesDir(cfg.HomeDir)
 	told := func() bool {
-		n, _ := notices.ReadNotice(dir, "moved")
+		n, _ := notices.ReadNotice(dir, notices.SourceNoticePrefix+"moved")
 		return n != nil && n.Kind == notices.KindSourceChanged
 	}
 
@@ -81,12 +81,12 @@ func TestRunUpdateCheck_TellsASourceChangeOnce(t *testing.T) {
 	if !told() {
 		t.Fatal("the change wasn't told")
 	}
-	if n, _ := notices.ReadNotice(dir, "other"); n != nil && n.Kind == notices.KindSourceChanged {
+	if n, _ := notices.ReadNotice(dir, notices.SourceNoticePrefix+"other"); n != nil {
 		t.Error("a tool with an unchanged source got a notice")
 	}
 
 	// The same change again, after the person has read the notice.
-	_ = notices.RemoveNotice(dir, "moved")
+	_ = notices.RemoveNotice(dir, notices.SourceNoticePrefix+"moved")
 	check(t, cfg, userCfg, requiring("new"))
 	if told() {
 		t.Error("the same change was told a second time")
@@ -147,7 +147,7 @@ func TestMaybeAutoApply_HeldUpdate(t *testing.T) {
 	if len(results) != 1 || results[0].Tool != "other" {
 		t.Errorf("results = %+v, want one for the other tool", results)
 	}
-	n, _ := notices.ReadNotice(notices.NoticesDir(cfg.HomeDir), "moved")
+	n, _ := notices.ReadNotice(notices.NoticesDir(cfg.HomeDir), notices.SourceNoticePrefix+"moved")
 	if n == nil || n.Kind != notices.KindSourceChanged || n.Error != "" {
 		t.Errorf("notice = %+v, want one about the source", n)
 	}

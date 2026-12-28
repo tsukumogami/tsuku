@@ -63,7 +63,9 @@ var applyUpdatesCmd = &cobra.Command{
 			},
 		)
 
-		updates.MaybeAutoApply(cfg, userCfg, nil, installFn, nil)
+		// The installs above get no telemetry client either: background
+		// updates send no telemetry, for a success or a failure.
+		updates.MaybeAutoApply(cfg, userCfg, nil, installFn, newEventBus(cfg, nil))
 		flushNotices()
 
 		return nil
@@ -84,8 +86,8 @@ var applyUpdatesCmd = &cobra.Command{
 // foreground ones run, through the same helper.
 //
 // Warnings do reach the user even though apply-updates sends stdout and stderr
-// to /dev/null, because an InboxReporter accumulates them in memory and writes
-// them as a notice on Stop(). That is what makes the ordering load-bearing: the
+// to /dev/null, because an InboxReporter accumulates them in memory and adds
+// them to the update's notice on Stop(). That is what makes the ordering load-bearing: the
 // reconcile has to happen inside the callback, before flushNotices runs, or the
 // warning is composed after the only thing that would have persisted it.
 func autoApplyInstaller(
@@ -106,8 +108,9 @@ func autoApplyInstaller(
 				Reporter:          reporter,
 			})
 		})
-		// MaybeAutoApply writes the notice for a tool whose source changed. A
-		// warning collected on the way there would overwrite it.
+		// Nothing was installed for a tool whose source changed, and
+		// MaybeAutoApply writes the notice about that. A warning collected on
+		// the way there would end up in the notice of an earlier failure.
 		var held *toolsource.Held
 		if !errors.As(err, &held) {
 			reporters = append(reporters, reporter)
@@ -115,10 +118,8 @@ func autoApplyInstaller(
 		return err
 	}
 
-	// Stopping the reporters is deferred until MaybeAutoApply has written its
-	// success notices. A reporter with nothing accumulated returns early and
-	// leaves that notice intact; one with warnings overwrites it with a richer
-	// notice.
+	// Stopping the reporters is deferred until every update has its notice,
+	// success or failure: a reporter with warnings adds them to that notice.
 	return installFn, func() {
 		for _, r := range reporters {
 			r.Stop()

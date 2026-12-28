@@ -2,6 +2,7 @@ package notices
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -459,5 +460,49 @@ func TestSubscriber_AutoSuccessStaysUnshown(t *testing.T) {
 	}
 	if got.Kind != KindAutoApplyResult {
 		t.Errorf("Kind = %q, want %q", got.Kind, KindAutoApplyResult)
+	}
+}
+
+// A tool's notice about a changed source is settled by whatever replaces or
+// removes the tool, and by nothing that fails.
+func TestSubscriber_SourceNotice(t *testing.T) {
+	failure := errors.New("no such asset")
+	cases := []struct {
+		event installevents.Event
+		stays bool
+	}{
+		{installevents.Installed{Tool: "gh", Version: "2.0.0"}, false},
+		{installevents.Updated{Tool: "gh", ToVersion: "2.0.0"}, false},
+		{installevents.RolledBack{Tool: "gh", ToVersion: "1.0.0"}, false},
+		{installevents.Removed{Tool: "gh"}, false},
+		{installevents.Updated{Tool: "jq", ToVersion: "2.0.0"}, true},
+		{installevents.InstallFailed{Tool: "gh", AttemptedVersion: "2.0.0", Err: failure}, true},
+		{installevents.UpdateFailed{Tool: "gh", AttemptedVersion: "2.0.0", Err: failure}, true},
+		{installevents.RollbackFailed{Tool: "gh", AttemptedVersion: "1.0.0", Err: failure}, true},
+		{installevents.RemoveFailed{Tool: "gh", AttemptedVersion: "1.0.0", Err: failure}, true},
+	}
+	for _, tc := range cases {
+		t.Run(fmt.Sprintf("%T", tc.event), func(t *testing.T) {
+			dir := t.TempDir()
+			name := SourceNoticePrefix + "gh"
+			if err := WriteNotice(dir, &Notice{Tool: name, Kind: KindSourceChanged, Messages: []string{"moved"}}); err != nil {
+				t.Fatal(err)
+			}
+			NewSubscriber(dir).Handle(tc.event)
+			if n, _ := ReadNotice(dir, name); (n != nil) != tc.stays {
+				t.Errorf("notice = %+v, want it to stay: %v", n, tc.stays)
+			}
+		})
+	}
+}
+
+func TestWriteNotice_SourceNames(t *testing.T) {
+	for name, ok := range map[string]bool{
+		"source--gh": true, "source--aws-cli": true, "source--": false, "source--a--b": false,
+		"source--lib--a": false, "source--../a": false, "source--..": false,
+	} {
+		if err := WriteNotice(t.TempDir(), &Notice{Tool: name}); (err == nil) != ok {
+			t.Errorf("WriteNotice(%q) = %v, want it accepted: %v", name, err, ok)
+		}
 	}
 }

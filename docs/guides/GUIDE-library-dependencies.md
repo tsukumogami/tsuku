@@ -236,10 +236,10 @@ This is useful for testing or ensuring a specific version is available.
 
 Build tools are also auto-provisioned when needed. If a recipe uses `configure_make`, tsuku automatically installs:
 - make
-- zig (C/C++ compiler if no system compiler exists)
+- zig (used as C/C++ compiler if there is no system compiler)
 - pkg-config
 
-See [BUILD-ESSENTIALS.md](BUILD-ESSENTIALS.md) for details on build tool auto-provisioning.
+See [BUILD-ESSENTIALS.md](../BUILD-ESSENTIALS.md) for details on build tool auto-provisioning.
 
 ## How Dependency Resolution Works
 
@@ -267,8 +267,8 @@ Installation order:
 For more details, see:
 
 - [Actions and Primitives Guide](GUIDE-actions-and-primitives.md) - Build environment configuration and actions
-- [Build Essentials](BUILD-ESSENTIALS.md) - Compiler and build tool auto-provisioning
-- [Dependency Provisioning Design](DESIGN-dependency-provisioning.md) - Technical architecture and implementation details
+- [Build Essentials](../BUILD-ESSENTIALS.md) - Compiler and build tool auto-provisioning
+- [Dependency Provisioning Design](../designs/current/DESIGN-dependency-provisioning.md) - Technical architecture and implementation details
 
 ## Summary
 

@@ -461,7 +461,7 @@ tsuku eval httpie@3.2.4 --pin-from golden/httpie.json | diff - golden/httpie.jso
 
 ### Technical Details
 
-For the complete design, see [DESIGN-non-deterministic-validation.md](designs/current/DESIGN-non-deterministic-validation.md).
+For the complete design, see [DESIGN-non-deterministic-validation.md](../designs/current/DESIGN-non-deterministic-validation.md).
 
 ## Troubleshooting
 
@@ -494,5 +494,5 @@ When piping plans, JSON parsing errors are harder to debug. Save the plan to a f
 
 ## See Also
 
-- [Reproducible Installations](../README.md#reproducible-installations) - Plan caching overview
+- [Reproducible Installations](../../README.md#reproducible-installations) - Plan caching overview
 - [Recipe Verification Guide](GUIDE-recipe-verification.md) - How tsuku verifies installations

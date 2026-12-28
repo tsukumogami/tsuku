@@ -111,6 +111,9 @@ func (m *Manager) Install(ctx context.Context, name, version, workDir string) er
 //     set to the prior version, since state.UpdateTool uses atomic rename
 //     and state is unchanged on error)
 //
+// An error whose event was published is returned as an
+// installevents.PublishedError, so callers don't publish it a second time.
+//
 // Publish-after-state invariant: the publish runs from a deferred closure that
 // reads the named return error AFTER the state-mutating block completes, so
 // any subscriber observing state inside Handle sees the post-write value.
@@ -139,6 +142,9 @@ func (m *Manager) InstallWithOptions(ctx context.Context, name, version, workDir
 	src := installevents.SourceFromContext(ctx)
 	defer func() {
 		m.publishInstallOutcome(name, version, priorActiveVersion, src, err)
+		if err != nil && m.bus != nil {
+			err = &installevents.PublishedError{Tool: name, Err: err}
+		}
 	}()
 
 	// Ensure directories exist
