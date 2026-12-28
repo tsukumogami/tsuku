@@ -31,7 +31,7 @@ What's missing is systematic coverage of user-facing CLI workflows. Nobody's tes
 
 The existing integration tests are optimized for depth on specific dimensions (5 Linux distros x N recipes). This design is about breadth: at least one test for every feature tsuku supports, written in a format that describes user interactions rather than implementation details.
 
-Gherkin is the right format for this because the scenarios describe user intent, not implementation. "When I run `tsuku install rg`" reads the same to a contributor who's never seen the codebase. And the format enforces a useful discipline: each scenario has a clear setup, action, and verification. More practically, Gherkin's tag system (`@install`, `@critical`) maps directly to CI filtering, and Scenario Outlines handle parameterized cases without duplicating test logic.
+Gherkin is the right format for this because the scenarios describe user intent, not implementation. "When I run `tsuku install rg`" reads the same to a contributor who's never seen the codebase. And the format enforces a useful discipline: each scenario has a clear setup, action, and verification. More practically, Gherkin's tag system (`@install`, `@critical`) selects scenarios for a local run, and Scenario Outlines handle parameterized cases without duplicating test logic.
 
 ### Target Workflows
 
@@ -444,11 +444,10 @@ functional-tests:
 ```
 
 **CI strategy:**
-- **On every PR that starts the job**: full suite
-- **On merge to main**: full suite
-- **Nightly**: full suite
 
-PRs first ran the `@critical` scenarios only, for fast feedback. That hid regressions in the other scenarios until after the merge, under a check with the same name, so CI no longer filters by tag (#2930). The tags remain for local runs. The tag taxonomy:
+The job runs the full suite whenever it starts: on a PR, on a merge to main, nightly, and on a dispatch. For a PR or a merge, it starts only when Go code, `go.mod`, `go.sum`, `test/functional/` or a workflow file changed.
+
+PRs first ran the `@critical` scenarios only, for fast feedback. That hid regressions in the other scenarios until after the merge, under a check with the same name, so CI no longer filters by tag (#2930). The `@critical` tag remains for local runs. The tag taxonomy:
 
 | Tag | Meaning | Use |
 |-----|---------|-----|

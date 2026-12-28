@@ -191,8 +191,8 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         # Every scenario, on every event that starts this job. The check has one
         # name, so a green one has to mean the same everywhere. If a run ever
-        # leaves scenarios out, say so in the job's name or its summary.
-        # test/functional/ci_job_test.go holds the job to this.
+        # leaves scenarios out, say so in the job's name or its summary, and
+        # change test/functional/ci_job_test.go, which requires the whole suite.
         run: make test-functional
 
   # Build and test tsuku-dltest Rust binary
