@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/tsukumogami/tsuku/internal/installevents"
@@ -96,6 +97,9 @@ func TestPlatformWarning_FailureKeepsItsExitCode(t *testing.T) {
 		return h.install()
 	}
 	covered, excluded := fail(nil), fail(excludeThisPlatform)
+	if !strings.Contains(excluded.stderr, limitedWarning()) {
+		t.Errorf("no warning before the failure:\n%s", excluded.stderr)
+	}
 	if covered.exit == ExitSuccess || excluded.exit != covered.exit {
 		t.Errorf("exit codes = %d on a covered platform, %d on an excluded one", covered.exit, excluded.exit)
 	}
@@ -155,4 +159,17 @@ func TestPlatformWarning_DryRunStillRefuses(t *testing.T) {
 	if got.exit != ExitInstallFailed {
 		t.Errorf("exit code = %d, want %d\n%s", got.exit, ExitInstallFailed, got.stderr)
 	}
+	if !strings.Contains(got.stderr, "is not available for") {
+		t.Errorf("--dry-run doesn't name the limits:\n%s", got.stderr)
+	}
+}
+
+func TestPlatformWarning_Quiet(t *testing.T) {
+	h := newLimitedHome(t)
+	h.offer(excludeThisPlatform)
+	quietFlag = true
+
+	got := h.install()
+	h.wantWarnings(got.stderr, 1)
+	h.wantDone(got)
 }
