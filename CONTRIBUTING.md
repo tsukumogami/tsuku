@@ -601,7 +601,8 @@ cat /tmp/tsuku-recipe-test/results/diskus-alpine.json    # Structured result
    - Embedded recipes: `internal/recipe/recipes/<tool-name>.toml` (only if listed in EMBEDDED_RECIPES.md)
 3. Test locally:
    ```bash
-   go build -o tsuku ./cmd/tsuku
+   make build
+   export TSUKU_HOME="$(mktemp -d)"  # Keeps it apart from your own installation
    ./tsuku install <tool-name>
    ./tsuku install <tool-name> --sandbox  # Test in isolated container
    ```
