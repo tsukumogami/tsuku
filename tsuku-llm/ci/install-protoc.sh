@@ -8,7 +8,7 @@ set -euo pipefail
 #
 # Intel Macs get the ready-made binary from protobuf's own release. Homebrew has no Intel
 # bottles for new versions any more, so `brew install protobuf` compiled protobuf, abseil and
-# cmake there, for 28 to 44 minutes (#2878). The build needs only the binary: nothing links
+# cmake there, for 28 to 52 minutes (#2878). The build needs only the binary: nothing links
 # protobuf's libraries, and the cmake that llama.cpp needs comes with the runner image.
 #
 # macOS's /bin/bash is 3.2, so keep to what it understands.
