@@ -371,7 +371,8 @@ Publishers are explicit `bus.Publish(...)` calls inside the ~6 lifecycle
 methods: `Manager.Install` (and `InstallWithOptions`), `Manager.Activate`,
 `Manager.RemoveVersion`, `Manager.RemoveAllVersions`, `Manager.Remove`, and
 `updates.CheckAndApplySelf`. The auto-apply loop in `internal/updates/apply.go`
-calls into these methods rather than publishing directly.
+calls into these methods, and publishes directly only for a failure outside the
+manager (see "Failures outside the manager").
 
 A new constructor option threads the bus into `install.Manager`. A wiring
 helper in `cmd/tsuku` constructs the bus, registers subscribers, and passes
@@ -514,9 +515,10 @@ The bus is a process-local value, not a global. It's constructed once
 per process and threaded into the subsystems that publish
 (`install.Manager` and `updates.CheckAndApplySelf`). Both entry points
 of the tsuku binary — the foreground CLI and the auto-apply
-subprocess (`cmd/tsuku/cmd_apply_updates.go`) — wire the same
-subscriber set, so manual and automated lifecycle operations leave
-both subscriber stores in identical shape.
+subprocess (`cmd/tsuku/cmd_apply_updates.go`) — wire the notices
+subscriber, so manual and automated lifecycle operations leave the
+notice store in identical shape. The subprocess passes no telemetry
+client, so background updates send no telemetry.
 
 ### Components
 
@@ -650,9 +652,9 @@ func WithEventBus(bus *installevents.Bus) Option { /* ... */ }
 //   RemoveVersion(tool, version string, src Source) error
 //   RemoveAllVersions(tool string, src Source) error
 //
-// Install owns its own failure recovery: on failure of an update, it
-// calls the unexported activate(prior) helper before publishing
-// UpdateFailed with ActiveAfter reflecting the post-recovery state.
+// Install writes state.json last, so after its own failure the prior
+// version is still the active one there. It publishes UpdateFailed with
+// ActiveAfter naming it.
 // internal/updates/apply.go goes back to the previous version when an update
 // fails outside the manager (see "Failures outside the manager").
 ```
@@ -754,16 +756,15 @@ func (s *Subscriber) Handle(event installevents.Event) {
 1. Background auto-apply iterates pending entries.
 2. For entry "niwa@0.11.1": calls `mgr.Install("niwa", "0.11.1", SourceAuto)`.
 3. `Manager.Install` attempts the update, fails. State.json was not
-   written. `Manager.Install` internally calls `activate("0.11.0")` to
-   restore the prior version (silent, no event).
+   written, so it still names 0.11.0 as the active version.
 4. `Manager.Install` publishes
    `UpdateFailed{Tool: "niwa", AttemptedVersion: "0.11.1", FromVersion: "0.11.0", ActiveAfter: "0.11.0", Err, Source: SourceAuto}`.
 5. Notices subscriber writes a failure notice with `Verb: update`,
    `ConsecutiveFailures` incremented.
-6. Telemetry subscriber emits
-   `UpdateOutcomeFailure{tool: "niwa", attempted: "0.11.1", trigger: "auto"}`
-   AND `UpdateOutcomeRollback{tool: "niwa", from: "0.11.0", attempted: "0.11.1", trigger: "auto"}`
-   because `ActiveAfter == FromVersion` indicates recovery succeeded.
+6. No telemetry is sent: the auto-apply subprocess wires no telemetry
+   subscriber. In a foreground update the subscriber emits
+   `UpdateOutcomeFailure` AND `UpdateOutcomeRollback`, because
+   `ActiveAfter == FromVersion` indicates the prior version is active.
 7. On disk: a single failure notice for "niwa@0.11.1". No stale success
    notice. The motivating bug is structurally impossible.
 
@@ -933,6 +934,11 @@ count stay. Do not reorder.
 
 ### Failures outside the manager
 
+Two parts of the decisions above weren't built as written. `Manager.Install`
+makes no `activate(prior)` call after its own failure: state.json still names the
+prior version. And the auto-apply subprocess wires the notices subscriber only, so
+background updates send no telemetry.
+
 `Manager.InstallWithOptions` publishes only its own failures. A background
 update can also fail while its recipe is loaded, its plan is made, its steps run
 or its new version is verified. `MaybeAutoApply` publishes `UpdateFailed` for
@@ -1054,11 +1060,10 @@ This phase must happen in a single commit.
 - **Add `Manager.Rollback(tool, toVersion string, src Source) error`**
   as a distinct public method. It activates the prior version, writes
   state.json, and publishes `RolledBack` (or `RollbackFailed`).
-- **Move auto-rollback into `Manager.Install`.** On failure of an
-  update (prior `ActiveVersion` existed), `Install` internally calls
-  the unexported `activate(tool, prior)` helper to restore the prior
-  version, then publishes `UpdateFailed` with `ActiveAfter` set to the
-  post-recovery state. `internal/updates/apply.go` goes back
+- **Publish `UpdateFailed` from `Manager.Install`.** When an update
+  fails (prior `ActiveVersion` existed), state.json still names the prior
+  version, and `Install` publishes `UpdateFailed` with `ActiveAfter` set
+  to it. `internal/updates/apply.go` goes back
   to the prior version only for failures outside the manager (see
   "Failures outside the manager").
 - Per-method publish sites have code comments naming the
@@ -1265,9 +1270,8 @@ identical to today. No new TOCTOU window is introduced.
 - The Source-threading and Manager refactor are bounded and one-time.
   Once done, adding a new trigger is a single Source-constant change
   plus the caller wiring; no further API churn.
-- Moving auto-rollback into `Manager.Install` is the natural shape:
-  `Install` is the only caller that has the prior version handy and
-  the place that decides whether to recover from its own failures.
+- Publishing the failure from `Manager.Install` is the natural shape:
+  `Install` has the prior version handy and writes state.json last.
   `apply.go` recovers only from failures outside the manager.
 - The wiring helper file (`cmd/tsuku/events_wiring.go`) is named to
   be obviously where subscribers live; a reader looking for "what

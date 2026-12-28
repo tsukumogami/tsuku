@@ -11,12 +11,12 @@ import (
 
 // newEventBus constructs the install lifecycle bus and registers the
 // in-process subscribers. Called from each command that constructs an
-// install.Manager so the foreground binary and the auto-apply
+// install.Manager, in the foreground binary and in the auto-apply
 // subprocess (which is the same binary re-invoked with a hidden
-// subcommand) both wire the full subscriber set.
+// subcommand).
 //
-// The telemetry client may be nil; in that case the telemetry
-// subscriber is skipped. The notices subscriber is always registered
+// The telemetry client may be nil, as it is in the auto-apply subprocess;
+// in that case the telemetry subscriber is skipped. The notices subscriber is always registered
 // because the notice store is the user-visible source of truth and
 // has no opt-out.
 //
@@ -41,8 +41,7 @@ func newEventBus(cfg *config.Config, tc *telemetry.Client) *installevents.Bus {
 // version is verified after that. A background update has no terminal to
 // correct itself on: another command run in between would tell the user that the
 // update was applied. So its success reaches the subscribers from finish, and
-// only if the installation succeeded. A dependency is installed by a call of its
-// own, which holds the dependency's success until its own verification.
+// only if the installation succeeded. Everything else is passed on at once.
 func newInstallBus(ctx context.Context, cfg *config.Config, tc *telemetry.Client, tool string) (bus *installevents.Bus, finish func(error)) {
 	bus = newEventBus(cfg, tc)
 	if installevents.SourceFromContext(ctx) != installevents.SourceAuto {

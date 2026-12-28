@@ -168,7 +168,7 @@ This is also the simplest implementation — `ttyReporter` for interactive, `Inb
 
 ### Summary
 
-The background `apply-updates` subprocess gains an `InboxReporter` in place of the current ttyReporter-against-devnull. `InboxReporter` implements `progress.Reporter` and accumulates all `Warn()` and `DeferWarn()` calls in an in-memory slice. When `Stop()` is called at the end of the install, it writes one `Notice` to `$TSUKU_HOME/notices/<tool>.json` with a `Messages []string` field containing all accumulated warnings. If a version fallback message was accumulated, the notice Kind is escalated to `KindVersionFallback`; otherwise it defaults to `KindAutoApplyResult`. The swap point is the existing `runInstallWithExternalReporter` entry point in `cmd_apply_updates.go` — no changes to `actions/`, `executor/`, or `install/`.
+The background `apply-updates` subprocess gains an `InboxReporter` in place of the current ttyReporter-against-devnull. `InboxReporter` implements `progress.Reporter` and accumulates all `Warn()` and `DeferWarn()` calls in an in-memory slice. When `Stop()` is called at the end of the install, it adds all accumulated warnings to the tool's `Notice` at `$TSUKU_HOME/notices/<tool>.json`, in its `Messages []string` field. If a version fallback message was accumulated, the notice Kind is escalated to `KindVersionFallback`; otherwise it defaults to `KindAutoApplyResult`. The swap point is the existing `runInstallWithExternalReporter` entry point in `cmd_apply_updates.go` — no changes to `actions/`, `executor/`, or `install/`.
 
 Version fallback detection is added inside `GitHubArchiveAction.Decompose` (wildcard patterns only). When `FetchReleaseAssets` returns no matching asset for the requested version, `Decompose` retries with preceding versions via `ctx.Resolver.ListGitHubVersions`, selects the first version with a matching asset, and calls `ctx.GetReporter().Warn(...)` with a structured fallback message. This requires one new field on `EvalContext` — `Reporter progress.Reporter`, with a `GetReporter()` nil-safe accessor — mirroring `ExecutionContext.Reporter`. Callers that generate plans for the background install path pass the same `InboxReporter` through both the executor and the plan generator; other callers (validation pipelines, eval paths) are unaffected because `GetReporter()` returns a `NoopReporter{}` when nil.
 
@@ -183,6 +183,10 @@ Static asset patterns (non-wildcard `github_archive` recipes) are out of scope f
 The cache staleness tradeoff — `UpdateCheckEntry.LatestWithinPin` records X, but X-1 was installed — is accepted for this design. The next background check will see X still as "latest within pin" and attempt X again. If X still has no assets, `Decompose` will fall back again and a new notice will fire. This creates a benign loop until upstream fixes the release; it's preferable to fetching asset lists during the background check phase, which would add significant latency to every background check run.
 
 ## Solution Architecture
+
+> The success notice this section has `MaybeAutoApply` write is now written by the
+> notices subscriber of the install event bus. See
+> [DESIGN-notices-install-event-bus.md](DESIGN-notices-install-event-bus.md).
 
 ### Overview
 
@@ -202,7 +206,7 @@ Background path:
 
 **`internal/progress/inbox_reporter.go`** (new)
 
-`InboxReporter` implements `progress.Reporter`. It accumulates `Warn()` and `DeferWarn()` messages in memory and writes a single `Notice` to disk on `Stop()`. `Status()` and `Log()` are no-ops (no terminal, no log sink). `FlushDeferred()` moves deferred messages to the immediate slice without writing to disk.
+`InboxReporter` implements `progress.Reporter`. It accumulates `Warn()` and `DeferWarn()` messages in memory and adds them to the tool's `Notice` on `Stop()`. `Status()` and `Log()` are no-ops (no terminal, no log sink). `FlushDeferred()` moves deferred messages to the immediate slice without writing to disk.
 
 ```go
 type InboxReporter struct {
