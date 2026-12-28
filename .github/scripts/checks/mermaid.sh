@@ -146,13 +146,17 @@ if [[ "$MERMAID_COUNT" -eq 0 ]]; then
 fi
 
 # node_names : prints the I<number> and M<number> nodes of the diagram text on stdin, one per line and
-# in the order they stand. MM06 to MM09, MM11, MM15 to MM19 and MM21 use its answer.
+# in the order they stand. MM06 to MM09, MM11, MM15 to MM19 and the first half of MM21 use its answer.
 #
 # A name counts only where a node may stand: at the start of a line, or after ";", "&", "|", a link,
 # "}" (the end of a directive or an accDescr), "end", or "style" (Mermaid draws a node for that).
 # Names elsewhere are in a label, an edge's text, or a class or click line. Labels aren't cut out
 # first: a stray quote mark or bracket would take real nodes with them. So a name that follows one of
 # these inside a label, or starts a line there, still counts.
+#
+# A link counts only with its last character, so that the "--" or "==" in front of an edge's text
+# doesn't make a node of the text's first word. The end of a name is looked for by hand, since awk has
+# no portable word edge: \b is a backspace in GNU awk and mawk, and this has to work in both.
 #
 # Whatever isn't printable ASCII counts as a blank before a name, since a no-break space is one to
 # Mermaid. So a letter outside ASCII right before a name is dropped too, and the name counts. A
@@ -182,8 +186,8 @@ node_names() {
     '
 }
 
-# Extract each mermaid block separately and find the one with I<number> or M<number> nodes
-# This is the issue dependency diagram - other diagrams are ignored for validation
+# Go through every mermaid block. The first one with I<number> or M<number> nodes is the issue
+# dependency diagram, which is validated; further ones are counted, and all other diagrams ignored.
 DEPENDENCY_DIAGRAM_CONTENT=""
 ALL_DEPENDENCY_NODES=""
 ISSUE_NODES=""
@@ -374,8 +378,7 @@ while IFS= read -r line; do
     fi
 done <<< "$MERMAID_CONTENT"
 
-# Extract all node definitions (I<number>["..."] or M<number>["..."])
-# Use the already extracted dependency nodes (issues + milestones)
+# The issue and milestone nodes node_names found
 DIAGRAM_NODES="$ALL_DEPENDENCY_NODES"
 
 # MM10: Validate node naming convention
@@ -908,7 +911,7 @@ if [[ -n "$DIAGRAM_NODES" ]] && grep -q "^## Implementation Issues" "$DOC_PATH";
         NODE_ID="I${issue_num}"
         ACTUAL="${ACTUAL_CLASS[$NODE_ID]:-}"
 
-        # Skip if node not in diagram
+        # Skip if no class line names the node
         [[ -z "$ACTUAL" ]] && continue
 
         # Check if cross-repo reference (absolute URL or path outside repo)
@@ -1022,7 +1025,7 @@ if [[ -n "$DIAGRAM_NODES" ]] && grep -q "^## Implementation Issues" "$DOC_PATH";
         ACTUAL="${ACTUAL_CLASS[$NODE_ID]:-}"
         IS_STRUCK="${CHILD_REF_STRUCK[$issue_num]}"
 
-        # Skip if node not in diagram
+        # Skip if no class line names the node
         [[ -z "$ACTUAL" ]] && continue
 
         if [[ "$ACTUAL" == "tracksDesign" || "$ACTUAL" == "tracksPlan" ]]; then

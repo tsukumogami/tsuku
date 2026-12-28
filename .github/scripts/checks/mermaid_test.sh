@@ -315,7 +315,9 @@ doc 'graph LR' '    I1["one"]' '    class I1 tracksDesign '
 printf '%s\n' '| [#1: one](u/1) | None |' '| ^_Child: [DESIGN-c.md](DESIGN-c.md)_ | |' >> "$SCRATCH/doc.md"
 expect "MM20, a finished child design" "MM20" --skip-status-check
 
-# nodes <name> <diagram line>... : I1, I2 and I3 are nodes of these lines, and the only ones
+# nodes <name> <diagram line>... : I1, I2 and I3 are nodes of these lines, and the only issue nodes. The
+# first run shows by MM06 that none is missed, and the second by MM09 that there are no others. A
+# milestone node needs a class line of its own, or MM11 reports it.
 nodes() {
   local name="$1"; shift
   table 1 2 3
@@ -326,8 +328,7 @@ nodes() {
 }
 
 # A name is a node only where one may stand: at the start of a line, or after ";", "&", "|", "}", a
-# link, "end" or "style". Each document has its issues in the table, so that MM06 says which node wasn't seen.
-# They run with each awk, so they are a function that the loop below calls.
+# link, "end" or "style". They run with each awk, so they are a function that the loop below calls.
 node_cases() {
   HINT="a name is taken for a node, or a node isn't seen (#2924):"
   table 1 2
@@ -366,6 +367,8 @@ node_cases() {
     nodes "$link" "    I1 $link I2" "    I2$link""I3"
   done
   nodes "in a subgraph" '    subgraph M5["m"]' '    I1' '    I2["b"]' '    end' '    I1 & I2 --> I3'
+  nodes "an edge from a subgraph without a title" '    subgraph M5' '    I1' '    end' '    subgraph M6;' '    I2' '    end' \
+    '    M5 --> I3' '    M6 --> I3'
   nodes "joined with &, on both sides" '    I1 & I2 --> I3 & M4' '    class M4 ready'
   nodes "after the end of a subgraph" '    subgraph Group' '    I1' '    end I2' '    I3'
   nodes "a style line after the end of two subgraphs" '    subgraph Group' '    subgraph Part' '    I1' \
