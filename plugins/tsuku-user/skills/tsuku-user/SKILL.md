@@ -446,15 +446,15 @@ Exact-pinned tools (`go = "1.23.4"`) are never auto-updated.
 ### When a recipe's source changes
 
 A recipe can move to another source under the same name, for example from
-RubyGems to Homebrew. What it installs then can be a different program, so no
+npm to Homebrew. What it installs then can be a different program, so no
 update makes that switch by itself. The tool stays as it is and tsuku says so:
 
 ```
 example now comes from a different source and wasn't updated.
-  installed: 0.6.0 from RubyGems (example)
-  recipe:    6.10.2 from Homebrew (example)
+  installed: 1.0.0 from npm (example)
+  recipe:    6.0.0 from Homebrew (example)
 To switch, run: tsuku install example
-To keep 0.6.0, do nothing.
+To keep 1.0.0, do nothing.
 ```
 
 Background updates show this once per change. `tsuku notices` keeps it,

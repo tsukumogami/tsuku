@@ -183,17 +183,17 @@ func TestComparePlan(t *testing.T) {
 func TestHeldLines(t *testing.T) {
 	changed := &Held{
 		Comparison: Comparison{
-			Verdict: Changed, Tool: "widget", Installed: "0.6.0",
-			Was: Set{{kindRubyGems, "widget"}}, Now: Set{{kindHomebrew, "widget"}},
+			Verdict: Changed, Tool: "widget", Installed: "1.0.0",
+			Was: Set{{kindNpm, "widget"}}, Now: Set{{kindHomebrew, "widget"}},
 		},
-		Offered: "6.10.2",
+		Offered: "6.0.0",
 	}
 	want := []string{
 		"widget now comes from a different source and wasn't updated.",
-		"  installed: 0.6.0 from RubyGems (widget)",
-		"  recipe:    6.10.2 from Homebrew (widget)",
+		"  installed: 1.0.0 from npm (widget)",
+		"  recipe:    6.0.0 from Homebrew (widget)",
 		"To switch, run: tsuku install widget",
-		"To keep 0.6.0, do nothing.",
+		"To keep 1.0.0, do nothing.",
 	}
 	assertLines(t, changed.Lines(), want)
 

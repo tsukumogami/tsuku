@@ -49,7 +49,7 @@ type Source struct {
 	Name string
 }
 
-// String renders the source for a person, e.g. "RubyGems (lxc)".
+// String renders the source for a person, e.g. "npm (example)".
 func (s Source) String() string {
 	switch s.Kind {
 	case kindDownload:
