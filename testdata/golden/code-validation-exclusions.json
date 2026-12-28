@@ -23,11 +23,6 @@
       "reason": "stale golden file (needs regeneration)"
     },
     {
-      "recipe": "lxc",
-      "issue": "https://github.com/tsukumogami/tsuku/issues/2799",
-      "reason": "stored 0.6.0 plans come from the previous recipe and can't be regenerated from the Homebrew recipe"
-    },
-    {
       "recipe": "ninja",
       "issue": "https://github.com/tsukumogami/tsuku/issues/988",
       "reason": "stale golden file (missing dependencies, needs regeneration)"
