@@ -239,6 +239,54 @@ also() {
 }
 first() { doc 'graph LR' '    I1["one"]' '    I1 --> M2["two"]' '    class I1,M2 done'; }
 
+# A quoted node label may hold any text, an arrow too. Only the text between a label's own
+# brackets is set aside: whatever else stands on the line still counts.
+echo "Arrows in labels"
+HINT="an arrow in a label is no edge, one beside it is (#2918):"
+
+# in_both <name> <rules in a subgraph> <rules after a class line> <diagram line>...
+in_both() {
+  local name="$1" inside="$2" after="$3"; shift 3
+  doc 'graph LR' '    subgraph Group["g"]' "$@" '    end' '    class I1,M2 done'
+  expect "$name, in a subgraph" "$inside" --skip-status-check
+  doc 'graph LR' '    class I1,M2 done' "$@"
+  expect "$name, after a class line" "$after" --skip-status-check
+}
+in_both "an arrow in a label" clean clean '    I1["old --> new"]' '    M2["a --- b"]'
+in_both "arrows in two labels on one line" clean clean '    I1["old --> new"]; M2["a --> b"]'
+in_both "an arrow in a label with other brackets in it" clean clean '    I1["f() --> {g}"]'
+in_both "an arrow in a round and a curly label" clean clean '    I1("old --> new")' '    M2{"a --> b"}'
+
+in_both "a plain edge" MM03 MM04 '    I1 --> M2'
+in_both "an edge from a node with an arrow in its label" MM03 MM04 '    I1["old --> new"] --> M2'
+in_both "an edge between two labels, an arrow in the first" MM03 MM04 '    I1["a --> b"] --> M2["c"]'
+in_both "an edge between two labels, an arrow in both" MM03 MM04 '    I1["a --> b"] --- M2["c --> d"]'
+in_both "an edge with a quoted label" MM03 MM04 '    I1 -- "text" --> M2'
+in_both "an edge with an arrow in its label in pipes" MM03 MM04 '    I1 -->|"a --> b"| M2'
+in_both "an edge after a label that isn't closed" MM03 MM04 '    I1["one] --> M2'
+in_both "an edge between a label that isn't closed and one that is" MM03 MM04 '    I1["one] --> M2["two"]'
+in_both "an edge between a label that is closed and one that isn't" MM03 MM04 '    I1["one"] --> M2["two]'
+in_both "an edge between two labels with one quote mark each" MM03 MM04 '    I1["one] --> M2[two"]'
+in_both "the same with round brackets" MM03 MM04 '    I1("one) --> M2(two")'
+in_both "the same with curly brackets" MM03 MM04 '    I1{"one} --> M2{two"}'
+doc 'graph LR' '    subgraph Group["g"]' '    I1["old --> new"] --> M2' '    end' '    class I1,M2 done'
+says "the message shows the edge, not the label's arrow" "'I1[\"old --> new\"] --> M2'" --skip-status-check
+
+echo "Blanks after a class name"
+HINT="the end of a class line is no part of the node's name (#2918):"
+doc 'graph LR' '    I1["one"]' '    M2["two"]' '    class I1 done ' $'    class M2 done \t'
+expect "a class name with blanks after it" clean --skip-status-check
+doc 'graph LR' '    I1["one"]' '    M2["two"]' '    class I1 done '
+expect "a node without a class beside it" "MM11" --skip-status-check
+doc 'graph LR' '    I1["one"]' '    class I1 finished '
+expect "an unknown class with a blank after it" "MM05" --skip-status-check
+
+# text <line>... : writes a Planned document with these lines and nothing else
+text() { printf '%s\n' '---' 'status: Planned' '---' '' "$@" > "$SCRATCH/doc.md"; }
+OTHER=('```mermaid' 'graph LR' '    A --> B' '```' '')
+ISSUES=('## Implementation Issues' '' '```mermaid' 'graph LR' '    I1["one"]' '    class I1 done' '```' '')
+LEGEND=('**Legend**: Green = done' '')
+
 # \b is a word edge in grep, but a backspace in GNU awk and mawk. The count of diagrams is
 # therefore tried with each of the two that is installed.
 echo "More than one diagram"
@@ -259,6 +307,23 @@ for awk in gawk mawk; do
   expect "an issue diagram beside another kind ($awk)" clean --skip-status-check
   first; also 'graph LR' '    subgraph M5["m"]' '    A["a"]' '    end' '    subgraph I6 ["i"]' '    B["b"]' '    end' '    M5 --> I6'
   expect "a subgraph's name doesn't make an issue diagram ($awk)" clean --skip-status-check
+
+  HINT="the legend is the one after the issue diagram (#2918):"
+  text '## Context' '' "${OTHER[@]}" "${ISSUES[@]}" "${LEGEND[@]}"
+  expect "a legend, another kind of diagram in a section before ($awk)" clean --skip-status-check
+  text '## Context' '' "${OTHER[@]}" "${OTHER[@]}" "${ISSUES[@]}" "${LEGEND[@]}"
+  expect "a legend, two other diagrams before ($awk)" clean --skip-status-check
+  text "${ISSUES[@]}" '## Next'
+  expect "no legend ($awk)" "MM14" --skip-status-check
+  text "${ISSUES[@]}" '## Next' '' "${LEGEND[@]}"
+  expect "a legend in the next section only ($awk)" "MM14" --skip-status-check
+  text '## Context' '' "${OTHER[@]}" "${ISSUES[@]}" '## Next'
+  expect "no legend, another kind of diagram in a section before ($awk)" "MM14" --skip-status-check
+  text '## Context' '' "${OTHER[@]}" "${LEGEND[@]}" "${ISSUES[@]}"
+  expect "only the diagram in a section before has a legend ($awk)" "MM14" --skip-status-check
+  text "${ISSUES[@]:0:2}" "${OTHER[@]}" "${LEGEND[@]}" "${ISSUES[@]:2}"
+  expect "only the diagram before it in the same section has a legend ($awk)" "MM14" --skip-status-check
+  HINT="the count of issue diagrams is wrong (#2912):"
 done
 rm -f "$SCRATCH/bin/awk"
 if [ "$awks" -eq 0 ]; then report FAIL "the count of diagrams was tried" "neither gawk nor mawk is installed"; fi
