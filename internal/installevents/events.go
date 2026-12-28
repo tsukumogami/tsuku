@@ -10,6 +10,7 @@ package installevents
 
 import (
 	"context"
+	"errors"
 	"time"
 )
 
@@ -67,6 +68,24 @@ const (
 	// SourceProjectAuto: .tsuku.toml auto-approval (autoinstall path).
 	SourceProjectAuto Source = "project-auto"
 )
+
+// PublishedError marks an error whose failure event for Tool has already been
+// published, so a caller further up doesn't publish the same failure again.
+type PublishedError struct {
+	Tool string
+	Err  error
+}
+
+func (e *PublishedError) Error() string { return e.Err.Error() }
+func (e *PublishedError) Unwrap() error { return e.Err }
+
+// FailurePublished reports whether err carries a failure of tool that has
+// already been published. The failure of a dependency doesn't count for the
+// tool that needs it.
+func FailurePublished(err error, tool string) bool {
+	var published *PublishedError
+	return errors.As(err, &published) && published.Tool == tool
+}
 
 // Event is the sealed marker interface implemented by every install
 // lifecycle event type. The unexported method prevents foreign types
@@ -149,7 +168,8 @@ func (e InstallFailed) GetSource() Source { return e.Source }
 
 // UpdateFailed reports a failed update attempt. FromVersion is what
 // was active before the attempt. ActiveAfter is what is active after
-// the attempt AND any automatic recovery the manager performed:
+// the attempt AND any automatic recovery by the publisher (the manager,
+// or updates.MaybeAutoApply for a failure outside the manager):
 //   - == FromVersion: rollback to prior version succeeded
 //   - == "" if FromVersion == "": should not happen (use InstallFailed)
 //   - == AttemptedVersion: rollback also failed; state is broken

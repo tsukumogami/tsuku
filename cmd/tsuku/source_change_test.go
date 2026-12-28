@@ -342,7 +342,7 @@ func TestSourceChange_AgreedOnce(t *testing.T) {
 	if entry.HeldBack {
 		t.Error("the background check holds the tool back after the switch")
 	}
-	if n, _ := notices.ReadNotice(notices.NoticesDir(h.cfg.HomeDir), movedTool); n != nil && n.Kind == notices.KindSourceChanged {
+	if n, _ := notices.ReadNotice(notices.NoticesDir(h.cfg.HomeDir), notices.SourceNoticePrefix+movedTool); n != nil {
 		t.Error("the background check told the change after the switch")
 	}
 }

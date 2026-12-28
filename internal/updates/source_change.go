@@ -11,7 +11,7 @@ import (
 
 // reportSourceChange writes a notice for a tool that wasn't updated because its
 // source changed. It does so once per change: state remembers which change was
-// told, because the notice file itself is replaced by the tool's next one.
+// told, because the notice itself is gone after the tool's next update.
 func reportSourceChange(mgr *install.Manager, noticesDir string, held *toolsource.Held) {
 	noteSourceChange(mgr, noticesDir, held, false)
 }
@@ -35,7 +35,7 @@ func noteSourceChange(mgr *install.Manager, noticesDir string, held *toolsource.
 		return shown && len(TakeUnseenSourceChange(noticesDir, held.Tool)) > 0
 	}
 	if err := notices.WriteNotice(noticesDir, &notices.Notice{
-		Tool:             held.Tool,
+		Tool:             notices.SourceNoticePrefix + held.Tool,
 		AttemptedVersion: held.Offered,
 		Kind:             notices.KindSourceChanged,
 		Messages:         held.Lines(),
@@ -52,11 +52,12 @@ func noteSourceChange(mgr *install.Manager, noticesDir string, held *toolsource.
 // TakeUnseenSourceChange returns the lines of a change of source that was noted
 // in the background and hasn't been shown yet, and marks it as shown.
 func TakeUnseenSourceChange(noticesDir, tool string) []string {
-	n, err := notices.ReadNotice(noticesDir, tool)
-	if err != nil || n == nil || n.Kind != notices.KindSourceChanged || n.Shown {
+	name := notices.SourceNoticePrefix + tool
+	n, err := notices.ReadNotice(noticesDir, name)
+	if err != nil || n == nil || n.Shown {
 		return nil
 	}
-	_ = notices.MarkShown(noticesDir, tool)
+	_ = notices.MarkShown(noticesDir, name)
 	return n.Messages
 }
 
@@ -68,9 +69,7 @@ func ClearSourceChange(mgr *install.Manager, noticesDir string, tool string) {
 	if err != nil || ts == nil || ts.ReportedSourceChange == "" {
 		return
 	}
-	if n, _ := notices.ReadNotice(noticesDir, tool); n != nil && n.Kind == notices.KindSourceChanged {
-		_ = notices.RemoveNotice(noticesDir, tool)
-	}
+	_ = notices.RemoveNotice(noticesDir, notices.SourceNoticePrefix+tool)
 	setReportedSourceChange(mgr, tool, "")
 }
 
