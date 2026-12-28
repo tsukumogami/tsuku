@@ -42,6 +42,14 @@ RECIPE_BASE="$REPO_ROOT/internal/recipe/recipes"
 GOLDEN_BASE="$REPO_ROOT/testdata/golden/plans"
 TSUKU="$REPO_ROOT/tsuku"
 
+# Take every recipe tsuku looks up by name, dependencies included, from this checkout.
+# The published recipes can lag behind it: right after a merge, or on a branch.
+export TSUKU_REGISTRY_URL="$REPO_ROOT"
+
+# What the last tsuku command wrote to stderr
+TSUKU_ERR=$(mktemp)
+trap 'rm -f "$TSUKU_ERR"' EXIT
+
 # Parse arguments
 RECIPE=""
 FILTER_VERSION=""
@@ -243,9 +251,14 @@ elif [[ -d "$GOLDEN_DIR" ]] && ls "$GOLDEN_DIR"/*.json >/dev/null 2>&1; then
     done | sort -u)
 else
     # Get latest version (versions may or may not have 'v' prefix depending on source)
-    LATEST=$("$TSUKU" versions "$RECIPE" 2>/dev/null | grep -E '^\s+' | head -1 | xargs || true)
+    if ! LISTING=$("$TSUKU" versions "$RECIPE" 2>"$TSUKU_ERR"); then
+        echo "Could not resolve latest version for $RECIPE:" >&2
+        grep -v '^[[:space:]]*$' "$TSUKU_ERR" | sed 's/^/    /' >&2 || true
+        exit 1
+    fi
+    LATEST=$(grep -E '^\s+' <<< "$LISTING" | head -1 | xargs || true)
     if [[ -z "$LATEST" ]]; then
-        echo "Could not resolve latest version for $RECIPE" >&2
+        echo "Could not resolve latest version for $RECIPE: no versions listed" >&2
         exit 1
     fi
     # Ensure version has v prefix for filename consistency
@@ -260,8 +273,6 @@ fi
 # print "Failed" and exit 0, so callers published less than they asked for without knowing.
 GENERATED=0
 FAILED=()
-EVAL_ERR=$(mktemp)
-trap 'rm -f "$EVAL_ERR"' EXIT
 for VERSION in $VERSIONS; do
     # Remove v prefix for tsuku eval (it expects version without v)
     VERSION_NO_V="${VERSION#v}"
@@ -293,7 +304,7 @@ for VERSION in $VERSIONS; do
             eval_args+=(--linux-family "$family")
         fi
 
-        if "$TSUKU" eval "${eval_args[@]}" 2>"$EVAL_ERR" | \
+        if "$TSUKU" eval "${eval_args[@]}" 2>"$TSUKU_ERR" | \
             jq 'del(.generated_at, .recipe_source)' > "$OUTPUT.tmp"; then
             mv "$OUTPUT.tmp" "$OUTPUT"
             echo "  Generated: $OUTPUT"
@@ -302,7 +313,7 @@ for VERSION in $VERSIONS; do
             rm -f "$OUTPUT.tmp"
             echo "  Failed: $OUTPUT" >&2
             # The reason, which used to be discarded with eval's stderr.
-            grep -v '^[[:space:]]*$' "$EVAL_ERR" | tail -3 | sed 's/^/    /' >&2
+            grep -v '^[[:space:]]*$' "$TSUKU_ERR" | tail -3 | sed 's/^/    /' >&2
             FAILED+=("$(basename "$OUTPUT")")
         fi
     done
