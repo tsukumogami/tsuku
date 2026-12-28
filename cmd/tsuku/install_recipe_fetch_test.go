@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/tsukumogami/tsuku/internal/config"
@@ -345,4 +346,127 @@ func TestInstall_RecipeFetchFailureIgnoresErrorText(t *testing.T) {
 		err:    &url.Error{Op: "Get", URL: "https://registry.invalid", Err: errors.New("proxy: host not found")},
 	})
 	run.assertStopped(t, ExitNetwork, `recipe "sometool" could not be fetched: `)
+}
+
+// countingRegistry is a registry without recipes that counts its requests.
+func countingRegistry(t *testing.T) (recipe.RecipeProvider, *atomic.Int32) {
+	t.Helper()
+	var requests atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests.Add(1)
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	t.Cleanup(srv.Close)
+	return httpRegistry(t, srv.URL), &requests
+}
+
+// countingProvider counts the lookups in a recipe source.
+type countingProvider struct {
+	mockProvider
+	lookups int
+}
+
+func (p *countingProvider) Get(ctx context.Context, name string) ([]byte, error) {
+	p.lookups++
+	return p.mockProvider.Get(ctx, name)
+}
+
+// A name that no recipe can have is refused before any source is asked.
+func TestInstall_NameNotAllowed(t *testing.T) {
+	for _, tt := range []struct{ name, arg, shown string }{
+		{"path traversal", "../etc/passwd", "../etc/passwd"},
+		{"parent directory", "..", ".."},
+		{"empty", "", ""},
+		{"only a version", "@1.2", ""},
+		{"backslash", `a\b`, `a\b`},
+		{"source with traversal", "owner/../repo:tool@1.0", "owner/../repo:tool"},
+		{"broken escape", "100%", "100%"},
+		{"escape", "%41", "%41"},
+		{"escaped traversal", "%2e%2e%2fetc%2fpasswd", "%2e%2e%2fetc%2fpasswd"},
+		{"control character", "a\tb", "a\tb"},
+		{"too long for a file", strings.Repeat("a", 251), strings.Repeat("a", 251)},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			registry, requests := countingRegistry(t)
+			first := &countingProvider{mockProvider: mockProvider{source: recipe.SourceEmbedded}}
+
+			run := runInstallCommand(t, []string{tt.arg}, first, recipe.NewLocalProvider(t.TempDir()), registry)
+
+			run.assertStopped(t, ExitRecipeNotFound, "could not find '"+tt.shown+"'")
+			if strings.Contains(run.stderr, "could not be") {
+				t.Errorf("stderr = %q, want nothing about a failed fetch", run.stderr)
+			}
+			if first.lookups != 0 || requests.Load() != 0 {
+				t.Errorf("%d lookups and %d requests, want none", first.lookups, requests.Load())
+			}
+		})
+	}
+}
+
+// The checks above must not refuse a name that a recipe can have.
+func TestInstall_UnusualNameIsLookedUp(t *testing.T) {
+	for _, name := range []string{"a", "a.b", "c++", "g++-13", "a_b", "a:b", "openssl@3", strings.Repeat("a", 250)} {
+		t.Run(name[:min(len(name), 20)], func(t *testing.T) {
+			registry, requests := countingRegistry(t)
+			run := runInstallCommand(t, []string{name}, recipe.NewLocalProvider(t.TempDir()), registry)
+
+			tool, _, _ := strings.Cut(name, "@")
+			if !slices.Equal(run.searched, []string{tool}) || requests.Load() != 1 {
+				t.Errorf("searched = %v after %d requests, want [%s] after one; stderr = %q", run.searched, requests.Load(), tool, run.stderr)
+			}
+		})
+	}
+}
+
+// A name that isn't allowed and a broken recipe are no failed fetch.
+func TestNewRecipeLoadError_NamesWhatFailed(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		tool string
+		err  error
+		verb string
+	}{
+		{"name not allowed", "../tool", errors.New(`invalid recipe name "../tool"`), "loaded"},
+		{"empty name", "", errors.New(`invalid recipe name ""`), "loaded"},
+		{"escape in the name", "100%", &url.Error{Op: "parse", URL: "https://registry.invalid/100%", Err: url.EscapeError("%")}, "loaded"},
+		{"broken recipe", "tool", &recipe.ParseError{Recipe: "tool", Source: recipe.SourceRegistry, Err: errors.New("bad key")}, "read"},
+		{"answer that makes no sense", "tool", errors.New("parsing Contents API response: unexpected end of JSON input"), "fetched"},
+		{"download address not allowed", "tool", &distributed.ErrInvalidDownloadURL{URL: "http://registry.invalid", Reason: "not HTTPS"}, "fetched"},
+		{"HTTP status", "tool", &recipe.HTTPError{StatusCode: http.StatusForbidden}, "fetched"},
+		{"rate limit", "tool", fmt.Errorf("listing recipes: %w", &distributed.ErrRateLimited{}), "fetched"},
+		{"source without recipes", "tool", &distributed.ErrNoRecipeDir{Owner: "owner", Repo: "repo"}, "fetched"},
+		{"no connection", "tool", &url.Error{Op: "Get", URL: "https://registry.invalid", Err: errors.New("refused")}, "fetched"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			got := newRecipeLoadError(tt.tool, tt.err)
+			if want := fmt.Sprintf("recipe %q could not be %s: ", tt.tool, tt.verb); !strings.HasPrefix(got.Error(), want) {
+				t.Errorf("message = %q, want it to start with %q", got, want)
+			}
+		})
+	}
+}
+
+// An alias can stand for a name that isn't allowed. That is no failed fetch.
+func TestInstall_AliasForNameNotAllowed(t *testing.T) {
+	registry, requests := countingRegistry(t)
+	aliases := &aliasProvider{
+		mockProvider: mockProvider{source: recipe.SourceEmbedded},
+		aliases:      map[string][]string{"somealias": {"../tool"}},
+	}
+	run := runInstallCommand(t, []string{"somealias"}, aliases, registry)
+
+	run.assertStopped(t, ExitInstallFailed, `recipe "../tool" could not be loaded: invalid recipe name`)
+	if n := requests.Load(); n != 1 { // the one for somealias
+		t.Errorf("%d requests, want 1", n)
+	}
+}
+
+// A recipe the registry serves can be broken. It was fetched all the same.
+func TestInstall_BrokenRecipeFromRegistry(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte("[metadata\n"))
+	}))
+	t.Cleanup(srv.Close)
+	run := runInstallCommand(t, []string{"sometool"}, httpRegistry(t, srv.URL))
+	run.assertStopped(t, ExitInstallFailed, `recipe "sometool" could not be read: `)
 }

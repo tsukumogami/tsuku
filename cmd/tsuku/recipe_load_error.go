@@ -9,6 +9,8 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"strings"
+	"unicode"
 
 	"github.com/tsukumogami/tsuku/internal/distributed"
 	"github.com/tsukumogami/tsuku/internal/recipe"
@@ -26,14 +28,30 @@ func (e *recipeLoadError) Error() string { return e.message }
 
 func (e *recipeLoadError) Unwrap() error { return e.err }
 
+// maxRecipeNameLength is what a file system leaves for a name before ".toml".
+const maxRecipeNameLength = 255 - len(".toml")
+
+// canNameRecipe reports whether a recipe can have this name at all. A recipe's
+// name becomes a file name and a part of an address, so a source must not be
+// asked for a name that doesn't fit there.
+func canNameRecipe(name string) bool {
+	return recipe.IsValidRecipeName(name) &&
+		len(name) <= maxRecipeNameLength &&
+		!strings.Contains(name, "%") && // starts an escape in an address
+		!strings.ContainsFunc(name, unicode.IsControl)
+}
+
 // newRecipeLoadError describes why the recipe name could not be loaded. A
 // failed request gets the registry error type of its cause, which is what
 // classifyInstallError picks the exit code by; the loader's own errors carry
 // none.
 func newRecipeLoadError(name string, err error) error {
 	verb := "fetched"
-	if isUnreadableRecipe(err) {
+	switch {
+	case isUnreadableRecipe(err):
 		verb = "read"
+	case !canNameRecipe(name): // an alias can stand for such a name
+		verb = "loaded"
 	}
 	message := fmt.Sprintf("recipe %q could not be %s: %v", name, verb, err)
 
