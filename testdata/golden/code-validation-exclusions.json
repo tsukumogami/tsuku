@@ -23,6 +23,11 @@
       "reason": "stale golden file (needs regeneration)"
     },
     {
+      "recipe": "lxc",
+      "issue": "https://github.com/tsukumogami/tsuku/issues/2949",
+      "reason": "the stored 0.6.0 plan was already out of date, and there are stored plans for 6.10.2, a version this recipe doesn't have"
+    },
+    {
       "recipe": "ninja",
       "issue": "https://github.com/tsukumogami/tsuku/issues/988",
       "reason": "stale golden file (missing dependencies, needs regeneration)"
