@@ -257,7 +257,7 @@ expect "--> in a subgraph's title, after a class line" "MM03 MM04" --skip-status
 table 1 2 3
 printf '{"I1": {"state": "OPEN"}, "I2": {"state": "OPEN"}, "I3": {"state": "OPEN"}}\n' > "$SCRATCH/state.json"
 doc 'graph LR' '    I1["rename I3 --> I2"]' '    I2["two"]' '    I3["three"]' '    class I1,I2,I3 ready'
-expect "I3 --> I2 in a label makes I3 a blocker of I2" "MM18" --github-state "$SCRATCH/state.json"
+expect "I3 --> I2 in the label of I1 makes I1 a blocker of I2" "MM18" --github-state "$SCRATCH/state.json"
 table 1
 
 echo "Blanks after a class name"
@@ -325,8 +325,8 @@ nodes() {
   expect "nodes, $name, none in the table ($awk)" "MM06 MM09 MM09 MM09" --skip-status-check
 }
 
-# A name is a node only where one may stand: at the start of a line, or after ";", "&", "|", a link
-# or "style". Each document has its issues in the table, so that MM06 says which node wasn't seen.
+# A name is a node only where one may stand: at the start of a line, or after ";", "&", "|", "}", a
+# link, "end" or "style". Each document has its issues in the table, so that MM06 says which node wasn't seen.
 # They run with each awk, so they are a function that the loop below calls.
 node_cases() {
   HINT="a name is taken for a node, or a node isn't seen (#2924):"
@@ -367,6 +367,8 @@ node_cases() {
   done
   nodes "in a subgraph" '    subgraph M5["m"]' '    I1' '    I2["b"]' '    end' '    I1 & I2 --> I3'
   nodes "joined with &, on both sides" '    I1 & I2 --> I3 & M4' '    class M4 ready'
+  nodes "after the end of a subgraph" '    subgraph Group' '    I1' '    end I2' '    I3'
+  nodes "after an accDescr" '    accDescr { about I9 } I1' '    accDescr {' '    about I9 } I2' '    I3'
   nodes "edge text without quotes" '    I1 -- a --> I2 == b ==> I3' '    I2 -. c .-> I3'
   nodes "a shape in braces" '    I1@{ shape: rect, label: "see I9" } --> I2@{ shape: rect }' '    I3@{ shape: rect }'
   nodes "tabs" $'\tI1\t-->\tI2' $'\tI2\t-->|a|\tI3'
@@ -381,6 +383,9 @@ node_cases() {
   nodes "one quote mark in a label" '    I1[5" tall] --> I2[6" tall]' '    I3["x"]'
   nodes "a title with the node's name in it" '    subgraph I1 and more' '    I2' '    end' '    I2 --> I3' '    I2 --> I1'
 
+  table 1 2 3
+  doc 'graph LR' '    I1 & I2 --> I3 & M4' '    class I1,I2,I3 ready'
+  expect "M4 has no class, joined with & at the end ($awk)" "MM11" --skip-status-check
   table 1 2
   printf '{"I1": {"state": "OPEN"}, "I2": {"state": "OPEN"}}\n' > "$SCRATCH/state.json"
   doc 'graph LR' '    I1 --> I2["see I9"]' '    class I1,I2 ready'

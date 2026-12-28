@@ -146,16 +146,18 @@ if [[ "$MERMAID_COUNT" -eq 0 ]]; then
 fi
 
 # node_names : prints the I<number> and M<number> nodes of the diagram text on stdin, one per line and
-# in the order they stand. Every rule that asks what a node is asks here.
+# in the order they stand. MM06 to MM09, MM11 and the edges behind MM17 to MM19 ask here.
 #
 # A name counts only where a node may stand: at the start of a line, or after ";", "&", "|", a link,
-# the end of a directive, or "style" (Mermaid draws a node for that). Names elsewhere are in a label,
-# an edge's text or a class line. Labels aren't cut out first: a stray quote mark or bracket would
-# take real nodes with them. So a name that follows one of these inside a label still counts.
+# "}" (the end of a directive or an accDescr), "end", or "style" (Mermaid draws a node for that).
+# Names elsewhere are in a label, an edge's text, or a class or click line. Labels aren't cut out
+# first: a stray quote mark or bracket would take real nodes with them. So a name that follows one of
+# these inside a label, or starts a line there, still counts.
 #
-# Whatever isn't printable ASCII counts as a blank before a name, and a carriage return ends a line,
-# as Mermaid has it. Comment lines hold no nodes. A subgraph's name isn't a node; one with more words
-# behind it is a title, and names nothing.
+# Whatever isn't printable ASCII counts as a blank before a name, since a no-break space is one to
+# Mermaid; a letter outside ASCII right before a name is dropped with it. A carriage return ends a
+# line, as Mermaid has it. Comment lines hold no nodes. A subgraph's name isn't a node; one with more
+# words behind it is a title, and names nothing.
 node_names() {
     tr '\r' '\n' | LC_ALL=C awk '
         /^[ \t]*%%/ && !/^[ \t]*%%[{]/ { next }
@@ -165,10 +167,10 @@ node_names() {
             subgraphs[name] = 1
         }
         {
-            parts = split($0, part, /;|&|[|]|[}]%%|--+[->xo]|==+[=>xo]|[.]-[>xo]?|~~~+/)
+            parts = split($0, part, /;|&|[|]|[}]%*|--+[->xo]|==+[=>xo]|[.]-[>xo]?|~~~+/)
             for (i = 1; i <= parts; i++) {
                 sub(/^[^!-~]+/, "", part[i])
-                sub(/^style[^!-~]+/, "", part[i])
+                sub(/^(end|style)[^!-~]+/, "", part[i])
                 if (match(part[i], /^[IM][0-9]+/) && substr(part[i], RLENGTH + 1, 1) !~ /[A-Za-z0-9_]/) {
                     names[++count] = substr(part[i], 1, RLENGTH)
                 }
@@ -497,7 +499,8 @@ if [[ "$SKIP_STATUS_CHECK" -eq 0 ]] && { [[ -n "$GITHUB_STATE_FILE" ]] || comman
     while IFS= read -r line; do
         # Match edges: I/M nodes connected by --> or ---
         if grep -qE -- '[IM][0-9]+\s*(-->|---)\s*[IM][0-9]+' <<< "$line"; then
-            # Extract source and target: the first and the last node on the line
+            # Extract source and target: the first and the last node on the line. One line doesn't
+            # show the diagram's subgraphs, so the name of one counts here.
             LINE_NODES=$(node_names <<< "$line")
             SOURCE=$(sed -n '1p' <<< "$LINE_NODES")
             TARGET=$(sed -n '$p' <<< "$LINE_NODES")
