@@ -259,7 +259,8 @@ Examples:
 		hasConstraints := len(r.Metadata.SupportedOS) > 0 ||
 			len(r.Metadata.SupportedArch) > 0 ||
 			len(r.Metadata.SupportedLibc) > 0 ||
-			len(r.Metadata.UnsupportedPlatforms) > 0
+			len(r.Metadata.UnsupportedPlatforms) > 0 ||
+			r.Retired()
 		if hasConstraints {
 			fmt.Printf("Platforms:      %s\n", r.FormatPlatformConstraints())
 		}

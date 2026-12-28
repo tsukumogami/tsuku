@@ -127,6 +127,13 @@ version are left out.`,
 				continue
 			}
 
+			if err := noUpdatesFor(tool.Name, r); err != nil {
+				if !jsonOutput && tool.IsActive {
+					printInfof("%v\n", err)
+				}
+				continue
+			}
+
 			// A tool whose source changed isn't an ordinary update: the
 			// version its recipe offers belongs to another program. It's
 			// listed once, for its active version.

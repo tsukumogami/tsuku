@@ -173,6 +173,11 @@ func (e *Executor) pinnedVersionInfo(ctx context.Context, resolver *version.Reso
 // The plan captures fully-resolved URLs, computed checksums, and all steps
 // needed to reproduce the installation.
 func (e *Executor) GeneratePlan(ctx context.Context, cfg PlanConfig) (*InstallationPlan, error) {
+	// Dependencies come through here too, each with its own executor.
+	if err := e.recipe.RetiredError(); err != nil {
+		return nil, err
+	}
+
 	// Apply defaults
 	targetOS := cfg.OS
 	if targetOS == "" {

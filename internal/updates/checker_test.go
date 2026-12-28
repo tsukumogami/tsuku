@@ -412,3 +412,23 @@ func TestRecordConsecutiveCheckFailuresPreservesUnrelatedNotice(t *testing.T) {
 		t.Errorf("expected the unrelated apply-failure notice to survive, got %+v", n)
 	}
 }
+
+// A retired recipe is never looked up, so nothing is offered or reported.
+func TestCheckTool_NoMoreUpdates(t *testing.T) {
+	for name, metadata := range map[string]recipe.MetadataSection{
+		"retired":          {Name: "old-tool", SupportedOS: []string{}, UnsupportedReason: "Its project ended."},
+		"became a library": {Name: "old-tool", Type: "library"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			tool := install.InstalledTool{Name: "old-tool", Version: "1.0.0"}
+			loader := &testRecipeLoader{recipes: map[string]*recipe.Recipe{"old-tool": {Metadata: metadata}}}
+			state := &install.State{Installed: map[string]install.ToolState{
+				"old-tool": {ActiveVersion: "1.0.0", Versions: map[string]install.VersionState{"1.0.0": {}}},
+			}}
+			entry := checkTool(context.Background(), tool, "", state, &config.Config{HomeDir: t.TempDir()}, loader, version.New(), version.NewProviderFactory())
+			if entry.Error != "" || entry.LatestWithinPin != "" || entry.LatestOverall != "" || entry.HeldBack {
+				t.Errorf("entry = %+v, want no update and no error", entry)
+			}
+		})
+	}
+}

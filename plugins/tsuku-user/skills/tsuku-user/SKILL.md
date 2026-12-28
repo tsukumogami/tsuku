@@ -150,6 +150,27 @@ The warning doesn't change the exit code. With `--dry-run`, install and update r
 the tool and list its limits instead. Background updates, `--plan` and `--sandbox`
 don't print the warning.
 
+**A retired recipe**: `recipe '<tool>' can't be installed anymore: <reason>` means that
+the recipe is kept only to say why the tool is gone and what to use instead, if there is
+a successor. No flag or version gets around it. A tool that depends on it can't be
+installed or updated either, even if the dependency is installed; the message names the
+dependency and its reason. Reinstalling it works only from the plan tsuku stored for that
+version, so not with `--fresh`. A dry run doesn't mention a retired dependency, so the
+real install or update can still refuse. A version you already have keeps working,
+and `tsuku run` still uses it. `tsuku outdated` says that it gets no more updates (not
+with `--json`), `tsuku update <tool>` exits 6 with the reason, and `tsuku update --all` names it, counts the
+tool as up to date and goes on with the others. `outdated` and `update --all` skip a
+tool pinned to an exact version without a word, as always. `tsuku remove <tool>` removes
+the tool, or exits 8 and names the tools that still need it; `--force` removes it anyway.
+
+**A tool that became a library**: when a recipe changes from a tool to a library, the
+version you installed as a tool stays and gets no more updates; `update` and `outdated`
+say so, as for a retired recipe. Tools that need the library get it by themselves.
+`tsuku install <tool>` installs the library next to the old tool, and `tsuku remove
+<tool>` removes only the old tool. If a tool that needs the library is installed,
+`remove` may take the old tool for what it needs and ask for `--force`; the library stays
+in any case.
+
 **Switching versions**: `activate` and `rollback` both re-point everything tsuku
 owns for that tool — the `$TSUKU_HOME/bin` symlinks and the shell integration.
 Rollback is one level deep and does not change the version pin. The version you
