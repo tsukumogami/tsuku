@@ -161,7 +161,7 @@ func MaybeAutoApply(cfg *config.Config, userCfg *userconfig.Config, projectCfg *
 	for _, entry := range pending {
 		// The version that garbage collection keeps, and that a failure names
 		// as the one before.
-		ts, stateErr := mgr.GetState().GetToolState(entry.Tool)
+		ts, _ := mgr.GetState().GetToolState(entry.Tool)
 		var previousVersion string
 		if ts != nil {
 			previousVersion = ts.ActiveVersion
@@ -205,13 +205,8 @@ func MaybeAutoApply(cfg *config.Config, userCfg *userconfig.Config, projectCfg *
 			// Garbage-collect old version directories (the design's notice
 			// store reconciliation handles notices; tool directories are
 			// a separate concern).
-			if stateErr != nil {
-				// The read before the update failed, so previousVersion is empty
-				// and wouldn't protect the rollback target. The next successful
-				// background update of the tool reclaims again.
-				log.Default().Debug("auto-apply: no garbage collection, state was unreadable before the update",
-					"tool", entry.Tool, "error", stateErr)
-			} else if gcErr := GarbageCollectVersions(mgr, cfg.ToolsDir, entry.Tool, entry.LatestWithinPin, previousVersion, userCfg.UpdatesVersionRetention(), time.Now()); gcErr != nil {
+			retention := userCfg.UpdatesVersionRetention()
+			if gcErr := GarbageCollectVersions(mgr, cfg.ToolsDir, entry.Tool, entry.LatestWithinPin, previousVersion, retention, time.Now()); gcErr != nil {
 				// Reclamation failing is not a reason to fail the update that
 				// just succeeded, but it should not vanish either: this fires
 				// when state cannot be read, which stops reclamation entirely.
