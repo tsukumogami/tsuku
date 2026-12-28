@@ -2,11 +2,15 @@ package toolsource
 
 import (
 	"context"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
 	"github.com/tsukumogami/tsuku/internal/install"
 	"github.com/tsukumogami/tsuku/internal/recipe"
+	"github.com/tsukumogami/tsuku/internal/version"
 )
 
 func commandRecipe(command string) *recipe.Recipe {
@@ -73,6 +77,26 @@ func TestHold_FailedLookupKeepsThePin(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	h := Hold(ctx, Comparison{Tool: "foo"}, r, "18")
+	if h.Offered != "" || h.Pin != "18" {
+		t.Errorf("offered %q, pin %q; want no version and the pin 18", h.Offered, h.Pin)
+	}
+}
+
+// GitHub names the latest release but can't deliver the list of releases.
+// Offering 19.0.0 without the pin would say that no 18 exists.
+func TestHold_UnreadableReleasesKeepThePin(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/releases/latest") {
+			_, _ = fmt.Fprint(w, `{"tag_name":"v19.0.0","assets":[{"name":"foo.tar.gz"}]}`)
+			return
+		}
+		http.Error(w, "{}", http.StatusServiceUnavailable)
+	}))
+	defer srv.Close()
+	resolver := version.New(version.WithGitHubBaseURL(srv.URL+"/", srv.URL+"/"))
+	provider := version.NewGitHubProvider(resolver, "owner/repo", nil)
+
+	h := holdFrom(context.Background(), Comparison{Tool: "foo"}, provider, "18")
 	if h.Offered != "" || h.Pin != "18" {
 		t.Errorf("offered %q, pin %q; want no version and the pin 18", h.Offered, h.Pin)
 	}

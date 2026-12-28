@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 )
 
@@ -67,6 +68,10 @@ func (a *NpmInstallAction) Execute(ctx *ExecutionContext, params map[string]inte
 	executables, ok := GetStringSlice(params, "executables")
 	if !ok || len(executables) == 0 {
 		return fmt.Errorf("npm_install action requires 'executables' parameter with at least one executable")
+	}
+
+	if !isValidNpmVersion(ctx.Version) {
+		return fmt.Errorf("invalid version format '%s': must be a full version such as 1.2.3", ctx.Version)
 	}
 
 	// Get npm path (optional, defaults to "npm" from PATH)
@@ -153,6 +158,9 @@ func (a *NpmInstallAction) Decompose(ctx *EvalContext, params map[string]interfa
 	version := ctx.Version
 	if version == "" {
 		return nil, fmt.Errorf("npm_install decomposition requires a resolved version")
+	}
+	if !isValidNpmVersion(version) {
+		return nil, fmt.Errorf("invalid version format '%s': must be a full version such as 1.2.3", version)
 	}
 
 	// Check if we have package-lock.json constraints for constrained evaluation
@@ -425,4 +433,14 @@ func (a *NpmInstallAction) decomposeWithConstraints(ctx *EvalContext, packageNam
 			Params: npmExecParams,
 		},
 	}, nil
+}
+
+// npmVersionPattern is a full semver version, the only form npm publishes.
+var npmVersionPattern = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$`)
+
+// isValidNpmVersion reports whether version names one published version. npm
+// takes anything else as a range or as a tag such as "dev", and installs
+// whatever that stands for at the moment.
+func isValidNpmVersion(version string) bool {
+	return len(version) <= 256 && npmVersionPattern.MatchString(version)
 }

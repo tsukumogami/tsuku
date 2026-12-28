@@ -2,6 +2,7 @@ package toolsource
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"runtime"
 	"strings"
@@ -192,16 +193,29 @@ func (h *Held) Error() string { return h.Reason() }
 // recipe offers now, and the constraint the command to switch carries.
 // requested is the version constraint the update was to stay within.
 func Hold(ctx context.Context, c Comparison, r *recipe.Recipe, requested string) *Held {
-	h := &Held{Comparison: c}
 	provider, err := version.NewProviderFactory().ProviderFromRecipe(version.New(), r)
 	if err != nil {
-		return h
+		return &Held{Comparison: c}
 	}
+	return holdFrom(ctx, c, provider, requested)
+}
+
+// holdFrom is Hold with the provider that looks up the versions.
+func holdFrom(ctx context.Context, c Comparison, provider version.VersionResolver, requested string) *Held {
+	h := &Held{Comparison: c}
 	level := install.PinLevelFromRequested(requested)
 	pinned := level != install.PinLatest && level != install.PinExact
 	if pinned {
-		if v, err := version.ResolveWithinBoundary(ctx, provider, requested); err == nil {
+		v, err := version.ResolveWithinBoundary(ctx, provider, requested)
+		if err == nil {
 			h.Offered, h.Pin = v.Version, requested
+			return h
+		}
+		var unread *version.ReleaseListError
+		if errors.As(err, &unread) {
+			// The latest version may still be found, but it would say nothing
+			// about the versions within the pin.
+			h.Pin = requested
 			return h
 		}
 	}

@@ -14,8 +14,9 @@ import (
 //   - Updated              -> UpdateOutcomeSuccess
 //   - RolledBack           -> UpdateOutcomeRollback (explicit rollback by user)
 //   - UpdateFailed         -> UpdateOutcomeFailure; AND UpdateOutcomeRollback when
-//     ActiveAfter == FromVersion && FromVersion != ""
-//     (automatic recovery succeeded)
+//     ActiveAfter == FromVersion && FromVersion != "" and
+//     FromVersion != AttemptedVersion (the update went back; a failed
+//     reinstall has nothing to go back to)
 //   - LibraryInstalled     -> LibraryInstallOutcomeSuccess
 //   - LibraryInstallFailed -> LibraryInstallOutcomeFailure
 //   - LibraryRemoved       -> LibraryRemoveOutcomeSuccess
@@ -78,9 +79,9 @@ func (s *Subscriber) Handle(event installevents.Event) {
 		s.client.SendUpdateOutcome(NewUpdateOutcomeFailureEvent(
 			e.Tool, e.AttemptedVersion, ClassifyError(e.Err), trigger))
 		// Automatic recovery succeeded if state moved back to the prior
-		// version. Emit the rollback outcome too, matching today's
-		// apply.go behavior.
-		if e.ActiveAfter == e.FromVersion && e.FromVersion != "" {
+		// version. Emit the rollback outcome too. Reinstalling the active
+		// version has no prior version to go back to.
+		if e.ActiveAfter == e.FromVersion && e.FromVersion != "" && e.FromVersion != e.AttemptedVersion {
 			s.client.SendUpdateOutcome(NewUpdateOutcomeRollbackEvent(
 				e.Tool, e.FromVersion, e.AttemptedVersion, trigger))
 		}

@@ -91,9 +91,9 @@ sources and the command to switch.`,
 
 		switch {
 		case failures > 0 && successes > 0:
-			printInfof("\n%d failure(s), %d success(es). Failed updates were auto-rolled back. Success entries cleared after viewing.\n", failures, successes)
+			printInfof("\n%d failure(s), %d success(es). Success entries cleared after viewing.\n", failures, successes)
 		case failures > 0:
-			printInfof("\n%d failure(s). Failed updates were auto-rolled back.\n", failures)
+			printInfof("\n%d failure(s).\n", failures)
 		case successes > 0:
 			printInfof("\n%d success(es). Cleared after viewing.\n", successes)
 		}

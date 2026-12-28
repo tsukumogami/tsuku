@@ -17,14 +17,18 @@ import (
 
 // These tests run the real apply-updates command for a made-up tool and then
 // look at what the user gets: the notice block of the next command, and
-// `tsuku notices`. They work offline. The recipe has no usable version source,
-// so an install that succeeds ends up as version "dev" and always gives a
-// warning about it, which is the warning the tests look for.
+// `tsuku notices`. They work offline: the recipe's version source takes the
+// version of a pending update without asking its server. The recipe has no
+// description, so every install gives a warning about that, which is the warning
+// the tests look for.
 
 const (
 	bgTool    = "madeup"
-	bgWarning = "version resolution failed"
+	bgWarning = "description is recommended"
 )
+
+// bgSource is the version source of the made-up tools.
+var bgSource = recipe.VersionSection{Source: "http_json", URL: "https://tsuku-fixture.invalid/version.json", VersionPath: "version"}
 
 type bgUpdate struct {
 	t   *testing.T
@@ -81,6 +85,7 @@ func (b *bgUpdate) run(step, verify string) {
 	b.t.Helper()
 	b.runRecipe(&recipe.Recipe{
 		Metadata: recipe.MetadataSection{Name: bgTool, Binaries: []string{"bin/" + bgTool}},
+		Version:  bgSource,
 		Steps:    []recipe.Step{{Action: "run_command", Params: map[string]any{"command": step}}},
 		Verify:   &recipe.VerifySection{Command: verify},
 	})
@@ -89,6 +94,14 @@ func (b *bgUpdate) run(step, verify string) {
 func (b *bgUpdate) runRecipe(r *recipe.Recipe) {
 	b.t.Helper()
 	loader.CacheRecipe(bgTool, r)
+	b.pending("2.0.0", "")
+	b.applyUpdates()
+}
+
+// pending stores an update to version that the background check found for the
+// version the user asked for.
+func (b *bgUpdate) pending(version, wish string) {
+	b.t.Helper()
 	cacheDir := updates.CacheDir(b.cfg.HomeDir)
 	if err := os.MkdirAll(cacheDir, 0o755); err != nil {
 		b.t.Fatal(err)
@@ -96,15 +109,13 @@ func (b *bgUpdate) runRecipe(r *recipe.Recipe) {
 	err := updates.WriteEntry(cacheDir, &updates.UpdateCheckEntry{
 		Tool:            bgTool,
 		ActiveVersion:   "1.0.0",
-		LatestWithinPin: "2.0.0",
+		LatestWithinPin: version,
+		Requested:       wish,
 		CheckedAt:       time.Now(),
 		ExpiresAt:       time.Now().Add(time.Hour),
 	})
 	if err != nil {
 		b.t.Fatal(err)
-	}
-	if got := runCommandOutcome(b.t, func() error { return applyUpdatesCmd.RunE(applyUpdatesCmd, nil) }); got.err != nil {
-		b.t.Fatalf("apply-updates: %v", got.err)
 	}
 }
 
@@ -151,8 +162,8 @@ func TestApplyUpdates_SuccessShowsVersionAndWarning(t *testing.T) {
 	b := newBgUpdate(t)
 	b.run(goodStep, "true")
 
-	b.wantAll("the next command", b.nextCommand(), "Background updates applied", bgTool+" -> dev", bgWarning)
-	b.wantAll("tsuku notices", b.noticesCommand(), bgTool, "dev", bgWarning)
+	b.wantAll("the next command", b.nextCommand(), "Background updates applied", bgTool+" -> 2.0.0", bgWarning)
+	b.wantAll("tsuku notices", b.noticesCommand(), bgTool, "2.0.0", bgWarning)
 
 	if n, _ := notices.ReadNotice(notices.NoticesDir(b.cfg.HomeDir), bgTool); n != nil {
 		t.Errorf("tsuku notices didn't delete the notice it showed: %+v", n)
