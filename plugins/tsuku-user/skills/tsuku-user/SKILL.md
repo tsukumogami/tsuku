@@ -135,7 +135,7 @@ installed already.
 |---------|-------------|--------------|
 | `tsuku run <tool> [args]` | Install if missing, then execute — see the consent-mode section | `--mode suggest/confirm/auto` |
 | `tsuku check-deps <tool>` | Report each dependency's type and status before installing | `--json` |
-| `tsuku verify <tool>` | Check binary integrity and deps | `--system-deps`, `--integrity` |
+| `tsuku verify <tool>` | Check binary integrity and deps | `--integrity`, `--skip-dlopen` |
 | `tsuku doctor` | Environment health check | `--fix` |
 | `tsuku cache clear` | Clear download and version caches | `--downloads`, `--versions` |
 | `tsuku update-registry` | Refresh the cached central registry recipes and each distributed registry's recipe list, and rebuild the binary index | `--dry-run`, `--recipe` |

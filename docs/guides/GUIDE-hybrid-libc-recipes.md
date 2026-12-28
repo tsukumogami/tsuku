@@ -227,14 +227,14 @@ Test your recipe on Alpine before submitting:
 # Quick test - verify library dlopen works
 docker run --rm -v $(pwd):/work -w /work alpine:3.19 sh -c '
   apk add --no-cache curl
-  ./tsuku-linux-amd64 verify --dlopen zlib
+  ./tsuku-linux-amd64 verify zlib
 '
 
 # Full test with library deps
 docker run --rm -v $(pwd):/work -w /work alpine:3.19 sh -c '
   apk add --no-cache curl zlib-dev libyaml-dev openssl-dev
-  ./tsuku-linux-amd64 verify --dlopen zlib
-  ./tsuku-linux-amd64 verify --dlopen libyaml
+  ./tsuku-linux-amd64 verify zlib
+  ./tsuku-linux-amd64 verify libyaml
   ./tsuku-linux-amd64 install jq
   jq --version
 '
@@ -251,27 +251,28 @@ docker run --rm -it -v $(pwd):/work -w /work alpine:3.19 sh
 docker run --rm -v $(pwd):/work -w /work debian:bookworm-slim sh -c '
   apt-get update && apt-get install -y curl ca-certificates
   ./tsuku-linux-amd64 install zlib
-  ./tsuku-linux-amd64 verify --dlopen zlib
+  ./tsuku-linux-amd64 verify zlib
 '
 
 # Test on Fedora
 docker run --rm -v $(pwd):/work -w /work fedora:41 sh -c '
   dnf install -y curl
   ./tsuku-linux-amd64 install zlib
-  ./tsuku-linux-amd64 verify --dlopen zlib
+  ./tsuku-linux-amd64 verify zlib
 '
 ```
 
 ### Verifying dlopen Works
 
-The `verify --dlopen` command checks that a library can be dynamically loaded:
+The `verify` command checks that a library can be dynamically loaded:
 
 ```bash
 # Should succeed on the correct platform
-tsuku verify --dlopen zlib
+tsuku verify zlib
 
-# Output on success:
-# zlib: OK (dlopen verified)
+# Output on success ends with:
+#   Tier 3: 1 libraries loaded successfully
+# zlib is working correctly
 
 # Output on failure:
 # zlib: FAILED (cannot open shared object file)
@@ -417,7 +418,9 @@ go build -o tsuku ./cmd/tsuku
 ./tsuku validate --check-libc-coverage internal/recipe/recipes/zlib.toml
 
 # Validate all embedded recipes
-./tsuku validate-recipes --check-libc-coverage
+for recipe in internal/recipe/recipes/*.toml; do
+  ./tsuku validate --check-libc-coverage "$recipe"
+done
 ```
 
 ## Summary
