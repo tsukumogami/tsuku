@@ -507,10 +507,12 @@ interface DiscoveryStatsResponse {
   error_rate: number;
 }
 
-// The public statistics list only names, also for events stored before the
-// check above. Their totals still count every event.
+// The public statistics list only names. Their totals count every event.
 function rowsWithName(rows: AnalyticsRow[], column: string): AnalyticsRow[] {
-  return rows.filter((row) => NAME_PATTERN.test(String(row[column])));
+  return rows.filter((row) => {
+    const text = String(row[column]);
+    return text.length <= MAX_KEPT_LENGTH && NAME_PATTERN.test(text);
+  });
 }
 
 async function getStats(env: Env): Promise<StatsResponse> {

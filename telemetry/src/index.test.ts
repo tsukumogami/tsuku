@@ -1908,20 +1908,17 @@ describe("tsuku-telemetry worker", () => {
       return (await response.json()) as Record<string, unknown>;
     }
 
-    it.each(["https://example.com/a?b=c", "(removed)"])("lists no %s in the statistics", async (other) => {
-      expect(
-        await stats(
-          "/stats",
-          [{ recipe: other, installs: 3, updates: 0 }, { recipe: "serve", installs: 2, updates: 1 }],
-          [{ os: other, count: 3 }, { os: "linux", count: 2 }],
-          [{ arch: other, count: 3 }, { arch: "amd64", count: 2 }]
-        )
-      ).toMatchObject({
-        total_installs: 5,
-        recipes: [{ name: "serve", installs: 2, updates: 1 }],
-        by_os: { linux: 2 },
-        by_arch: { amd64: 2 },
-      });
+    it.each(["https://example.com/a?b=c", "(removed)", "a".repeat(65)])("lists no %s in the statistics", async (other) => {
+      const installs = await stats(
+        "/stats",
+        [{ recipe: other, installs: 3, updates: 0 }, { recipe: "serve", installs: 2, updates: 1 }],
+        [{ os: other, count: 3 }, { os: "linux", count: 2 }],
+        [{ arch: other, count: 3 }, { arch: "amd64", count: 2 }]
+      );
+      expect(installs.total_installs).toBe(5);
+      expect(installs.recipes).toEqual([{ name: "serve", installs: 2, updates: 1 }]);
+      expect(installs.by_os).toEqual({ linux: 2 });
+      expect(installs.by_arch).toEqual({ amd64: 2 });
       expect(
         await stats(
           "/stats/discovery",
