@@ -2,7 +2,9 @@ package main_test
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"errors"
+	"fmt"
 	"go/parser"
 	"go/token"
 	"os"
@@ -16,12 +18,42 @@ func TestGolangCILint(t *testing.T) {
 	if testing.Short() {
 		t.Skip("short mode: skipping golangci-lint")
 	}
+	useLintCacheOfCheckout(t)
 	// Pinned rather than @latest: CI runs with GOTOOLCHAIN=local, so a linter
 	// release that raises its minimum Go version above go.mod's breaks this gate
 	// with no change on our side. v2.13.0 moved to go 1.26.0; v2.12.2 declares
 	// go 1.25.0 and is the newest release that resolves under our go directive.
 	// Bump this deliberately, alongside the go directive when that moves.
 	rungo(t, "run", "github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.12.2", "run", "--timeout=5m")
+}
+
+// useLintCacheOfCheckout points the linter at a cache that belongs to this
+// checkout. The linter's default is one directory for every checkout of the
+// user. A result cached there keeps the absolute path of the file it was found
+// in, and the linter reads that file's nolint comments when it replays the
+// result. So another checkout, changed or deleted since its own run, could fail
+// this test or hide a finding from it.
+//
+// The cache is under tmp/, which git ignores, so it goes away with the checkout.
+// It's kept between runs, which makes the next one fast. The path is part of its
+// name because a checkout that was moved or copied along with tmp/ would
+// otherwise replay results that point at the old place.
+//
+// A GOLANGCI_LINT_CACHE that's already set wins. The verification map in
+// .claude/shirabe-extensions relies on that to lint with an empty cache.
+// Setting it to a directory that several checkouts share brings the problem
+// above back; that's the caller's choice.
+func useLintCacheOfCheckout(t *testing.T) {
+	t.Helper()
+	if os.Getenv("GOLANGCI_LINT_CACHE") != "" {
+		return
+	}
+	root, err := os.Getwd()
+	if err != nil {
+		t.Fatalf("finding the checkout for the lint cache: %v", err)
+	}
+	name := fmt.Sprintf("%x", sha256.Sum256([]byte(root)))[:16]
+	t.Setenv("GOLANGCI_LINT_CACHE", filepath.Join(root, "tmp", "golangci-lint-cache", name))
 }
 
 func TestGoFmt(t *testing.T) {
