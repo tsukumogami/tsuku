@@ -18,9 +18,9 @@ func TestGolangCILint(t *testing.T) {
 	}
 	// Pinned rather than @latest: CI runs with GOTOOLCHAIN=local, so a linter
 	// release that raises its minimum Go version above go.mod's breaks this gate
-	// with no change on our side. v2.13.0 moved to go 1.26.0; v2.12.2 declares
-	// go 1.25.0 and is the newest release that resolves under our go directive.
-	// Bump this deliberately, alongside the go directive when that moves.
+	// with no change on our side, as v2.13.0 did when it moved to go 1.26.0 while
+	// go.mod was on 1.25. Bump this deliberately, and check that the new release's
+	// go directive is no higher than ours.
 	rungo(t, "run", "github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.12.2", "run", "--timeout=5m")
 }
 
