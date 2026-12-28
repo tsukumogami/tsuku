@@ -926,9 +926,18 @@ asserts no `Notice.Error` contains a newline.
 notice file when warnings accumulate during an install run. Today it
 runs **after** `Manager.Install` returns. With the bus, the subscriber's
 write happens synchronously inside `bus.Publish` called from `Manager.Install`,
-which still happens before `Stop()` runs. The InboxReporter's
-richer-on-warnings notice continues to overwrite the subscriber's plain
-success notice. Do not reorder.
+which still happens before `Stop()` runs. `Stop()` adds its warnings to the
+notice the subscriber wrote, so the version, the verb and a failure's error and
+count stay. Do not reorder.
+
+### Failures outside the manager
+
+`Manager.InstallWithOptions` publishes only its own failures. A background
+update can also fail while its recipe is loaded, its plan is made, its steps run
+or its new version is verified. `MaybeAutoApply` publishes `UpdateFailed` for
+those, after it has made the previous version active again. An error the manager
+has already published is returned as an `installevents.PublishedError`, which
+keeps the failure from being recorded twice.
 
 ### Scope: tool tracking, not library tracking
 

@@ -573,3 +573,64 @@ func TestDisplayNotifications_BackgroundSuccessGrouped(t *testing.T) {
 		t.Errorf("grouped notices should be marked shown, %d remain", len(after))
 	}
 }
+
+// Warnings are printed with the outcome they belong to, and a notice that holds
+// nothing else isn't listed as an applied update.
+func TestDisplayNotifications_Warnings(t *testing.T) {
+	cases := []struct {
+		name   string
+		notice notices.Notice
+		want   string
+	}{
+		{
+			"success",
+			notices.Notice{AttemptedVersion: "2.0.0", Verb: notices.VerbUpdate, Kind: notices.KindAutoApplyResult},
+			"\nBackground updates applied:\n  tool -> 2.0.0\n    Warning: first / line\n    Warning: second\n",
+		},
+		{
+			"failure with a version still active",
+			notices.Notice{AttemptedVersion: "2.0.0", Verb: notices.VerbUpdate, Kind: notices.KindAutoApplyResult, Error: "boom", ActiveVersion: "1.0.0"},
+			"\nUpdate failed: tool -> 2.0.0: boom\n  tool 1.0.0 is still active. Run 'tsuku notices' for details.\n  Warning: first / line\n  Warning: second\n",
+		},
+		{
+			"failure that couldn't go back",
+			notices.Notice{AttemptedVersion: "2.0.0", Verb: notices.VerbUpdate, Kind: notices.KindAutoApplyResult, Error: "boom", ActiveVersion: "2.0.0"},
+			"\nUpdate failed: tool -> 2.0.0: boom\n  Run 'tsuku notices' for details, 'tsuku rollback tool' to revert.\n  Warning: first / line\n  Warning: second\n",
+		},
+		{
+			"warnings only",
+			notices.Notice{Kind: notices.KindAutoApplyResult},
+			"\nWarning: tool\n  first / line\n  second\n",
+		},
+		{
+			"version fallback",
+			notices.Notice{AttemptedVersion: "2.0.0", Verb: notices.VerbUpdate, Kind: notices.KindVersionFallback},
+			"\nWarning: tool (2.0.0)\n  first / line\n  second\n",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			setupCacheDirs(t, dir)
+			clearSuppressEnv(t)
+			mockTTY(t, true)
+
+			n := tc.notice
+			n.Tool, n.Timestamp, n.Messages = "tool", time.Now(), []string{"first\nline\n", "second"}
+			if err := notices.WriteNotice(notices.NoticesDir(dir), &n); err != nil {
+				t.Fatal(err)
+			}
+			show := func() string {
+				return string(captureStderr(t, func() {
+					DisplayNotifications(&config.Config{HomeDir: dir}, userconfig.DefaultConfig(), false, nil)
+				}))
+			}
+			if got := show(); got != tc.want {
+				t.Errorf("got:\n%s\nwant:\n%s", got, tc.want)
+			}
+			if again := show(); again != "" {
+				t.Errorf("shown a second time:\n%s", again)
+			}
+		})
+	}
+}

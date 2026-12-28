@@ -91,10 +91,7 @@ func renderUnshownNotices(noticesDir string) {
 	for _, n := range rest {
 		switch {
 		case n.Kind == notices.KindVersionFallback:
-			fmt.Fprintf(os.Stderr, "\nWarning: %s\n", n.Tool)
-			for _, msg := range n.Messages {
-				fmt.Fprintf(os.Stderr, "  %s\n", msg)
-			}
+			renderWarnings(n)
 		case n.Kind == notices.KindShellInitChange:
 			fmt.Fprintf(os.Stderr, "\nNote: shell init changed for %s\n", n.Tool)
 			for _, msg := range n.Messages {
@@ -109,7 +106,13 @@ func renderUnshownNotices(noticesDir string) {
 		case n.Tool == SelfToolName:
 			renderSelfUpdateNotice(n)
 		default:
-			renderToolNotice(n)
+			if n.Error == "" && n.AttemptedVersion == "" && len(n.Messages) > 0 {
+				// Warnings of a run that left no outcome of its own.
+				renderWarnings(n)
+			} else {
+				renderToolNotice(n)
+				printMessages(n, "  Warning: ")
+			}
 		}
 
 		// Single-view kinds are removed after display; others are marked shown.
@@ -123,8 +126,8 @@ func renderUnshownNotices(noticesDir string) {
 
 // partitionBackgroundSuccess splits unshown notices into background auto-apply
 // successes and everything else. A background success is a tool-level success
-// notice (no Error) tagged KindAutoApplyResult — i.e. produced by the
-// background auto-apply subprocess, which prints nothing inline. Library and
+// notice (a version and no Error) tagged KindAutoApplyResult — i.e. produced by
+// the background auto-apply subprocess, which prints nothing inline. Library and
 // self-update notices are excluded so they keep their existing per-notice
 // rendering. Factored out so #2409's failure-placement work can reuse the same
 // partition for its own head-of-output block.
@@ -144,6 +147,7 @@ func partitionBackgroundSuccess(in []notices.Notice) (background, rest []notices
 // head of an unrelated command).
 func isBackgroundSuccess(n notices.Notice) bool {
 	return n.Error == "" &&
+		n.AttemptedVersion != "" &&
 		n.Kind == notices.KindAutoApplyResult &&
 		n.Tool != SelfToolName &&
 		!strings.HasPrefix(n.Tool, notices.LibraryNoticePrefix)
@@ -166,7 +170,26 @@ func renderBackgroundSuccess(noticesDir string, ns []notices.Notice) {
 		default: // VerbUpdate or empty (legacy)
 			fmt.Fprintf(os.Stderr, "  %s -> %s\n", n.Tool, n.AttemptedVersion)
 		}
+		printMessages(n, "    Warning: ")
 		_ = notices.MarkShown(noticesDir, n.Tool)
+	}
+}
+
+// renderWarnings prints a notice whose warnings are what it has to say. The
+// version is the one the update recorded, when it recorded one.
+func renderWarnings(n notices.Notice) {
+	if n.AttemptedVersion == "" {
+		fmt.Fprintf(os.Stderr, "\nWarning: %s\n", n.Tool)
+	} else {
+		fmt.Fprintf(os.Stderr, "\nWarning: %s (%s)\n", n.Tool, n.AttemptedVersion)
+	}
+	printMessages(n, "  ")
+}
+
+// printMessages prints a notice's warnings, one line each.
+func printMessages(n notices.Notice, prefix string) {
+	for _, msg := range n.MessageLines() {
+		fmt.Fprintf(os.Stderr, "%s%s\n", prefix, msg)
 	}
 }
 
@@ -248,6 +271,12 @@ func renderToolNotice(n notices.Notice) {
 		fmt.Fprintf(os.Stderr, "  Run 'tsuku notices' for details.\n")
 	default: // VerbUpdate or empty (legacy)
 		fmt.Fprintf(os.Stderr, "\nUpdate failed: %s -> %s: %s\n", n.Tool, n.AttemptedVersion, n.Error)
+		if n.ActiveVersion != "" && n.ActiveVersion != n.AttemptedVersion {
+			// No rollback hint: the previous version is active, so there is
+			// nothing to revert.
+			fmt.Fprintf(os.Stderr, "  %s %s is still active. Run 'tsuku notices' for details.\n", n.Tool, n.ActiveVersion)
+			return
+		}
 		fmt.Fprintf(os.Stderr, "  Run 'tsuku notices' for details, 'tsuku rollback %s' to revert.\n", n.Tool)
 	}
 }

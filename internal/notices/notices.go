@@ -30,11 +30,14 @@ const (
 // Notice represents a failed auto-update for a single tool.
 // Stored at $TSUKU_HOME/notices/<toolname>.json.
 type Notice struct {
-	Tool             string    `json:"tool"`
-	AttemptedVersion string    `json:"attempted_version"`
-	Error            string    `json:"error"`
-	Timestamp        time.Time `json:"timestamp"`
-	Shown            bool      `json:"shown"`
+	Tool             string `json:"tool"`
+	AttemptedVersion string `json:"attempted_version"`
+	Error            string `json:"error"`
+	// ActiveVersion is the version that is active after a failed update.
+	// Empty for other notices and in files written before the field existed.
+	ActiveVersion string    `json:"active_version,omitempty"`
+	Timestamp     time.Time `json:"timestamp"`
+	Shown         bool      `json:"shown"`
 	// ConsecutiveFailures tracks how many times in a row this tool has failed.
 	// Notices with fewer than 3 consecutive failures are suppressed (Shown=true).
 	// Backward compatible: old files without this field default to 0.
@@ -52,6 +55,15 @@ type Notice struct {
 	// old files without this field deserialize with "" and the
 	// renderer falls back to the legacy "updated to" phrasing.
 	Verb string `json:"verb,omitempty"`
+}
+
+// MessageLines returns the warnings with each one on a single line.
+func (n Notice) MessageLines() []string {
+	lines := make([]string, 0, len(n.Messages))
+	for _, msg := range n.Messages {
+		lines = append(lines, singleLine(strings.TrimSpace(msg)))
+	}
+	return lines
 }
 
 // Verb constants name the lifecycle operations a Notice can describe.
@@ -113,6 +125,27 @@ func WriteNotice(noticesDir string, notice *Notice) error {
 		return fmt.Errorf("rename notice for %s: %w", notice.Tool, err)
 	}
 	return nil
+}
+
+// AddMessages stores the warnings of an install run that started at since.
+// They are added to the notice that run wrote for the tool, so its version,
+// verb and error stay. A failure notice is always kept, whatever its age. When
+// the run wrote no notice, the warnings are stored in one of their own, with no
+// version and no verb.
+//
+// kind replaces the kind of a success only: a failure keeps its own, because
+// single-view kinds are removed once displayed.
+func AddMessages(noticesDir, toolName, kind string, messages []string, since time.Time) error {
+	notice, err := readNotice(noticesDir, toolName)
+	if err != nil || notice == nil || (notice.Error == "" && notice.Timestamp.Before(since)) {
+		notice = &Notice{Tool: toolName, Timestamp: time.Now()}
+	}
+	if notice.Error == "" {
+		notice.Kind = kind
+	}
+	notice.Messages = messages
+	notice.Shown = false
+	return WriteNotice(noticesDir, notice)
 }
 
 // ReadAllNotices scans the notices directory and returns all valid notices.

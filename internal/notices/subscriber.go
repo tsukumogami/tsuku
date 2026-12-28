@@ -62,13 +62,13 @@ func (s *Subscriber) Handle(event installevents.Event) {
 	case installevents.Removed:
 		_ = RemoveNotice(s.dir, e.Tool)
 	case installevents.InstallFailed:
-		_ = s.writeFailure(e.Tool, e.AttemptedVersion, VerbInstall, e.Err, e.Source, e.Timestamp)
+		_ = s.writeFailure(e.Tool, e.AttemptedVersion, VerbInstall, "", e.Err, e.Source, e.Timestamp)
 	case installevents.UpdateFailed:
-		_ = s.writeFailure(e.Tool, e.AttemptedVersion, VerbUpdate, e.Err, e.Source, e.Timestamp)
+		_ = s.writeFailure(e.Tool, e.AttemptedVersion, VerbUpdate, e.ActiveAfter, e.Err, e.Source, e.Timestamp)
 	case installevents.RollbackFailed:
-		_ = s.writeFailure(e.Tool, e.AttemptedVersion, VerbRollback, e.Err, e.Source, e.Timestamp)
+		_ = s.writeFailure(e.Tool, e.AttemptedVersion, VerbRollback, "", e.Err, e.Source, e.Timestamp)
 	case installevents.RemoveFailed:
-		_ = s.writeFailure(e.Tool, e.AttemptedVersion, VerbRemove, e.Err, e.Source, e.Timestamp)
+		_ = s.writeFailure(e.Tool, e.AttemptedVersion, VerbRemove, "", e.Err, e.Source, e.Timestamp)
 
 	case installevents.LibraryInstalled:
 		_ = WriteNotice(s.dir, &Notice{
@@ -82,15 +82,16 @@ func (s *Subscriber) Handle(event installevents.Event) {
 	case installevents.LibraryRemoved:
 		_ = RemoveNotice(s.dir, LibraryNoticePrefix+e.Library)
 	case installevents.LibraryInstallFailed:
-		_ = s.writeFailure(LibraryNoticePrefix+e.Library, e.AttemptedVersion, VerbInstall, e.Err, e.Source, e.Timestamp)
+		_ = s.writeFailure(LibraryNoticePrefix+e.Library, e.AttemptedVersion, VerbInstall, "", e.Err, e.Source, e.Timestamp)
 	case installevents.LibraryRemoveFailed:
-		_ = s.writeFailure(LibraryNoticePrefix+e.Library, e.AttemptedVersion, VerbRemove, e.Err, e.Source, e.Timestamp)
+		_ = s.writeFailure(LibraryNoticePrefix+e.Library, e.AttemptedVersion, VerbRemove, "", e.Err, e.Source, e.Timestamp)
 	}
 }
 
 // writeFailure builds a Notice for a failure event, computing the
-// new ConsecutiveFailures count from any prior notice on disk.
-func (s *Subscriber) writeFailure(tool, version, verb string, err error, source installevents.Source, ts time.Time) error {
+// new ConsecutiveFailures count from any prior notice on disk. active is the
+// version still active after a failed update, empty for other failures.
+func (s *Subscriber) writeFailure(tool, version, verb, active string, err error, source installevents.Source, ts time.Time) error {
 	consec := 1
 	if prior, _ := ReadNotice(s.dir, tool); prior != nil {
 		consec = prior.ConsecutiveFailures + 1
@@ -100,6 +101,7 @@ func (s *Subscriber) writeFailure(tool, version, verb string, err error, source 
 		AttemptedVersion:    version,
 		Verb:                verb,
 		Error:               sanitizeError(err),
+		ActiveVersion:       active,
 		Kind:                kindFor(source),
 		ConsecutiveFailures: consec,
 		Timestamp:           ts,
@@ -157,11 +159,7 @@ func sanitizeError(err error) string {
 	if err == nil {
 		return ""
 	}
-	s := err.Error()
-	// Replace both \r\n and standalone \n / \r with " / ".
-	s = strings.ReplaceAll(s, "\r\n", " / ")
-	s = strings.ReplaceAll(s, "\n", " / ")
-	s = strings.ReplaceAll(s, "\r", " / ")
+	s := singleLine(err.Error())
 	if len(s) > MaxErrorBytes {
 		// Truncate, leaving room for the ellipsis. Use byte slicing — we
 		// accept that the truncation point may split a multi-byte rune;
@@ -170,4 +168,9 @@ func sanitizeError(err error) string {
 		s = s[:MaxErrorBytes-len(ellipsis)] + ellipsis
 	}
 	return s
+}
+
+// singleLine replaces \r\n and standalone \n / \r with " / ".
+func singleLine(s string) string {
+	return strings.NewReplacer("\r\n", " / ", "\n", " / ", "\r", " / ").Replace(s)
 }

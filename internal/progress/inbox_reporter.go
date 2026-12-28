@@ -15,8 +15,8 @@ const (
 )
 
 // InboxReporter is a Reporter that accumulates Warn and DeferWarn messages in
-// memory and writes a single Notice to $TSUKU_HOME/notices/ on Stop(). It is
-// used in the background auto-apply path where no terminal is available.
+// memory and adds them to the tool's notice in $TSUKU_HOME/notices/ on Stop().
+// It is used in the background auto-apply path where no terminal is available.
 //
 // Security notice: callers must not pass values from internal/secrets/ to Warn
 // or DeferWarn. The notices directory is world-readable; secrets must never
@@ -24,6 +24,7 @@ const (
 type InboxReporter struct {
 	toolName   string
 	noticesDir string
+	started    time.Time
 
 	mu        sync.Mutex
 	immediate []string
@@ -35,6 +36,7 @@ func NewInboxReporter(toolName string, noticesDir string) *InboxReporter {
 	return &InboxReporter{
 		toolName:   toolName,
 		noticesDir: noticesDir,
+		started:    time.Now(),
 	}
 }
 
@@ -84,10 +86,11 @@ func (r *InboxReporter) FlushDeferred() {
 	r.deferred = nil
 }
 
-// Stop writes accumulated messages to a single Notice on disk. Returns early
-// without writing when no messages have accumulated. Kind is set to
+// Stop adds the accumulated messages to the notice the install run wrote, or
+// stores them in a notice of their own when it wrote none. Returns early
+// without writing when no messages have accumulated. The kind of a success is
 // KindVersionFallback if any message contains the "version_fallback:" prefix;
-// otherwise KindAutoApplyResult.
+// otherwise KindAutoApplyResult. A failure notice keeps its kind.
 func (r *InboxReporter) Stop() {
 	r.mu.Lock()
 	all := make([]string, 0, len(r.immediate)+len(r.deferred))
@@ -109,10 +112,5 @@ func (r *InboxReporter) Stop() {
 		}
 	}
 
-	_ = notices.WriteNotice(r.noticesDir, &notices.Notice{
-		Tool:      r.toolName,
-		Kind:      kind,
-		Messages:  all,
-		Timestamp: time.Now(),
-	})
+	_ = notices.AddMessages(r.noticesDir, r.toolName, kind, all, r.started)
 }

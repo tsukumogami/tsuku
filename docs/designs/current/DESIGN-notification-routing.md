@@ -314,7 +314,7 @@ _ = notices.WriteNotice(noticesDir, &notices.Notice{
 })
 ```
 
-This write happens inside `runInstallWithExternalReporter`, before the deferred `reporter.Stop()`. The ordering is deliberate: `InboxReporter.Stop()` runs after and overwrites this notice only if warnings accumulated. If no warnings fired, `Stop()` returns early and the success notice from apply.go is preserved. This means warnings always win (they include `Messages`), and the success-only path gets the simple success notice. Both notices set `AttemptedVersion` so the installed version is always visible.
+This write happens inside `runInstallWithExternalReporter`, before the deferred `reporter.Stop()`. The ordering is deliberate: `InboxReporter.Stop()` runs after and adds its `Messages` to this notice if warnings accumulated. If no warnings fired, `Stop()` returns early and the notice stays as it is. Either way `AttemptedVersion` stays, so the installed version is always visible. A failure notice keeps its error, its count and its `Kind`.
 
 **`cmd/tsuku/update.go`** (modified)
 
@@ -348,7 +348,7 @@ apply-updates subprocess
                  ├─ msgs = ["version_fallback: vX-1 instead of vX"]
                  ├─ kind = KindVersionFallback (escalated)
                  └─ WriteNotice(tool, Kind=KindVersionFallback, Messages=[...])
-                      └─ overwrites success notice from apply.go (correct)
+                      └─ adds the messages to the update's notice
 
 Next interactive command:
   DisplayNotifications → renderUnshownNotices
@@ -445,14 +445,14 @@ The existing `progress.Reporter` contract prohibits passing secrets (API tokens,
 
 ### Negative
 
-- `InboxReporter.Stop()` writes a notice only when warnings accumulated. If the success notice from `apply.go` and the InboxReporter both write, the InboxReporter's `WriteNotice` overwrites the apply.go notice. If ordering is wrong (apply.go writes after InboxReporter.Stop()), the success notice clobbers warnings. This requires careful ordering discipline.
+- `InboxReporter.Stop()` writes a notice only when warnings accumulated. It adds them to the notice the update wrote. If ordering is wrong (the update's notice is written after InboxReporter.Stop()), that notice clobbers the warnings. This requires careful ordering discipline.
 - Cache staleness: `LatestWithinPin` records version X, but X-1 was installed. The next background check will queue X again. If the release is permanently broken, users see a version fallback notice on every background check cycle.
 - Static pattern recipes get no fallback in v1. Users of deno, eza, ripgrep, and similar static-pattern tools won't benefit from fallback detection.
 - The `version_fallback:` structured prefix in `Warn()` messages is an informal convention. If another Warn message happens to contain that string, `InboxReporter.Stop()` will incorrectly escalate the Kind.
 
 ### Mitigations
 
-- Ordering discipline: `apply.go` success-notice write executes inside `runInstallWithExternalReporter` before the deferred `Stop()`. The defer guarantee ensures InboxReporter.Stop() always runs after, with its overwrite semantics producing the correct result. This is documented explicitly in the implementation.
+- Ordering discipline: `apply.go` success-notice write executes inside `runInstallWithExternalReporter` before the deferred `Stop()`. The defer guarantee ensures InboxReporter.Stop() always runs after, so the warnings are added to the update's notice. This is documented explicitly in the implementation.
 - Cache staleness loop is benign: once upstream fixes the release (uploads the missing asset), the next background check finds a healthy asset and installs it without fallback. The loop terminates naturally.
 - Static pattern limitation is documented as a known gap. The wildcard path proves the approach; follow-on work can add HEAD checks for static patterns once the real-world failure frequency justifies it.
 - The structured prefix convention is internal to `InboxReporter` and not part of the public `Reporter` interface. It can be replaced with a typed warning mechanism (e.g., `WarnKind(kind, format, ...)`) in a follow-on without breaking call sites.

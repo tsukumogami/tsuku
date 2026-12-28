@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -431,5 +432,76 @@ func TestReadAllSortedByTimestamp(t *testing.T) {
 	}
 	if all[1].Tool != "newer" {
 		t.Errorf("second notice should be newer, got %q", all[1].Tool)
+	}
+}
+
+func TestAddMessages(t *testing.T) {
+	started := time.Now()
+	before, after := started.Add(-time.Minute), started.Add(time.Second)
+	warnings := []string{"careful"}
+
+	cases := []struct {
+		name  string
+		prior *Notice
+		kind  string
+		want  Notice
+	}{
+		{
+			"the run's success keeps its version and verb",
+			&Notice{AttemptedVersion: "2.0.0", Verb: VerbUpdate, Kind: KindAutoApplyResult, Timestamp: after},
+			KindVersionFallback,
+			Notice{AttemptedVersion: "2.0.0", Verb: VerbUpdate, Kind: KindVersionFallback},
+		},
+		{
+			"a success shown meanwhile is shown again with its warning",
+			&Notice{AttemptedVersion: "2.0.0", Verb: VerbUpdate, Kind: KindAutoApplyResult, Timestamp: after, Shown: true},
+			KindAutoApplyResult,
+			Notice{AttemptedVersion: "2.0.0", Verb: VerbUpdate, Kind: KindAutoApplyResult},
+		},
+		{
+			"the run's failure keeps its error, count and kind",
+			&Notice{AttemptedVersion: "2.0.0", ActiveVersion: "1.0.0", Error: "boom", Verb: VerbUpdate, ConsecutiveFailures: 4, Kind: KindAutoApplyResult, Timestamp: after},
+			KindVersionFallback,
+			Notice{AttemptedVersion: "2.0.0", ActiveVersion: "1.0.0", Error: "boom", Verb: VerbUpdate, ConsecutiveFailures: 4, Kind: KindAutoApplyResult},
+		},
+		{
+			"an earlier failure isn't lost",
+			&Notice{AttemptedVersion: "2.0.0", Error: "boom", ConsecutiveFailures: 1, Timestamp: before},
+			KindAutoApplyResult,
+			Notice{AttemptedVersion: "2.0.0", Error: "boom", ConsecutiveFailures: 1},
+		},
+		{
+			"an earlier success isn't announced again",
+			&Notice{AttemptedVersion: "1.0.0", Verb: VerbInstall, Timestamp: before, Shown: true},
+			KindAutoApplyResult,
+			Notice{Kind: KindAutoApplyResult},
+		},
+		{"no notice", nil, KindAutoApplyResult, Notice{Kind: KindAutoApplyResult}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			if tc.prior != nil {
+				tc.prior.Tool = "tool"
+				if err := WriteNotice(dir, tc.prior); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := AddMessages(dir, "tool", tc.kind, warnings, started); err != nil {
+				t.Fatal(err)
+			}
+			got, err := ReadNotice(dir, "tool")
+			if err != nil || got == nil {
+				t.Fatalf("ReadNotice() = %v, %v", got, err)
+			}
+			if got.Timestamp.IsZero() {
+				t.Error("the notice has no timestamp")
+			}
+			want := tc.want
+			want.Tool, want.Messages, want.Timestamp = "tool", warnings, got.Timestamp
+			if !reflect.DeepEqual(*got, want) {
+				t.Errorf("got  %+v\nwant %+v", *got, want)
+			}
+		})
 	}
 }

@@ -48,7 +48,7 @@ var applyUpdatesCmd = &cobra.Command{
 			func(args installArgs) error { return runInstallWithReporter(ctx, args) },
 		)
 
-		updates.MaybeAutoApply(cfg, userCfg, nil, installFn, nil)
+		updates.MaybeAutoApply(cfg, userCfg, nil, installFn, newEventBus(cfg, nil))
 		flushNotices()
 
 		return nil
@@ -94,10 +94,8 @@ func autoApplyInstaller(
 		})
 	}
 
-	// Stopping the reporters is deferred until MaybeAutoApply has written its
-	// success notices. A reporter with nothing accumulated returns early and
-	// leaves that notice intact; one with warnings overwrites it with a richer
-	// notice.
+	// Stopping the reporters is deferred until every update has its notice,
+	// success or failure: a reporter with warnings adds them to that notice.
 	return installFn, func() {
 		for _, r := range reporters {
 			r.Stop()
