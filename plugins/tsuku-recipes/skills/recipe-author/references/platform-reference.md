@@ -68,8 +68,9 @@ unsupported_platforms = ["linux/arm64"]        # exceptions
 unsupported_reason = "No arm64 Linux binaries available upstream"
 ```
 
-These fields are advisory. tsuku uses them to skip recipes during search/install
-on unsupported platforms and to power `--check-libc-coverage` validation.
+These fields are advisory. On a platform they exclude, `tsuku install` and
+`tsuku update` print a warning and go on, `tsuku install --dry-run` stops, and a
+runtime dependency is skipped. They also feed `--check-libc-coverage` validation.
 
 ---
 

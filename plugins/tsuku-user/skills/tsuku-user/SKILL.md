@@ -122,6 +122,13 @@ existing recipe, or `tsuku create <tool> --from <builder> --force` to replace it
 warnings and the recipe preview. No copy of the old file is kept either way, and both
 say so when they replaced a different recipe. `--dry-run` doesn't work together with `--from`.
 
+**A platform the recipe leaves out**: `Warning: recipe '<tool>' doesn't list
+linux/amd64 (glibc) as supported; trying anyway` means that the recipe's own limits
+exclude this machine. `tsuku install`, `tsuku update` and `tsuku run` print it before
+they download anything and then go on, so the tool may still install and work. The
+warning doesn't change the exit code. `tsuku install <tool> --dry-run` stops at the
+same limits and lists them. Background updates don't print the warning.
+
 **Switching versions**: `activate` and `rollback` both re-point everything tsuku
 owns for that tool — the `$TSUKU_HOME/bin` symlinks and the shell integration.
 Rollback is one level deep and does not change the version pin, so auto-update
