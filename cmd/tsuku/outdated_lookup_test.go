@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -12,9 +13,8 @@ import (
 	"github.com/tsukumogami/tsuku/internal/version"
 )
 
-// pypiHome is a TSUKU_HOME whose recipes "current", "old", "silent" and "partial"
-// take their versions from a stand-in for PyPI:
-//   - current and old: the latest version is 2.0.0, and there is a 1.5.0
+// pypiHome is a TSUKU_HOME whose recipes take their versions from a stand-in for PyPI:
+//   - current, old and young: the latest version is 2.0.0, and there is a 1.5.0
 //   - silent: the registry answers 503
 //   - partial: the versions are listed, but none is marked as the latest
 func pypiHome(t *testing.T) *config.Config {
@@ -37,7 +37,7 @@ func pypiHome(t *testing.T) *config.Config {
 	newVersionResolver = func() *version.Resolver { return version.New(version.WithPyPIRegistry(srv.URL)) }
 
 	recipes := make(map[string][]byte)
-	for _, name := range []string{"current", "old", "silent", "partial"} {
+	for _, name := range []string{"current", "old", "silent", "partial", "young"} {
 		recipes[name] = []byte(fmt.Sprintf(`[metadata]
 name = %[1]q
 
@@ -89,13 +89,27 @@ func TestOutdatedLookup_FailedLookup(t *testing.T) {
 		t.Errorf("stderr = %q, want only silent", got.stderr)
 	}
 
+	// "young" comes after the tool whose lookup fails.
 	recordInstalled(t, cfg, "old", "", "1.0.0")
+	recordInstalled(t, cfg, "young", "", "1.0.0")
 	got = runOutdated(t, false)
-	if !strings.Contains(got.stdout, "old") || !strings.Contains(got.stdout, "TOOL") {
-		t.Errorf("stdout = %q, want old in the table", got.stdout)
+	if !strings.Contains(got.stdout, "\nold ") || !strings.Contains(got.stdout, "\nyoung ") {
+		t.Errorf("stdout = %q, want old and young in the table", got.stdout)
 	}
 	if !strings.Contains(got.stderr, "  silent: ") {
 		t.Errorf("stderr = %q, want silent below the table too", got.stderr)
+	}
+
+	got = runOutdated(t, true)
+	var out struct {
+		Updates   []struct{ Name string }
+		Unchecked []struct{ Name string }
+	}
+	if err := json.Unmarshal([]byte(got.stdout), &out); err != nil {
+		t.Fatalf("stdout = %q: %v", got.stdout, err)
+	}
+	if len(out.Updates) != 2 || len(out.Unchecked) != 1 || out.Unchecked[0].Name != "silent" {
+		t.Errorf("updates = %v, unchecked = %v, want two updates and silent", out.Updates, out.Unchecked)
 	}
 }
 

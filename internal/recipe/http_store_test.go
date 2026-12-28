@@ -372,22 +372,35 @@ func TestHTTPError_Messages(t *testing.T) {
 	}
 }
 
-// A failed request names the file it was for. The address can hold a login, so
-// it only appears the way net/http prints it, without the password.
-func TestHTTPStore_FailedRequestNamesTheFile(t *testing.T) {
-	srv := httptest.NewServer(http.NotFoundHandler())
-	addr := strings.TrimPrefix(srv.URL, "http://")
-	srv.Close() // nothing listens there any more
+// The registry's address can hold a login. No error prints it, whatever goes
+// wrong with the request.
+func TestHTTPStore_ErrorsLeaveOutTheLogin(t *testing.T) {
+	answering := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer answering.Close()
+	gone := httptest.NewServer(http.NotFoundHandler())
+	gone.Close()
+	host := func(s *httptest.Server) string { return strings.TrimPrefix(s.URL, "http://") }
 
-	store := NewHTTPStore(HTTPStoreConfig{BaseURL: "http://someone:hunter2@" + addr, CacheDir: t.TempDir()})
-	_, err := store.Get(t.Context(), "recipes/e/example.toml")
-	if err == nil {
-		t.Fatal("Get() succeeded without a server")
-	}
-	if !strings.HasPrefix(err.Error(), "fetching recipes/e/example.toml: ") {
-		t.Errorf("error = %q, want it to name the file first", err)
-	}
-	if strings.Contains(err.Error(), "hunter2") {
-		t.Errorf("error = %q, want it without the password", err)
+	for name, tc := range map[string]struct{ base, want string }{
+		"error status": {"http://someone:hunter2@" + host(answering), "HTTP 503 from " + answering.URL + "/recipes/e/example.toml"},
+		"no server":    {"http://someone:hunter2@" + host(gone), "fetching recipes/e/example.toml: "},
+		"bad address":  {"http://someone:hunter2%zz@localhost", "creating request for recipes/e/example.toml: "},
+		"split login":  {"http://someone:hunter2/x@localhost", "creating request for recipes/e/example.toml: "},
+	} {
+		t.Run(name, func(t *testing.T) {
+			store := NewHTTPStore(HTTPStoreConfig{BaseURL: tc.base, CacheDir: t.TempDir()})
+			_, err := store.Get(t.Context(), "recipes/e/example.toml")
+			if err == nil {
+				t.Fatal("Get() succeeded")
+			}
+			if !strings.HasPrefix(err.Error(), tc.want) {
+				t.Errorf("error = %q, want it to start with %q", err, tc.want)
+			}
+			if strings.Contains(err.Error(), "hunter2") {
+				t.Errorf("error = %q, want it without the password", err)
+			}
+		})
 	}
 }

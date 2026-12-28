@@ -570,7 +570,9 @@ Couldn't check for updates:
 
 The exit code is 0 either way, so a script should read `--json`: `unchecked`
 lists these tools with `name` and `reason`, and is left out when there are none.
-An empty `updates` alone doesn't say that everything is current.
+An empty `updates` alone doesn't say that everything is current. A pinned tool can
+be in both lists: the version within its pin is known then, and the latest one
+overall isn't.
 
 ## User Configuration
 
