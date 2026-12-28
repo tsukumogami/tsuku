@@ -315,6 +315,79 @@ doc 'graph LR' '    I1["one"]' '    class I1 tracksDesign '
 printf '%s\n' '| [#1: one](u/1) | None |' '| ^_Child: [DESIGN-c.md](DESIGN-c.md)_ | |' >> "$SCRATCH/doc.md"
 expect "MM20, a finished child design" "MM20" --skip-status-check
 
+# nodes <name> <diagram line>... : I1, I2 and I3 are nodes of these lines, and the only ones
+nodes() {
+  local name="$1"; shift
+  table 1 2 3
+  doc 'graph LR' "$@" '    class I1,I2,I3 ready'
+  expect "nodes, $name ($awk)" clean --skip-status-check
+  table 9
+  expect "nodes, $name, none in the table ($awk)" "MM06 MM09 MM09 MM09" --skip-status-check
+}
+
+# A name is a node only where one may stand: at the start of a line, or after ";", "&", "|", a link
+# or "style". Each document has its issues in the table, so that MM06 says which node wasn't seen.
+# They run with each awk, so they are a function that the loop below calls.
+node_cases() {
+  HINT="a name is taken for a node, or a node isn't seen (#2924):"
+  table 1 2
+  doc 'graph LR' '    I1["one"]' '    class I1 ready'
+  expect "issue 2 is nowhere in the diagram ($awk)" "MM06" --skip-status-check
+  doc 'graph LR' '    I1["see I2"]' '    class I1,I2 ready'
+  expect 'issue 2 is only in the label I1["see I2"] and a class line'" ($awk)" "MM06" --skip-status-check
+  doc 'graph LR' '    I1["one"]' '    class I1,I2 ready'
+  expect "issue 2 is only in a class line ($awk)" "MM06" --skip-status-check
+  doc 'graph LR' '    I1["one"]' '    %% I1 --> I2' '    class I1 ready'
+  expect "issue 2 is only in a comment ($awk)" "MM06" --skip-status-check
+  doc 'graph LR' '    subgraph I2["two"]' '    I1["one"]' '    end' '    I1 --> I2' '    class I1 ready'
+  expect "issue 2 is only a subgraph's name ($awk)" "MM06" --skip-status-check
+  table 1
+  for label in 'see I9' 'I9' '(I9)' '5 - I9' 'a -- I9' 'see I9", or I9' $'see\tI9 \001 I9'; do
+    doc 'graph LR' "    I1[\"$label\"]" '    class I1 ready'
+    expect "I9 is only in the label ${label//[$'\t\001']/?} ($awk)" clean --skip-status-check
+  done
+  doc 'graph LR' '    I1["see I9"] --> M2["and I8"]' '    class I1,M2 ready'
+  expect "names in two labels on one line ($awk)" clean --skip-status-check
+  doc 'graph LR' '    I1 -->|see I9| M2' '    I1 -- see I8 --> M2' '    class I1,M2 ready'
+  expect "a name in the text of an edge ($awk)" clean --skip-status-check
+
+  nodes "a chain, spaces around the arrows" '    I1 --> I2 --> I3'
+  nodes "a chain, no spaces" '    I1-->I2-->I3'
+  nodes "a chain with labels" '    I1["a"] --> I2("b") --> I3{"c"}'
+  nodes "a chain with labels, no spaces" '    I1["a"]-->I2("b")-->I3{"c"}'
+  nodes "edge text in pipes" '    I1 -->|"a"| I2 -->|b| I3'
+  nodes "edge text in pipes, no spaces" '    I1-->|"a"|I2-->|b|I3'
+  nodes "edge text in quotes" '    I1 -- "a" --> I2 -- "b" --> I3'
+  nodes "edge text in quotes, no spaces" '    I1--"a"-->I2--"b"-->I3'
+  nodes "joined with &, in front" '    I1 & I2 --> I3'
+  nodes "joined with &, behind, no spaces" '    I1-->I2&I3'
+  nodes "one line, with semicolons" '    I1-->I2;I3;'
+  for link in '---' '---->' '--x' '--o' 'x--x' '<-->' '==>' '===' '-.->' '-.-' '~~~'; do
+    nodes "$link" "    I1 $link I2" "    I2$link""I3"
+  done
+  nodes "in a subgraph" '    subgraph M5["m"]' '    I1' '    I2["b"]' '    end' '    I1 & I2 --> I3'
+  nodes "joined with &, on both sides" '    I1 & I2 --> I3 & M4' '    class M4 ready'
+  nodes "edge text without quotes" '    I1 -- a --> I2 == b ==> I3' '    I2 -. c .-> I3'
+  nodes "a shape in braces" '    I1@{ shape: rect, label: "see I9" } --> I2@{ shape: rect }' '    I3@{ shape: rect }'
+  nodes "tabs" $'\tI1\t-->\tI2' $'\tI2\t-->|a|\tI3'
+  nodes "a comment at the end of a line" '    I1 --> I2 %% see I9' '    I2 --> I3 %% see I8'
+  nodes "several statements on one line" '    I1-->I2; I2-->I3;'
+  nodes "a class on the node" '    I1:::ready --> I2:::ready' '    I3:::ready'
+  nodes "a style line" '    I1 --> I2' '    style I3 stroke:#e0e0e0'
+  nodes "an unclosed directive" '    %%{init: x' '    I1 --> I2 --> I3'
+  nodes "a directive on the same line" '    %%{init: {}}%% I1 --> I2 --> I3'
+  nodes "a carriage return as the end of a line" $'    I1 --> I2\r    I3'
+  nodes "a no-break space" $'    I1 -->\xc2\xa0I2' $'\xc2\xa0I3'
+  nodes "one quote mark in a label" '    I1[5" tall] --> I2[6" tall]' '    I3["x"]'
+  nodes "a title with the node's name in it" '    subgraph I1 and more' '    I2' '    end' '    I2 --> I3' '    I2 --> I1'
+
+  table 1 2
+  printf '{"I1": {"state": "OPEN"}, "I2": {"state": "OPEN"}}\n' > "$SCRATCH/state.json"
+  doc 'graph LR' '    I1 --> I2["see I9"]' '    class I1,I2 ready'
+  expect "I1 blocks I2, though I2's label names another issue ($awk)" "MM18" --github-state "$SCRATCH/state.json"
+  table 1
+}
+
 # text <line>... : writes a Planned document with these lines and nothing else
 text() { printf '%s\n' '---' 'status: Planned' '---' '' "$@" > "$SCRATCH/doc.md"; }
 OTHER=('```mermaid' 'graph LR' '    A --> B' '```' '')
@@ -341,6 +414,15 @@ for awk in gawk mawk; do
   expect "an issue diagram beside another kind ($awk)" clean --skip-status-check
   first; also 'graph LR' '    subgraph M5["m"]' '    A["a"]' '    end' '    subgraph I6 ["i"]' '    B["b"]' '    end' '    M5 --> I6'
   expect "a subgraph's name doesn't make an issue diagram ($awk)" clean --skip-status-check
+
+  first; also 'graph LR' '    M4 --> M5' '    class M4,M5 done'
+  expect "two issue dependency diagrams, the second with milestones in an edge only ($awk)" "MM08" --skip-status-check
+  first; also 'graph LR' '    A["see I3"] -->|I4| B["and M5"]' '    %% I6'
+  expect "names in the labels of another kind of diagram ($awk)" clean --skip-status-check
+  text '## Context' '' '```mermaid' 'sequenceDiagram' '    A->>B: phase M1 starts' '```' '' "${ISSUES[@]}" "${LEGEND[@]}"
+  expect "phase M1 starts, in a sequence diagram in a section before ($awk)" clean --skip-status-check
+
+  node_cases
 
   HINT="the legend is the one after the issue diagram (#2918):"
   text '## Context' '' "${OTHER[@]}" "${ISSUES[@]}" "${LEGEND[@]}"
