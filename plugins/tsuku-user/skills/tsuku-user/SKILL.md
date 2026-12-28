@@ -430,7 +430,8 @@ By default, tsuku checks for updates in the background and applies them within y
 
 1. On most commands, tsuku spawns a background check for newer versions.
 2. If `updates.auto_apply` is enabled, updates within pin boundaries are installed automatically.
-3. After the command finishes, a summary of any updates is displayed.
+3. A later tsuku command shows which updates were installed or failed. If
+   `updates.auto_apply` is off, tsuku shows a summary of available updates instead.
 4. Superseded versions of the updated tool are reclaimed once they're older than
    `updates.version_retention`. The active version and the rollback target are always
    kept.

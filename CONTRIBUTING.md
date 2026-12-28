@@ -106,6 +106,8 @@ eval "$(./tsuku shellenv)"
 gh --version
 ```
 
+`TSUKU_HOME` stays set in this shell. Open a new shell before you use your own tsuku again.
+
 ### Testing Build Essentials
 
 Build essential recipes (compilers, libraries) require additional validation beyond standard tests. Three validation scripts ensure build essentials work correctly across platforms:
@@ -604,7 +606,7 @@ cat /tmp/tsuku-recipe-test/results/diskus-alpine.json    # Structured result
    make build
    export TSUKU_HOME="$(mktemp -d)"  # Keeps it apart from your own installation
    ./tsuku install <tool-name>
-   ./tsuku install <tool-name> --sandbox  # Test in isolated container
+   ./tsuku install <tool-name> --sandbox  # Test in isolated container (on macOS, see Testing Recipes)
    ```
 4. Submit a PR to this repository
 
@@ -887,7 +889,7 @@ command = "nvcc --version"
 pattern = "release {version}"
 ```
 
-**Multi-platform: Different package managers**
+**Several Linux families: Different package managers**
 ```toml
 [metadata]
 name = "nvidia-driver"
@@ -941,6 +943,8 @@ CGO_ENABLED=0 go build -o tsuku ./cmd/tsuku
 ./tsuku install <recipe> --sandbox --target-family alpine
 ./tsuku install <recipe> --sandbox --target-family suse
 ```
+
+The sandbox has no access to a GPU, so a recipe that verifies with `nvidia-smi`, like the driver example above, can't pass there.
 
 The sandbox is always a Linux container, so it can't test `brew_install` or `brew_cask`. To check those, run the recipe on macOS without `--sandbox`. tsuku prints the Homebrew commands and doesn't run them:
 

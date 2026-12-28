@@ -725,7 +725,7 @@ tsuku cache cleanup --force-limit
 `TSUKU_RECIPE_CACHE_TTL` changes which recipes `tsuku cache info` and `tsuku update-registry --dry-run` call stale. `TSUKU_RECIPE_CACHE_SIZE_LIMIT` changes the limit that `tsuku cache info` and `tsuku cache cleanup` use. Neither changes the cache that `tsuku install` uses. See [ENVIRONMENT.md](docs/ENVIRONMENT.md#recipe-cache) for the details.
 
 ```bash
-# Refresh all cached recipes
+# Refresh the central registry's cached recipes and the recipe lists of distributed registries
 tsuku update-registry
 
 # Preview what would be refreshed
