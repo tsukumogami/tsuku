@@ -155,22 +155,23 @@ MILESTONE_NODES=""
 # Use a unique separator that won't appear in mermaid diagrams
 BLOCK_SEP="__MERMAID_BLOCK_SEP_$$__"
 
-# Extract all blocks separated by the unique separator
+# Extract all blocks, each followed by the unique separator and the line the block closes on
 ALL_BLOCKS=$(awk -v sep="$BLOCK_SEP" '
     /^```mermaid/ { in_mermaid = 1; block = ""; next }
     /^```/ && in_mermaid {
         in_mermaid = 0
         print block
-        print sep
+        print sep, NR
         next
     }
     in_mermaid { block = block (block ? "\n" : "") $0 }
 ' "$DOC_PATH")
 
 # Process each block
+DIAGRAM_END=0  # The line the dependency diagram closes on
 current_block=""
 while IFS= read -r line; do
-    if [[ "$line" == "$BLOCK_SEP" ]]; then
+    if [[ "$line" == "$BLOCK_SEP "* ]]; then
         # End of block, process it
         if [[ -n "$current_block" ]]; then
             # Check if this block contains I<number> nodes
@@ -196,6 +197,7 @@ while IFS= read -r line; do
                 DEPENDENCY_DIAGRAM_CONTENT="$current_block"
                 ISSUE_NODES="$block_issue_nodes"
                 MILESTONE_NODES="$block_milestone_nodes"
+                DIAGRAM_END="${line##* }"
                 break  # Only validate the first dependency diagram found
             fi
         fi
@@ -278,8 +280,11 @@ if [[ "$ISSUE_DIAGRAM_COUNT" -gt 1 ]]; then
     exit $EXIT_FAIL
 fi
 
-# Use only the dependency diagram content for validation
-MERMAID_CONTENT="$DEPENDENCY_DIAGRAM_CONTENT"
+# Use only the dependency diagram content for validation. Spaces and tabs at the end of a class
+# line are cut here, once: the rules below take the class name off the end to get at the nodes.
+# A line with nothing after "class" keeps its blank, since MM05 wouldn't find it without one. Not
+# \s at the end: a class line that ends in a carriage return stays refused (MM05).
+MERMAID_CONTENT=$(sed -E '/^\s*class\s+\S/s/[ \t]+$//' <<< "$DEPENDENCY_DIAGRAM_CONTENT")
 
 FAILED=0
 
@@ -476,12 +481,12 @@ while IFS= read -r line; do
 done <<< "$MERMAID_CONTENT"
 
 # MM14: Legend line required after diagram
-# Look for "**Legend**:" pattern after the mermaid block
-LEGEND_LINE=$(awk '
-    /^```mermaid/ { in_mermaid = 1; next }
-    /^```/ && in_mermaid { in_mermaid = 0; after_mermaid = 1; next }
-    after_mermaid && /^\*\*Legend\*\*:/ { found = 1; exit }
-    after_mermaid && /^##/ { exit }  # Hit next section
+# Look for "**Legend**:" pattern after the issue dependency diagram, up to the next section. A
+# legend before the diagram doesn't count; one below a further diagram in the section does.
+LEGEND_LINE=$(awk -v diagram_end="$DIAGRAM_END" '
+    NR <= diagram_end { next }
+    /^\*\*Legend\*\*:/ { found = 1; exit }
+    /^##/ { exit }  # Hit next section
     END { print found ? "found" : "" }
 ' "$DOC_PATH")
 

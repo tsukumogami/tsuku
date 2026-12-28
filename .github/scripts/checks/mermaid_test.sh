@@ -239,6 +239,88 @@ also() {
 }
 first() { doc 'graph LR' '    I1["one"]' '    I1 --> M2["two"]' '    class I1,M2 done'; }
 
+# The check reads lines and doesn't parse Mermaid, so an arrow in a label counts as an edge. MM03.md
+# and MM04.md tell the author to write it another way.
+echo "Arrows in labels"
+HINT="a label is read like the rest of its line (#2918):"
+for arrow in '→:clean:clean' 'to:clean:clean' '-->:MM03:MM04' '---:MM03:MM04'; do
+  IFS=: read -r arrow inside after <<< "$arrow"
+  doc 'graph LR' '    subgraph Group["g"]' "    I1[\"old $arrow new\"]" '    end' '    class I1 done'
+  expect "$arrow in a label, in a subgraph" "$inside" --skip-status-check
+  doc 'graph LR' '    class I1 done' "    I1[\"old $arrow new\"]"
+  expect "$arrow in a label, after a class line" "$after" --skip-status-check
+done
+doc 'graph LR' '    subgraph Group["old --> new"]' '    I1["one"]' '    end' '    class I1 done'
+expect "--> in a subgraph's title" "MM03" --skip-status-check
+doc 'graph LR' '    I1["one"]' '    class I1 done' '    subgraph Group["old --> new"]' '    end'
+expect "--> in a subgraph's title, after a class line" "MM03 MM04" --skip-status-check
+table 1 2 3
+printf '{"I1": {"state": "OPEN"}, "I2": {"state": "OPEN"}, "I3": {"state": "OPEN"}}\n' > "$SCRATCH/state.json"
+doc 'graph LR' '    I1["rename I3 --> I2"]' '    I2["two"]' '    I3["three"]' '    class I1,I2,I3 ready'
+expect "I3 --> I2 in a label makes I3 a blocker of I2" "MM18" --github-state "$SCRATCH/state.json"
+table 1
+
+echo "Blanks after a class name"
+printf '{"I1": {"state": "CLOSED"}}\n' > "$SCRATCH/state.json"
+HINT="the end of a class line is no part of the node's name (#2918):"
+doc 'graph LR' '    I1["one"]' '    M2["two"]' '    class I1 done ' $'    class M2 done \t'
+expect "a class name with blanks after it" clean --skip-status-check
+doc 'graph LR' '    I1["one"]' '    M2["two"]' '    class I1 done '
+expect "a node without a class, beside a class line with a blank after it" "MM11" --skip-status-check
+doc 'graph LR' '    I1["one"]' '    class I1 finished '
+expect "an unknown class with a blank after it" "MM05" --skip-status-check
+doc 'graph LR' '    I1["one"]' '    class I1 done' '    class '
+expect "a class line with no node and no class" "MM05" --skip-status-check
+doc 'graph LR' '    I1["one"]' $'    class I1 done\r'
+expect "a class name with a carriage return after it" "MM05 MM11" --skip-status-check
+doc 'graph LR' '    I1["one"]' '    class I1 ready '
+expect "a class with a blank after it is checked against the GitHub state" "MM15" --github-state "$SCRATCH/state.json"
+doc 'graph LR' '    I1["one"]' '    class I1 tracksDesign '
+printf '%s\n' '| [#1: one](u/1) | None |' >> "$SCRATCH/doc.md"
+expect "a class with a blank after it is checked against the child rows" "MM21" --skip-status-check
+
+# Rules that read the nodes, their classes or the state of an issue, from MM06 to MM21, each with a
+# document it must refuse. The blanks after the classes must not hide the fault. Left out: MM07 and
+# MM08, which stop before the blanks are cut, and MM21 for a child row on a node of another class.
+echo "Faults beside a blank after a class name"
+HINT="a blank after a class hides the fault (#2918):"
+table 1 2 3
+# hidden <rules> <the fault> <class of I2> <state of I2> <label of I2 on GitHub, or ""> [diagram line]...
+hidden() {
+  local rules="$1" fault="$2" class="$3" state="$4" label="$5"; shift 5
+  jq -n --arg state "$state" --arg label "$label" '{I1: {state: "OPEN"}, I3: {state: "OPEN"},
+    I2: {state: $state, labels: [$label | select(. != "")]}}' > "$SCRATCH/state.json" || unwritten
+  doc 'graph LR' '    I1["one"]' '    I2["two"]' '    I3["three"]' "$@" \
+    '    class I1,I3 ready ' "    class I2 $class "
+  expect "$rules, $fault" "$rules" --github-state "$SCRATCH/state.json"
+}
+hidden MM09 "I4 is not in the table" ready OPEN "" '    I4["four"]' '    class I4 ready '
+hidden MM10 "a node is named Other" ready OPEN "" '    Other["x"]'
+hidden MM11 "M4 has no class" ready OPEN "" '    M4["four"]'
+hidden MM15 "I2 is ready, but closed" ready CLOSED ""
+hidden MM15 "I2 is done, but open" "done" OPEN ""
+while read -r label class no_class no_label; do
+  hidden "$no_class MM17" "I2 is blocked by nothing and labelled $label" blocked OPEN "$label"
+  child=""; if [[ "$class" == tracks* ]]; then child=" MM21"; fi
+  hidden "$no_label$child" "I2 is $class without the label $label" "$class" OPEN ""
+done <<< "$LABELS"
+hidden MM17 "I2 is blocked by nothing" blocked OPEN ""
+hidden MM18 "I2 is ready, but I3 blocks it" ready OPEN "" '    I3 --> I2'
+hidden MM19 "I2 needs a design, but I3 blocks it" needsDesign OPEN needs-design '    I3 --> I2'
+table 1 2 3 4
+hidden MM06 "I4 is not in the diagram" ready OPEN ""
+table 1
+printf '%s\n' '---' 'status: Current' '---' > "$SCRATCH/DESIGN-c.md"
+doc 'graph LR' '    I1["one"]' '    class I1 tracksDesign '
+printf '%s\n' '| [#1: one](u/1) | None |' '| ^_Child: [DESIGN-c.md](DESIGN-c.md)_ | |' >> "$SCRATCH/doc.md"
+expect "MM20, a finished child design" "MM20" --skip-status-check
+
+# text <line>... : writes a Planned document with these lines and nothing else
+text() { printf '%s\n' '---' 'status: Planned' '---' '' "$@" > "$SCRATCH/doc.md"; }
+OTHER=('```mermaid' 'graph LR' '    A --> B' '```' '')
+ISSUES=('## Implementation Issues' '' '```mermaid' 'graph LR' '    I1["one"]' '    class I1 done' '```' '')
+LEGEND=('**Legend**: Green = done' '')
+
 # \b is a word edge in grep, but a backspace in GNU awk and mawk. The count of diagrams is
 # therefore tried with each of the two that is installed.
 echo "More than one diagram"
@@ -259,6 +341,25 @@ for awk in gawk mawk; do
   expect "an issue diagram beside another kind ($awk)" clean --skip-status-check
   first; also 'graph LR' '    subgraph M5["m"]' '    A["a"]' '    end' '    subgraph I6 ["i"]' '    B["b"]' '    end' '    M5 --> I6'
   expect "a subgraph's name doesn't make an issue diagram ($awk)" clean --skip-status-check
+
+  HINT="the legend is the one after the issue diagram (#2918):"
+  text '## Context' '' "${OTHER[@]}" "${ISSUES[@]}" "${LEGEND[@]}"
+  expect "a legend, another kind of diagram in a section before ($awk)" clean --skip-status-check
+  text '## Context' '' "${OTHER[@]}" "${OTHER[@]}" "${ISSUES[@]}" "${LEGEND[@]}"
+  expect "a legend, two other diagrams before ($awk)" clean --skip-status-check
+  text "${ISSUES[@]}" '## Next'
+  expect "no legend ($awk)" "MM14" --skip-status-check
+  text "${ISSUES[@]}" '## Next' '' "${LEGEND[@]}"
+  expect "a legend in the next section only ($awk)" "MM14" --skip-status-check
+  text '## Context' '' "${OTHER[@]}" "${ISSUES[@]}" '## Next'
+  expect "no legend, another kind of diagram in a section before ($awk)" "MM14" --skip-status-check
+  text '## Context' '' "${OTHER[@]}" "${LEGEND[@]}" "${ISSUES[@]}"
+  expect "only the diagram in a section before has a legend ($awk)" "MM14" --skip-status-check
+  text "${ISSUES[@]:0:2}" "${OTHER[@]}" "${LEGEND[@]}" "${ISSUES[@]:2}"
+  expect "only the diagram before it in the same section has a legend ($awk)" "MM14" --skip-status-check
+  text "${ISSUES[@]}" "${OTHER[@]}" "${LEGEND[@]}"
+  expect "a legend below another diagram in the same section ($awk)" clean --skip-status-check
+  HINT="the count of issue diagrams is wrong (#2912):"
 done
 rm -f "$SCRATCH/bin/awk"
 if [ "$awks" -eq 0 ]; then report FAIL "the count of diagrams was tried" "neither gawk nor mawk is installed"; fi
