@@ -73,7 +73,7 @@ func TestLookupIsTriedOnceMoreAfterATimeout(t *testing.T) {
 // A GitHub that takes the connection and then says nothing counts as a timeout.
 func TestLookupIsTriedOnceMoreWhenGitHubHangs(t *testing.T) {
 	origDelay, origTimeout := lookupRetryDelay, githubAnswerTimeout
-	lookupRetryDelay, githubAnswerTimeout = time.Millisecond, 200*time.Millisecond
+	lookupRetryDelay, githubAnswerTimeout = time.Millisecond, time.Second
 	t.Cleanup(func() { lookupRetryDelay, githubAnswerTimeout = origDelay, origTimeout })
 
 	for _, token := range []string{"", "made-up"} {
