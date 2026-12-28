@@ -262,8 +262,7 @@ func (e *ReleaseListError) Error() string {
 // Unwrap returns the underlying error for error chain support
 func (e *ReleaseListError) Unwrap() error { return e.err }
 
-// Suggestion says how to go on. A full version is looked up by its tag, so it
-// doesn't need the list.
+// Suggestion returns an actionable suggestion for the user.
 func (e *ReleaseListError) Suggestion() string {
-	return "Try again in a few minutes, or name a full version, such as 1.2.3"
+	return "Try again in a few minutes"
 }
