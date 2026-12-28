@@ -401,9 +401,12 @@ func installWithDependencies(ctx context.Context, args installArgs, visited map[
 		reporter.Warn("%s: %s", toolName, w)
 	}
 
-	// Say so when the recipe leaves out this platform, and go on: many recipes'
-	// limits are out of date, so the install may work. Only somebody who asked
-	// for this tool is told. Background updates and dependencies stay silent.
+	// Say so when the recipe leaves out this platform, and go on: a recipe's
+	// limits may be out of date, so the install may work. This comes before the
+	// dependencies and the plan, which can download, so a tool that turns out to
+	// be up to date gets the warning too. Only somebody who asked for this tool
+	// is told, tsuku run included. Background updates and dependencies stay
+	// silent.
 	if isExplicit && !args.AsDependency && !r.SupportsPlatformRuntime() {
 		unsupported := r.NewUnsupportedPlatformError()
 		reporter.Log("Warning: recipe '%s' doesn't list %s as supported; trying anyway",

@@ -125,9 +125,10 @@ say so when they replaced a different recipe. `--dry-run` doesn't work together 
 **A platform the recipe leaves out**: `Warning: recipe '<tool>' doesn't list
 linux/amd64 (glibc) as supported; trying anyway` means that the recipe's own limits
 exclude this machine. `tsuku install`, `tsuku update` and `tsuku run` print it before
-they download anything and then go on, so the tool may still install and work. The
-warning doesn't change the exit code. `tsuku install <tool> --dry-run` stops at the
-same limits and lists them. Background updates don't print the warning.
+they download the tool and then go on, so the tool may still install and work. It also
+appears when the tool turns out to be up to date, and with `--quiet`. The warning
+doesn't change the exit code. With `--dry-run`, install and update stop at the same
+limits and list them. Background updates, `--plan` and `--sandbox` don't print it.
 
 **Switching versions**: `activate` and `rollback` both re-point everything tsuku
 owns for that tool — the `$TSUKU_HOME/bin` symlinks and the shell integration.

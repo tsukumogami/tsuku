@@ -1,6 +1,8 @@
 package main
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/tsukumogami/tsuku/internal/installevents"
@@ -49,6 +51,54 @@ func TestPlatformWarning_UpdateAll(t *testing.T) {
 	})
 	h.wantWarnings(got.stderr, 1)
 	h.wantDone(got)
+}
+
+// Whether a tool is up to date is known only after its plan, which can
+// download. So the warning is printed for one that is.
+func TestPlatformWarning_UpToDate(t *testing.T) {
+	h := newLimitedHome(t)
+	h.offer(excludeThisPlatform)
+	h.wantDone(h.install())
+
+	got := h.update()
+	h.wantWarnings(got.stderr, 1)
+	h.wantDone(got)
+}
+
+func TestPlatformWarning_ProjectInstall(t *testing.T) {
+	h := newLimitedHome(t)
+	h.offer(excludeThisPlatform)
+	dir := t.TempDir()
+	config := "[tools]\n" + limitedTool + " = \"latest\"\n"
+	if err := os.WriteFile(filepath.Join(dir, ".tsuku.toml"), []byte(config), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	chdir(t, dir)
+	origYes := installYes
+	t.Cleanup(func() { installYes = origYes })
+	installYes = true
+
+	got := runCommandOutcome(t, func() error {
+		installCmd.Run(installCmd, nil)
+		return nil
+	})
+	h.wantWarnings(got.stderr, 1)
+	if got.exit != ExitSuccess {
+		t.Errorf("exit code = %d, want 0\n%s", got.exit, got.stderr)
+	}
+}
+
+// A failed install ends with the same exit code on both kinds of platform.
+func TestPlatformWarning_FailureKeepsItsExitCode(t *testing.T) {
+	fail := func(limit func(*recipe.MetadataSection)) commandOutcome {
+		h := newLimitedHome(t)
+		h.offer(limit).Steps[0].Params["command"] = "exit 3"
+		return h.install()
+	}
+	covered, excluded := fail(nil), fail(excludeThisPlatform)
+	if covered.exit == ExitSuccess || excluded.exit != covered.exit {
+		t.Errorf("exit codes = %d on a covered platform, %d on an excluded one", covered.exit, excluded.exit)
+	}
 }
 
 func TestPlatformWarning_Run(t *testing.T) {
