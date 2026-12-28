@@ -152,7 +152,7 @@ Static binaries (common in Go/Rust) are detected and handled specially:
 - Steps 4-5 have nothing to validate (no dependencies)
 - Result: "No dynamic dependencies (statically linked)" - PASS
 
-Scripts, executables with a fixed load address and files for another architecture have nothing to validate either. A file that is damaged or can't be read isn't one of these: the check returns its error.
+The check also has nothing to validate when the header check refuses a file as an unknown format (a script), as something other than a shared library (an executable with a fixed load address, or any executable on macOS) or as built for another architecture. Any other header error, such as a file that is cut off, damaged or can't be read, is the check's own error.
 
 ## Considered Options
 

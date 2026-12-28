@@ -81,8 +81,8 @@ func readMagic(path string) ([]byte, error) {
 	defer f.Close()
 
 	magic := make([]byte, 8)
-	n, err := f.Read(magic)
-	if err != nil && !errors.Is(err, io.EOF) {
+	n, err := io.ReadFull(f, magic)
+	if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
 		return nil, err
 	}
 	return magic[:n], nil

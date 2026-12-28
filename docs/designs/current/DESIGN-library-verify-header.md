@@ -526,7 +526,7 @@ func validateFatPath(path string) (*HeaderInfo, error) {
     // Find matching architecture
     for _, arch := range ff.Arches {
         if arch.Cpu == targetCpu {
-            info, err := validateMachOFile(arch.File)
+            info, err := validateMachOFile(path, arch.File)
             if err != nil {
                 return nil, err
             }
