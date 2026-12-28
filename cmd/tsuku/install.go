@@ -523,6 +523,9 @@ func runDryRun(toolName, reqVersion string) error {
 	if !r.SupportsPlatformRuntime() {
 		return r.NewUnsupportedPlatformError()
 	}
+	if err := refuseRetiredDependencyHere(r); err != nil {
+		handleInstallError(err) // exits with the code of the real install
+	}
 
 	// Create executor
 	var exec *executor.Executor

@@ -60,6 +60,9 @@ var applyUpdatesCmd = &cobra.Command{
 				}
 				if r, err := loadRecipeForTool(ctx, args.Tool, state, cfg); err == nil && r != nil {
 					loader.CacheRecipe(args.Tool, r)
+					if err := noUpdatesFor(args.Tool, r); err != nil {
+						return err
+					}
 				}
 				return runInstallWithReporter(ctx, args)
 			}),
@@ -130,9 +133,11 @@ func autoApplyInstaller(
 		// Nothing was installed for a tool whose source changed, and
 		// MaybeAutoApply writes the notice about that. A warning collected on
 		// the way there would end up in the notice of an earlier failure. The
-		// same goes for a canceled run, which leaves no notice at all.
+		// same goes for a tool that gets no more updates and for a canceled
+		// run, which leave no notice at all.
 		var held *toolsource.Held
-		if !errors.As(err, &held) && !errors.Is(err, updates.ErrCanceled) {
+		var none *updates.NoUpdatesError
+		if !errors.As(err, &held) && !errors.As(err, &none) && !errors.Is(err, updates.ErrCanceled) {
 			reporters = append(reporters, reporter)
 		}
 		return err

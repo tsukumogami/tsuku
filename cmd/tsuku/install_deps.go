@@ -15,6 +15,7 @@ import (
 	"github.com/tsukumogami/tsuku/internal/recipe"
 	"github.com/tsukumogami/tsuku/internal/telemetry"
 	"github.com/tsukumogami/tsuku/internal/toolsource"
+	"github.com/tsukumogami/tsuku/internal/updates"
 	"github.com/tsukumogami/tsuku/internal/validate"
 )
 
@@ -169,6 +170,16 @@ func installEvalDepsCallback(deps []string, autoAccept bool) error {
 	return installEvalDeps(deps, autoAccept)
 }
 
+// hiddenWithoutUpdates reports whether the tool is installed but hidden, and
+// its recipe can't update it anymore.
+func hiddenWithoutUpdates(cfg *config.Config, tool string) bool {
+	if hidden, err := install.IsHidden(cfg, tool); err != nil || !hidden {
+		return false
+	}
+	r, err := loader.Get(tool, recipe.LoaderOptions{})
+	return err == nil && updates.NoMoreUpdates(r) != ""
+}
+
 // shouldInstallRuntimeDep reports whether depRecipe applies to the current
 // runtime platform. A recipe with platform constraints (supported_os,
 // supported_arch, unsupported_platforms, supported_libc) that exclude the
@@ -297,7 +308,10 @@ func installWithDependencies(ctx context.Context, args installArgs, visited map[
 	// Not under --reinstall either. Exposing only creates symlinks; it never
 	// touches the payload. Someone repairing a hidden tool's files would get
 	// links to the same broken files and a success message.
-	if isExplicit && parent == "" && reqVersion == "" && versionConstraint == "" && !reinstall {
+	//
+	// Nor when the recipe has nothing to offer for the tool anymore: a retired
+	// one is refused below, and a library is installed beside the tool.
+	if isExplicit && parent == "" && reqVersion == "" && versionConstraint == "" && !reinstall && !hiddenWithoutUpdates(cfg, toolName) {
 		wasHidden, err := install.CheckAndExposeHidden(ctx, mgr, toolName)
 		if err != nil {
 			reporter.Warn("failed to check hidden status: %v", err)
@@ -382,7 +396,11 @@ func installWithDependencies(ctx context.Context, args installArgs, visited map[
 	if isInstalled {
 		installedState = recorded
 	}
-	if !args.MaySwitchSource {
+	// A library that another tool needs is the exception while only a tool of
+	// that name is installed: it goes beside the tool and replaces nothing, and
+	// without it the other tool would lack its library.
+	addsLibrary := r.IsLibrary() && args.AsDependency && mgr.GetInstalledLibraryVersion(toolName) == ""
+	if !args.MaySwitchSource && !addsLibrary {
 		if held := toolsource.Check(ctx, toolName, installedState, r, versionConstraint); held != nil {
 			return stopAtSource(held, args)
 		}

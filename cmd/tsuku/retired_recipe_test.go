@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -113,6 +114,116 @@ func TestDryRunAndEval_NameTheReasonOfARetiredRecipe(t *testing.T) {
 	}
 }
 
+func TestInstall_HiddenRetiredTool(t *testing.T) {
+	b := newBgUpdate(t)
+	noNetwork(t)
+	b.hide()
+	retire(bgTool, noPlatforms["empty list"])
+	err := runInstallWithReporter(globalCtx, installArgs{Tool: bgTool, IsExplicit: true, MaySwitchSource: true, Reporter: &countingReporter{}})
+	if err == nil || !strings.Contains(err.Error(), retiredReason) {
+		t.Errorf("error %v, want the reason", err)
+	}
+	if _, err := os.Lstat(filepath.Join(b.cfg.CurrentDir, bgTool)); err == nil {
+		t.Error("the retired tool's command was linked")
+	}
+}
+
+// parentOf makes a tool that needs the given one, directly at runtime or
+// through another runtime dependency.
+func parentOf(tool string, direct bool) (parent string) {
+	need := func(name, dep string) {
+		r := bgRecipe(recipe.VersionSection{})
+		r.Metadata.Name = name
+		r.Metadata.RuntimeDependencies = []string{dep}
+		loader.CacheRecipe(name, r)
+	}
+	if direct {
+		need("parenttool", tool)
+	} else {
+		need("middletool", tool)
+		need("parenttool", "middletool")
+	}
+	return "parenttool"
+}
+
+// None of the three installs the dependencies, so they look for a retired one
+// themselves.
+func TestDryRunEvalAndSandbox_RefuseARetiredRuntimeDependency(t *testing.T) {
+	for name, direct := range map[string]bool{"direct": true, "through another tool": false} {
+		t.Run(name, func(t *testing.T) {
+			b := newBgUpdate(t)
+			noNetwork(t)
+			retire(retiredTool, noPlatforms["empty list"])
+			parent := parentOf(retiredTool, direct)
+
+			got := runCommandOutcome(t, func() error { evalCmd.Run(evalCmd, []string{parent}); return nil })
+			if !got.exited || got.exit != ExitGeneral || !strings.Contains(got.stderr, retiredTool) || !strings.Contains(got.stderr, retiredReason) {
+				t.Errorf("tsuku eval: exit code %d, want %d and the reason:\n%s", got.exit, ExitGeneral, got.stderr)
+			}
+			_, err := generateInstallPlan(globalCtx, parent, "", "", b.cfg, "")
+			wantRefused(t, err)
+		})
+	}
+}
+
+// A dry run ends as the install would: with the same exit code, and with the
+// reason rather than word of a recipe that wasn't found or fetched.
+func TestDryRun_EndsAsTheInstallAtARetiredRecipe(t *testing.T) {
+	const parent = "parenttool"
+	need := func(name string, depend func(*recipe.MetadataSection)) {
+		r := bgRecipe(recipe.VersionSection{})
+		r.Metadata.Name = name
+		depend(&r.Metadata)
+		loader.CacheRecipe(name, r)
+	}
+	atInstall := func(m *recipe.MetadataSection) { m.Dependencies = []string{retiredTool} }
+	atRuntime := func(m *recipe.MetadataSection) { m.RuntimeDependencies = []string{retiredTool} }
+
+	for name, tc := range map[string]struct {
+		tool  string
+		setup func(b *bgUpdate)
+		exit  int
+	}{
+		"the tool itself":         {retiredTool, func(*bgUpdate) {}, ExitInstallFailed},
+		"install-time dependency": {parent, func(*bgUpdate) { need(parent, atInstall) }, ExitDependencyFailed},
+		"runtime dependency":      {parent, func(*bgUpdate) { need(parent, atRuntime) }, ExitInstallFailed},
+		"dependency of a runtime dependency": {parent, func(*bgUpdate) {
+			need("middletool", atInstall)
+			need(parent, func(m *recipe.MetadataSection) { m.RuntimeDependencies = []string{"middletool"} })
+		}, ExitDependencyFailed},
+		"installed install-time dependency": {parent, func(b *bgUpdate) {
+			b.installedToo(retiredTool, "1.0.0")
+			need(parent, atInstall)
+		}, ExitInstallFailed},
+		"only an installed dependency needs it": {parent, func(b *bgUpdate) {
+			b.installedToo("middletool", "1.0.0")
+			need("middletool", atRuntime)
+			need(parent, func(m *recipe.MetadataSection) { m.Dependencies = []string{"middletool"} })
+		}, ExitSuccess},
+	} {
+		t.Run(name, func(t *testing.T) {
+			orig := installDryRun
+			t.Cleanup(func() { installDryRun = orig })
+			for _, dry := range []bool{true, false} {
+				b := newBgUpdate(t)
+				noNetwork(t)
+				retire(retiredTool, noPlatforms["empty list"])
+				tc.setup(b)
+				installDryRun = dry
+				got := runCommandOutcome(t, func() error { installCmd.Run(installCmd, []string{tc.tool}); return nil })
+				if got.exit != tc.exit {
+					t.Errorf("dry run %v: exit code %d, want %d:\n%s", dry, got.exit, tc.exit, got.stderr)
+				}
+				if tc.exit == ExitSuccess {
+					continue
+				}
+				b.wantAll("the refusal", got.stderr, retiredTool, retiredReason)
+				b.wantNone("the refusal", got.stderr, "not found", "fetch")
+			}
+		})
+	}
+}
+
 func TestInfo_ShowsTheReasonOfARetiredRecipe(t *testing.T) {
 	newBgUpdate(t)
 	noNetwork(t)
@@ -158,6 +269,70 @@ func TestUpdateAll_GoesOnPastARetiredRecipe(t *testing.T) {
 	if active := b.active(bgTool); active != "0.60" {
 		t.Errorf("the other tool is at %s, want 0.60", active)
 	}
+}
+
+// A tool whose install-time dependency is retired can't be updated, even if
+// the dependency is installed. It says which one and why, and stays as it is.
+func TestUpdate_DependencyIsRetired(t *testing.T) {
+	setup := func(t *testing.T, source recipe.VersionSection) *bgUpdate {
+		b := newBgUpdate(t)
+		noNetwork(t)
+		b.installedToo(retiredTool, "1.0.0")
+		retire(retiredTool, noPlatforms["empty list"])
+		r := bgRecipe(source)
+		r.Metadata.Dependencies = []string{retiredTool}
+		loader.CacheRecipe(bgTool, r)
+		return b
+	}
+	const other = "zzz-other"
+
+	t.Run("by name", func(t *testing.T) {
+		b := setup(t, recipe.VersionSection{})
+		got := b.update(false, bgTool)
+		if got.exit != ExitInstallFailed || !strings.Contains(got.stderr, "'"+retiredTool+"' can't be installed anymore: "+retiredReason) {
+			t.Errorf("exit code %d, want %d, the dependency and its reason:\n%s", got.exit, ExitInstallFailed, got.stderr)
+		}
+		b.unchanged()
+	})
+	t.Run("all", func(t *testing.T) {
+		b := setup(t, recipe.VersionSection{})
+		b.installedToo(other, "1.0.0")
+		r := bgRecipe(recipe.VersionSection{})
+		r.Metadata.Name = other
+		loader.CacheRecipe(other, r)
+		got := b.update(true)
+		if !strings.Contains(got.stderr, retiredTool) || !strings.Contains(got.stderr, retiredReason) {
+			t.Errorf("the dependency and its reason aren't in:\n%s", got.stderr)
+		}
+		if active := b.active(other); active != "dev" {
+			t.Errorf("the other tool is at %s, want dev:\n%s", active, got.stderr)
+		}
+		b.unchanged()
+	})
+	t.Run("in the background", func(t *testing.T) {
+		b := setup(t, bgSource)
+		b.pending("2.0.0", "")
+		b.addPending(other, stepFor(other))
+		b.applyUpdates()
+		if n := b.notice(bgTool); n == nil || !strings.Contains(n.Error, retiredTool) || !strings.Contains(n.Error, retiredReason) {
+			t.Errorf("notice %+v, want the dependency and its reason", n)
+		}
+		if active := b.active(other); active != "2.0.0" {
+			t.Errorf("the other tool is at %s, want 2.0.0", active)
+		}
+		b.unchanged()
+	})
+}
+
+// The check may have found the update before the recipe was retired.
+func TestApplyUpdates_RetiredRecipe(t *testing.T) {
+	b := newBgUpdate(t)
+	noNetwork(t)
+	retire(bgTool, noPlatforms["empty list"])
+	b.pending("2.0.0", "")
+	b.applyUpdates()
+	b.unchanged()
+	b.nothingTried(bgTool)
 }
 
 // installedToo records another tool with one active version.
@@ -236,6 +411,26 @@ func TestRun_RetiredRecipe(t *testing.T) {
 		if ran, _, err := run(b, bgTool, "1"); err != nil || !ran {
 			t.Errorf("ran %v, error %v; want the installed version to run", ran, err)
 		}
+	})
+	t.Run("became a library, installed and fits the project", func(t *testing.T) {
+		b := newBgUpdate(t)
+		noNetwork(t)
+		b.linkBgTool()
+		becameLibrary(recipe.VersionSection{})
+		if ran, _, err := run(b, bgTool, "1"); err != nil || !ran {
+			t.Errorf("ran %v, error %v; want the installed version to run", ran, err)
+		}
+	})
+	t.Run("became a library, another version declared", func(t *testing.T) {
+		b := newBgUpdate(t)
+		noNetwork(t)
+		b.linkBgTool()
+		becameLibrary(recipe.VersionSection{})
+		ran, _, err := run(b, bgTool, "2.0.0")
+		if ran || err == nil || !strings.Contains(err.Error(), noMoreUpdates) {
+			t.Errorf("ran %v, error %v; want the word that there are no more updates", ran, err)
+		}
+		b.unchanged()
 	})
 	t.Run("another version declared", func(t *testing.T) {
 		b := newBgUpdate(t)

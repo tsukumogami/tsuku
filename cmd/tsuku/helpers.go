@@ -208,6 +208,9 @@ func generateInstallPlan(
 	if err != nil {
 		return nil, err
 	}
+	if err := refuseRetiredDependency(r, recipe.LoaderOptions{}, runtime.GOOS, runtime.GOARCH); err != nil {
+		return nil, err
+	}
 
 	// Create executor
 	exec, err := executor.New(r)

@@ -250,6 +250,14 @@ func NoMoreUpdates(r *recipe.Recipe) string {
 	return ""
 }
 
+// NoUpdatesError says that an installed tool gets no update from its recipe
+// anymore. Nothing was tried when it comes back from an install.
+type NoUpdatesError struct{ Tool, Why string }
+
+func (e *NoUpdatesError) Error() string {
+	return fmt.Sprintf("%s gets no more updates: %s", e.Tool, e.Why)
+}
+
 // resolveTool loads a tool's recipe and looks up its latest versions.
 func resolveTool(
 	ctx context.Context,

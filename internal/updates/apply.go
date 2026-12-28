@@ -185,6 +185,14 @@ func MaybeAutoApply(cfg *config.Config, userCfg *userconfig.Config, projectCfg *
 			continue
 		}
 
+		// The recipe was retired or became a library's since the entry was
+		// written. Nothing was tried here either, and tsuku outdated says why.
+		var none *NoUpdatesError
+		if errors.As(applyErr, &none) {
+			_ = RemoveEntry(cacheDir, entry.Tool)
+			continue
+		}
+
 		ar := ApplyResult{
 			Tool:       entry.Tool,
 			OldVersion: entry.ActiveVersion,

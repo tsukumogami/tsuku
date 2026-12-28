@@ -221,6 +221,10 @@ func runEval(cmd *cobra.Command, args []string) {
 		printError(r.NewUnsupportedPlatformErrorFor(targetOS, targetArch, ""))
 		exitWithCode(ExitGeneral)
 	}
+	if err := refuseRetiredDependency(r, recipe.LoaderOptions{RequireEmbedded: evalRequireEmbedded}, targetOS, targetArch); err != nil {
+		printError(err)
+		exitWithCode(ExitGeneral)
+	}
 
 	// Load config to get cache directory
 	cfg, err := config.DefaultConfig()

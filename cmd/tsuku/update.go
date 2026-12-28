@@ -188,22 +188,14 @@ Examples:
 	},
 }
 
-// noUpdatesError says that an installed tool gets no update from its recipe
-// anymore.
-type noUpdatesError struct{ tool, why string }
-
-func (e *noUpdatesError) Error() string {
-	return fmt.Sprintf("%s gets no more updates: %s", e.tool, e.why)
-}
-
-// noUpdatesFor returns a noUpdatesError when recipe r has no update to offer
+// noUpdatesFor returns an updates.NoUpdatesError when recipe r has no update to offer
 // for the installed tool. r may be nil, for a recipe that couldn't be loaded.
 func noUpdatesFor(tool string, r *recipe.Recipe) error {
 	if r == nil {
 		return nil
 	}
 	if why := updates.NoMoreUpdates(r); why != "" {
-		return &noUpdatesError{tool: tool, why: why}
+		return &updates.NoUpdatesError{Tool: tool, Why: why}
 	}
 	return nil
 }
