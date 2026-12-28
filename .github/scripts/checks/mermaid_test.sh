@@ -229,5 +229,39 @@ doc 'graph LR' '    I1["one"]' '    I2["two"]' '    class I1 a/b' '    class I2 
 expect "class name a/b, a fault in another node is reported too" "MM05 MM11 MM15" --github-state "$SCRATCH/state.json"
 table 1
 
+# also <diagram line>... : adds another diagram to the document
+also() {
+  {
+    printf '%s\n' '' '```mermaid'
+    printf '%s\n' "$@"
+    printf '%s\n' '```'
+  } >> "$SCRATCH/doc.md"
+}
+first() { doc 'graph LR' '    I1["one"]' '    I1 --> M2["two"]' '    class I1,M2 done'; }
+
+# awk programs differ in what a pattern means: \b is a word edge in none of them, though it
+# is in grep. The count of diagrams is therefore tried with each awk this machine has.
+echo "More than one diagram"
+HINT="the count of issue diagrams is wrong (#2912):"
+awks=0
+for awk in gawk mawk; do
+  awk_path=$(command -v "$awk") || { echo "  [SKIP] $awk is not installed"; continue; }
+  awks=$((awks + 1))
+  ln -sf "$awk_path" "$SCRATCH/bin/awk"
+
+  first; also 'graph LR' '    I3["three"]' '    class I3 done'
+  expect "two issue dependency diagrams, the second with an issue ($awk)" "MM08" --skip-status-check
+  first; also 'graph LR' '    M4["four"]' '    class M4 done'
+  expect "two issue dependency diagrams, the second with a milestone ($awk)" "MM08" --skip-status-check
+  first; also 'graph LR' '    subgraph M5["m"]' '    I3["three"]' '    end'
+  expect "two issue dependency diagrams, the second in a subgraph ($awk)" "MM08" --skip-status-check
+  first; also 'graph LR' '    A["a"] --> B[("b")]' '    B --> AI1["c"]' '    AM4["d"] --> I1x["e"]'
+  expect "an issue diagram beside another kind ($awk)" clean --skip-status-check
+  first; also 'graph LR' '    subgraph M5["m"]' '    A["a"]' '    end' '    subgraph I6 ["i"]' '    B["b"]' '    end' '    M5 --> I6'
+  expect "a subgraph's name doesn't make an issue diagram ($awk)" clean --skip-status-check
+done
+rm -f "$SCRATCH/bin/awk"
+if [ "$awks" -eq 0 ]; then report FAIL "the count of diagrams was tried" "neither gawk nor mawk is installed"; fi
+
 echo "mermaid self-test: $pass passed, $fail failed."
 [ "$fail" -eq 0 ]
