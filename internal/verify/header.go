@@ -111,11 +111,16 @@ func validateELFPath(path string) (info *HeaderInfo, err error) {
 		}
 	}()
 
-	f, err := elf.Open(path)
+	file, err := os.Open(path)
 	if err != nil {
 		return nil, categorizeELFError(path, err)
 	}
-	defer func() { _ = f.Close() }()
+	defer func() { _ = file.Close() }()
+
+	f, err := parse(file, elf.NewFile)
+	if err != nil {
+		return nil, categorizeELFError(path, err)
+	}
 
 	// Check file type - must be shared object (ET_DYN)
 	if f.Type != elf.ET_DYN {
@@ -169,11 +174,16 @@ func validateMachOPath(path string) (info *HeaderInfo, err error) {
 		}
 	}()
 
-	f, err := macho.Open(path)
+	file, err := os.Open(path)
 	if err != nil {
 		return nil, categorizeMachOError(path, err)
 	}
-	defer func() { _ = f.Close() }()
+	defer func() { _ = file.Close() }()
+
+	f, err := parse(file, macho.NewFile)
+	if err != nil {
+		return nil, categorizeMachOError(path, err)
+	}
 
 	// Check file type - must be dylib or bundle
 	if f.Type != macho.TypeDylib && f.Type != macho.TypeBundle {
@@ -226,11 +236,16 @@ func validateFatPath(path string) (info *HeaderInfo, err error) {
 		}
 	}()
 
-	ff, err := macho.OpenFat(path)
+	file, err := os.Open(path)
 	if err != nil {
 		return nil, categorizeFatError(path, err)
 	}
-	defer func() { _ = ff.Close() }()
+	defer func() { _ = file.Close() }()
+
+	ff, err := parse(file, macho.NewFatFile)
+	if err != nil {
+		return nil, categorizeFatError(path, err)
+	}
 
 	targetCpu := mapGoArchToMachO(runtime.GOARCH)
 
@@ -382,65 +397,66 @@ func machoTypeName(t macho.Type) string {
 
 // Error categorization functions
 
-func categorizeELFError(path string, err error) *ValidationError {
-	errStr := err.Error()
+// lastReadReader remembers how the last read ended.
+type lastReadReader struct {
+	r   io.ReaderAt
+	err error
+}
 
-	switch {
-	case strings.Contains(errStr, "bad magic"):
-		return &ValidationError{Category: ErrInvalidFormat, Path: path, Err: err,
-			Message: "invalid ELF magic number"}
+func (l *lastReadReader) ReadAt(p []byte, off int64) (int, error) {
+	n, err := l.r.ReadAt(p, off)
+	l.err = err
+	return n, err
+}
 
-	case errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF):
-		return &ValidationError{Category: ErrTruncated, Path: path, Err: err,
-			Message: "file is truncated"}
-
-	case errors.Is(err, os.ErrNotExist):
-		return &ValidationError{Category: ErrUnreadable, Path: path, Err: err,
-			Message: "file not found"}
-
-	case errors.Is(err, os.ErrPermission):
-		return &ValidationError{Category: ErrUnreadable, Path: path, Err: err,
-			Message: "permission denied"}
-
-	default:
-		// Check for FormatError by string matching (type is unexported)
-		if strings.Contains(errStr, "offset") || strings.Contains(errStr, "section") {
-			return &ValidationError{Category: ErrCorrupted, Path: path, Err: err,
-				Message: fmt.Sprintf("invalid ELF structure: %v", err)}
-		}
-		return &ValidationError{Category: ErrUnreadable, Path: path, Err: err,
-			Message: fmt.Sprintf("cannot read ELF file: %v", err)}
+// parse runs one of Go's parsers on r. Some of their format errors stand for a
+// failed read without wrapping its error: those for the header of a universal
+// binary, and since Go 1.27 the one for the first 16 bytes of an ELF file. In
+// that case parse returns the read's own error, so that a file that is cut off
+// or can't be read isn't taken for a corrupted one.
+func parse[T any](r io.ReaderAt, newFile func(io.ReaderAt) (T, error)) (T, error) {
+	reader := &lastReadReader{r: r}
+	f, err := newFile(reader)
+	if isFormatError(err) && reader.err != nil {
+		err = reader.err
 	}
+	return f, err
+}
+
+// isFormatError reports whether a parser rejected the content of a file.
+func isFormatError(err error) bool {
+	var elfErr *elf.FormatError
+	var machoErr *macho.FormatError
+	return errors.As(err, &elfErr) || errors.As(err, &machoErr)
+}
+
+func categorizeELFError(path string, err error) *ValidationError {
+	return categorizeParseError(path, err, "ELF", "bad magic number")
 }
 
 func categorizeMachOError(path string, err error) *ValidationError {
-	errStr := err.Error()
+	return categorizeParseError(path, err, "Mach-O", "invalid magic number")
+}
+
+// categorizeParseError sorts an error from parse. A wrong magic number has the
+// same type as any other format error, so only its text, badMagic, tells it apart.
+func categorizeParseError(path string, err error, format, badMagic string) *ValidationError {
+	category, message := ErrUnreadable, fmt.Sprintf("cannot read %s file: %v", format, err)
 
 	switch {
-	case strings.Contains(errStr, "invalid magic"):
-		return &ValidationError{Category: ErrInvalidFormat, Path: path, Err: err,
-			Message: "invalid Mach-O magic number"}
-
 	case errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF):
-		return &ValidationError{Category: ErrTruncated, Path: path, Err: err,
-			Message: "file is truncated"}
-
+		category, message = ErrTruncated, "file is truncated"
 	case errors.Is(err, os.ErrNotExist):
-		return &ValidationError{Category: ErrUnreadable, Path: path, Err: err,
-			Message: "file not found"}
-
+		message = "file not found"
 	case errors.Is(err, os.ErrPermission):
-		return &ValidationError{Category: ErrUnreadable, Path: path, Err: err,
-			Message: "permission denied"}
-
-	default:
-		if strings.Contains(errStr, "command") || strings.Contains(errStr, "load") {
-			return &ValidationError{Category: ErrCorrupted, Path: path, Err: err,
-				Message: fmt.Sprintf("invalid Mach-O structure: %v", err)}
-		}
-		return &ValidationError{Category: ErrUnreadable, Path: path, Err: err,
-			Message: fmt.Sprintf("cannot read Mach-O file: %v", err)}
+		message = "permission denied"
+	case isFormatError(err) && strings.Contains(err.Error(), badMagic):
+		category, message = ErrInvalidFormat, fmt.Sprintf("invalid %s magic number", format)
+	case isFormatError(err):
+		category, message = ErrCorrupted, fmt.Sprintf("invalid %s structure: %v", format, err)
 	}
+
+	return &ValidationError{Category: category, Path: path, Message: message, Err: err}
 }
 
 func categorizeFatError(path string, err error) *ValidationError {

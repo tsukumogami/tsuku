@@ -2,8 +2,11 @@ package verify
 
 import (
 	"bytes"
+	"debug/elf"
+	"debug/macho"
 	"encoding/binary"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"testing"
@@ -111,8 +114,72 @@ func TestValidateHeader_Corrupted(t *testing.T) {
 	}
 }
 
+// failingReader reads content and returns err for every read past its first
+// good bytes.
+type failingReader struct {
+	content []byte
+	good    int64
+	err     error
+}
+
+func (r failingReader) ReadAt(p []byte, off int64) (int, error) {
+	if off+int64(len(p)) > r.good {
+		return 0, r.err
+	}
+	return copy(p, r.content[off:]), nil
+}
+
+func TestParse_ReadFails(t *testing.T) {
+	parseELF := func(r io.ReaderAt) *ValidationError {
+		_, err := parse(r, elf.NewFile)
+		return categorizeELFError("lib", err)
+	}
+	parseMachO := func(r io.ReaderAt) *ValidationError {
+		_, err := parse(r, macho.NewFile)
+		return categorizeMachOError("lib", err)
+	}
+	parseFat := func(r io.ReaderAt) *ValidationError {
+		_, err := parse(r, macho.NewFatFile)
+		return categorizeFatError("lib", err)
+	}
+	tests := []struct {
+		name    string
+		content []byte
+		run     func(io.ReaderAt) *ValidationError
+	}{
+		{"ELF", testELF(), parseELF},
+		{"Mach-O", testMachO(), parseMachO},
+		{"universal binary", testFat(), parseFat},
+	}
+	for _, tt := range tests {
+		for _, readErr := range []error{errors.New("input/output error"), os.ErrPermission} {
+			t.Run(tt.name+", "+readErr.Error(), func(t *testing.T) {
+				for good := range tt.content {
+					got := tt.run(failingReader{tt.content, int64(good), readErr})
+					if got.Category != ErrUnreadable || !errors.Is(got, readErr) {
+						t.Errorf("read fails after %d bytes: %v (%v), want %v and the read's error",
+							good, got.Category, got, ErrUnreadable)
+					}
+				}
+			})
+		}
+	}
+}
+
 // Go gives a wrong magic number the same type as any other format error, so
-// ValidateHeader recognizes it by its text. This fails if Go changes the text.
+// it's recognized by its text. This fails if Go changes the text.
+func TestCategorize_WrongMagic(t *testing.T) {
+	content := bytes.NewReader(make([]byte, 64))
+	_, err := parse(content, elf.NewFile)
+	if got := categorizeELFError("lib", err); got.Category != ErrInvalidFormat || got.Message != "invalid ELF magic number" {
+		t.Errorf("ELF: %v, %q, want %v (%v)", got.Category, got.Message, ErrInvalidFormat, err)
+	}
+	_, err = parse(content, macho.NewFile)
+	if got := categorizeMachOError("lib", err); got.Category != ErrInvalidFormat || got.Message != "invalid Mach-O magic number" {
+		t.Errorf("Mach-O: %v, %q, want %v (%v)", got.Category, got.Message, ErrInvalidFormat, err)
+	}
+}
+
 func TestValidateHeader_SliceWithWrongMagic(t *testing.T) {
 	content := testFat()
 	copy(content[testFatSliceOffset:], "nope")

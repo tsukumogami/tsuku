@@ -745,12 +745,6 @@ func TestCategorizeELFError(t *testing.T) {
 		wantMsg string
 	}{
 		{
-			name:    "bad magic",
-			err:     errors.New("bad magic number"),
-			wantCat: ErrInvalidFormat,
-			wantMsg: "invalid ELF magic number",
-		},
-		{
 			name:    "EOF",
 			err:     io.EOF,
 			wantCat: ErrTruncated,
@@ -775,14 +769,14 @@ func TestCategorizeELFError(t *testing.T) {
 			wantMsg: "permission denied",
 		},
 		{
-			name:    "offset error",
-			err:     errors.New("invalid offset in section header"),
+			name:    "format error",
+			err:     &elf.FormatError{},
 			wantCat: ErrCorrupted,
 		},
 		{
-			name:    "section error",
-			err:     errors.New("invalid section data"),
-			wantCat: ErrCorrupted,
+			name:    "other error that names a section offset",
+			err:     errors.New("cannot read section at offset 64"),
+			wantCat: ErrUnreadable,
 		},
 		{
 			name:    "generic error",
@@ -813,12 +807,11 @@ func TestCategorizeMachOError(t *testing.T) {
 		err     error
 		wantCat ErrorCategory
 	}{
-		{"invalid magic", errors.New("invalid magic number"), ErrInvalidFormat},
 		{"EOF", io.EOF, ErrTruncated},
 		{"not exist", os.ErrNotExist, ErrUnreadable},
 		{"permission", os.ErrPermission, ErrUnreadable},
-		{"command error", errors.New("invalid command in load"), ErrCorrupted},
-		{"load error", errors.New("load section failed"), ErrCorrupted},
+		{"format error", &macho.FormatError{}, ErrCorrupted},
+		{"other error that names a load command", errors.New("cannot read load command"), ErrUnreadable},
 		{"generic error", errors.New("something else"), ErrUnreadable},
 	}
 
