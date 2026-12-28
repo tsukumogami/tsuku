@@ -20,7 +20,14 @@ import (
 // InstallFunc is the callback type for the install flow.
 // Injected by cmd/tsuku/main.go wrapping runInstall.
 // Parameters: toolName, version (the resolved version to install), constraint (the Requested pin).
+//
+// It returns an error that wraps ErrCanceled when the background run was
+// canceled before the installation succeeded.
 type InstallFunc func(toolName, version, constraint string) error
+
+// ErrCanceled marks an installation that ended because the whole background run
+// was canceled, for example by a shutdown. It says nothing about the tool.
+var ErrCanceled = errors.New("background run canceled")
 
 // ApplyResult captures the outcome of a single auto-apply attempt.
 // Returned by MaybeAutoApply for rendering by DisplayNotifications.
@@ -76,6 +83,10 @@ func effectivePin(tool string, entry UpdateCheckEntry, projectCfg *project.Confi
 // On failure, auto-rollback activates the previous version and UpdateFailed is
 // published on bus, unless install.Manager already published it. The notices
 // subscriber turns the event into a notice in $TSUKU_HOME/notices/.
+//
+// A canceled run ends at the tool it was installing. That tool and the ones
+// after it keep their entries, get no result and no event, and are tried again
+// by the next run.
 func MaybeAutoApply(cfg *config.Config, userCfg *userconfig.Config, projectCfg *project.ConfigResult, installFn InstallFunc, bus *installevents.Bus) []ApplyResult {
 	if userCfg == nil || !userCfg.UpdatesAutoApplyEnabled() {
 		return nil
@@ -166,6 +177,11 @@ func MaybeAutoApply(cfg *config.Config, userCfg *userconfig.Config, projectCfg *
 			continue
 		}
 
+		if errors.Is(applyErr, ErrCanceled) {
+			reactivate(mgr, entry.Tool, previousVersion)
+			break
+		}
+
 		ar := ApplyResult{
 			Tool:       entry.Tool,
 			OldVersion: entry.ActiveVersion,
@@ -194,21 +210,7 @@ func MaybeAutoApply(cfg *config.Config, userCfg *userconfig.Config, projectCfg *
 		}
 
 		if applyErr != nil {
-			// Go back to the previous version: the new one is already active
-			// when its verification fails. After any earlier failure
-			// state.json still names the previous version as active, and
-			// Activate returns without touching the symlinks. Activate
-			// publishes no bus event.
-			if previousVersion != "" {
-				// Background defensive rollback runs under SourceAuto:
-				// the bus requires a non-empty Source even though Activate
-				// does not publish a lifecycle event itself.
-				rollbackCtx := installevents.WithSource(context.Background(), installevents.SourceAuto)
-				if rollbackErr := mgr.Activate(rollbackCtx, entry.Tool, previousVersion); rollbackErr != nil {
-					log.Default().Debug("auto-apply: rollback failed",
-						"tool", entry.Tool, "error", rollbackErr)
-				}
-			}
+			reactivate(mgr, entry.Tool, previousVersion)
 
 			// Manager.Install publishes only its own failures. The recipe,
 			// the plan, the steps and the verification fail outside it.
@@ -234,6 +236,24 @@ func MaybeAutoApply(cfg *config.Config, userCfg *userconfig.Config, projectCfg *
 	}
 
 	return results
+}
+
+// reactivate goes back to the previous version after an installation that didn't
+// succeed: the new one is already active when its verification fails. After any
+// earlier failure state.json still names the previous version as active, and
+// Activate returns without touching the symlinks. Activate publishes no bus
+// event.
+func reactivate(mgr *install.Manager, tool, previousVersion string) {
+	if previousVersion == "" {
+		return
+	}
+	// Not the run's own context, which may be canceled. Background defensive
+	// rollback runs under SourceAuto: the bus requires a non-empty Source even
+	// though Activate does not publish a lifecycle event itself.
+	ctx := installevents.WithSource(context.Background(), installevents.SourceAuto)
+	if err := mgr.Activate(ctx, tool, previousVersion); err != nil {
+		log.Default().Debug("auto-apply: rollback failed", "tool", tool, "error", err)
+	}
 }
 
 // IsPendingEntry reports whether an update check entry should be processed by

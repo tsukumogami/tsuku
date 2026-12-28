@@ -454,6 +454,8 @@ By default, tsuku checks for updates in the background and applies them within y
    warnings they gave. For a failed update it names the error and the version that
    is still active; `tsuku notices` shows the same until the tool is updated. If
    `updates.auto_apply` is off, tsuku shows a summary of available updates instead.
+   An update that a shutdown interrupts isn't a failure: tsuku says nothing about it
+   and tries it again in the next background run.
 4. Superseded versions of the updated tool are reclaimed once they're older than
    `updates.version_retention`. The active version and the rollback target are always
    kept.
