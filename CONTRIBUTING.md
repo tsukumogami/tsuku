@@ -452,11 +452,13 @@ The `--sandbox` flag runs the install inside an isolated Docker container:
 CGO_ENABLED=0 go build -o tsuku ./cmd/tsuku
 
 # Test in default container (Debian)
-./tsuku install <tool-name> --sandbox
+./tsuku install --sandbox --recipe recipes/d/diskus.toml
 
 # Test against a specific Linux family
 ./tsuku install --sandbox --recipe recipes/d/diskus.toml --target-family alpine
 ```
+
+Pass the path of your recipe file with `--recipe`, because a recipe's name doesn't lead to the file under `recipes/` in your checkout. An embedded recipe, under `internal/recipe/recipes/`, is built into tsuku, so its name gives you your edit only after you build tsuku again. `--recipe` works for it too.
 
 Supported families: `debian`, `rhel`, `arch`, `suse`, `alpine`. Alpine uses musl libc instead of glibc, so pre-built glibc binaries won't work there.
 
@@ -605,9 +607,11 @@ cat /tmp/tsuku-recipe-test/results/diskus-alpine.json    # Structured result
    ```bash
    make build
    export TSUKU_HOME="$(mktemp -d)"  # Keeps it apart from your own installation
-   ./tsuku install <tool-name>
-   ./tsuku install <tool-name> --sandbox  # Test in isolated container (on macOS, see Testing Recipes)
+   ./tsuku install --recipe recipes/<first-letter>/<tool-name>.toml
+   # Test in isolated container (on macOS, see Testing Recipes)
+   ./tsuku install --sandbox --recipe recipes/<first-letter>/<tool-name>.toml
    ```
+   Use `--recipe` with the file's path, because the tool's name doesn't lead to the file under `recipes/` in your checkout. For an embedded recipe, pass `internal/recipe/recipes/<tool-name>.toml`.
 4. Submit a PR to this repository
 
 See the existing recipes in `recipes/` for examples of registry recipes.
@@ -937,19 +941,21 @@ Test recipes with system dependencies using the `--sandbox` flag with family spe
 CGO_ENABLED=0 go build -o tsuku ./cmd/tsuku
 
 # Test on different Linux families
-./tsuku install <recipe> --sandbox --target-family debian
-./tsuku install <recipe> --sandbox --target-family rhel
-./tsuku install <recipe> --sandbox --target-family arch
-./tsuku install <recipe> --sandbox --target-family alpine
-./tsuku install <recipe> --sandbox --target-family suse
+./tsuku install --sandbox --recipe recipes/<first-letter>/<recipe>.toml --target-family debian
+./tsuku install --sandbox --recipe recipes/<first-letter>/<recipe>.toml --target-family rhel
+./tsuku install --sandbox --recipe recipes/<first-letter>/<recipe>.toml --target-family arch
+./tsuku install --sandbox --recipe recipes/<first-letter>/<recipe>.toml --target-family alpine
+./tsuku install --sandbox --recipe recipes/<first-letter>/<recipe>.toml --target-family suse
 ```
+
+Use `--recipe` here too, because a recipe's name doesn't lead to the file under `recipes/` in your checkout. For an embedded recipe, pass its path under `internal/recipe/recipes/`.
 
 The sandbox has no access to a GPU, so a recipe that verifies with `nvidia-smi`, like the driver example above, can't pass there.
 
 The sandbox is always a Linux container, so it can't test `brew_install` or `brew_cask`. To check those, run the recipe on macOS without `--sandbox`. tsuku prints the Homebrew commands and doesn't run them:
 
 ```bash
-./tsuku install <recipe>
+./tsuku install --recipe recipes/<first-letter>/<recipe>.toml
 ```
 
 **Verification commands:**
@@ -960,6 +966,12 @@ The sandbox is always a Linux container, so it can't test `brew_install` or `bre
 
 # Verify installed dependencies
 ./tsuku verify-deps <recipe>
+```
+
+Both commands take only a recipe's name, so they can't check the file under `recipes/` in your checkout. To list the recipes that such a file depends on, use:
+
+```bash
+./tsuku info --deps-only --recipe recipes/<first-letter>/<recipe>.toml
 ```
 
 ## Troubleshooting
