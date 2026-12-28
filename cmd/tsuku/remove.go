@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -52,12 +53,14 @@ Examples:
 		mgr := install.New(cfg)
 
 		// A state that can't be read is unknown, not empty: another tool may
-		// need this one. --force doesn't help, since it overrides a dependency
-		// that was found.
+		// need this one. --force and tool@version stop here too. The flag
+		// overrides a dependency that was found, and every removal needs the
+		// state to know what belongs to the tool.
 		state, err := mgr.GetState().Load()
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "Failed to remove %s: %v\n", toolName, err)
-			fmt.Fprintf(os.Stderr, "Nothing was removed.\n")
+			fmt.Fprintf(os.Stderr, "Nothing was removed. Try again, and check %s if the error stays; --force doesn't get past it.\n",
+				filepath.Join(cfg.HomeDir, "state.json"))
 			exitWithCode(ExitGeneral)
 		}
 

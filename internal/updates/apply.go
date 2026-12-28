@@ -204,9 +204,9 @@ func MaybeAutoApply(cfg *config.Config, userCfg *userconfig.Config, projectCfg *
 			// store reconciliation handles notices; tool directories are
 			// a separate concern).
 			if stateErr != nil {
-				// Without the state from before the update, the rollback target
-				// is unknown, and any old version could be it. The next
-				// successful update of the tool reclaims again.
+				// The read before the update failed, so previousVersion is empty
+				// and wouldn't protect the rollback target. The next successful
+				// update of the tool reclaims again.
 				log.Default().Debug("auto-apply: no garbage collection, state was unreadable before the update",
 					"tool", entry.Tool, "error", stateErr)
 			} else if gcErr := GarbageCollectVersions(mgr, cfg.ToolsDir, entry.Tool, entry.LatestWithinPin, previousVersion, userCfg.UpdatesVersionRetention(), time.Now()); gcErr != nil {
