@@ -78,13 +78,13 @@ six commands.
   emptied or deleted is caught by the changed-docs validation, not by them.
 - `recipes-*` (validate-recipe-structure.yml and the Validate Recipes job in test.yml): nothing
   is installed, so a download URL or checksum change passes. Unlike CI, `recipes-libc-coverage`
-  fails on output jq cannot parse instead of passing, and `recipes-strict` resolves dependencies
-  against this checkout's recipes rather than the live registry, so a branch is checked against
+  fails on output jq cannot parse instead of passing. Both it and `recipes-strict` resolve
+  dependencies against this checkout's recipes, as CI does, so a branch is checked against
   itself. `recipes-go-tests` checks name collisions and the tree's shape, so a stub or gutted
   recipe passes it; it holds because `recipes-strict` does.
-- `plugins-no-hooks`, `plugins-exemplars` (validate-skill-content.yml): unlike CI, the exemplars
-  resolve against this checkout, and an empty exemplar list fails rather than passing over
-  nothing.
+- `plugins-no-hooks`, `plugins-exemplars` (validate-skill-content.yml): the exemplars resolve
+  against this checkout, as in CI. Unlike CI, an empty exemplar list fails rather than passing
+  over nothing.
 - `telemetry` (telemetry-ci.yml): `npm ci` needs the npm registry, so on a disconnected machine
   it is cannot-verify, not a passing change.
 - `website-pipeline-links` (website-ci.yml): unlike CI, fails when there are no pages, since the
