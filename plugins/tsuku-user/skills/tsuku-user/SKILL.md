@@ -114,8 +114,8 @@ the case where you want the stored plan, since it is what produced the originals
 recipe's verification command. If that fails and another version was active before,
 tsuku makes that one active again and removes the new one: `gh 2.0.0 failed its
 verification and was removed; 1.9.0 is active again: <reason>`. It keeps the new
-version if another tool uses it, or if it was installed before this run; then the
-message names the `tsuku remove` command for it. With nothing to go back to (a first install, or
+version if another tool uses it, and says so. It also keeps a version that was
+installed before this run, and names the `tsuku remove` command for it. With nothing to go back to (a first install, or
 `--reinstall` of the active version) the unverified version stays installed and
 active, and the message says how to remove it. If going back itself fails, tsuku
 removes nothing and says which version is active now. The exit code is 6. If the

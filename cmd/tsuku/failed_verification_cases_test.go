@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -141,8 +140,8 @@ func TestFailedVerification_NothingToGoBackTo(t *testing.T) {
 			if got := b.active(bgTool); got != "dev" {
 				t.Errorf("active version = %q, want dev", got)
 			}
-			if n := b.notice(bgTool); n == nil || n.Error == "" {
-				t.Errorf("stored notice = %+v, want the failure", n)
+			if n := b.notice(bgTool); n == nil || n.Error == "" || strings.Contains(n.Error, "rollback") {
+				t.Errorf("stored notice = %+v, want the failure and no hint to roll back", n)
 			}
 			got := runCommandOutcome(t, func() error {
 				noticesCmd.Run(noticesCmd, nil)
@@ -471,8 +470,12 @@ func TestFailedVerification_Messages(t *testing.T) {
 			"; 1.5.0 is active now (tsuku couldn't go back: switched)",
 		},
 		"the old folder is gone": {
-			install.StepBackResult{Active: "2.0.0"}, fmt.Errorf("stat: %w", os.ErrNotExist),
-			"; 2.0.0 is active now (tsuku couldn't go back: stat: file does not exist)",
+			install.StepBackResult{Active: "2.0.0"}, errors.New("no such folder"),
+			"; 2.0.0 is active now (tsuku couldn't go back: no such folder)",
+		},
+		"rollback can switch back": {
+			install.StepBackResult{Active: "2.0.0", CanRollBack: true}, errors.New("file in the way"),
+			"; 2.0.0 is active now, and 'tsuku rollback madeup' switches back (tsuku couldn't go back: file in the way)",
 		},
 		"another tool uses the version": {
 			install.StepBackResult{Active: "1.0.0", InUse: true}, nil,

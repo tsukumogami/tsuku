@@ -191,13 +191,14 @@ func TestStepBack_VersionInUseStays(t *testing.T) {
 
 // If going back fails, the new version stays whole and active.
 func TestStepBack_FailureRemovesNothing(t *testing.T) {
+	const canRollBack = "a file can't be put back"
 	for name, breakIt := range map[string]func(*stepBackCase){
 		"the old folder is gone": func(c *stepBackCase) {
 			if err := os.RemoveAll(c.cfg.ToolDir("tool", "1.0")); err != nil {
 				c.t.Fatal(err)
 			}
 		},
-		"a file can't be put back": func(c *stepBackCase) {
+		canRollBack: func(c *stepBackCase) {
 			path := filepath.Join(c.cfg.HomeDir, sharedFile)
 			if err := os.Remove(path); err != nil {
 				c.t.Fatal(err)
@@ -215,7 +216,7 @@ func TestStepBack_FailureRemovesNothing(t *testing.T) {
 			breakIt(c)
 
 			got, err := s.StepBack("2.0")
-			if err == nil || got != (StepBackResult{Active: "2.0"}) {
+			if err == nil || got != (StepBackResult{Active: "2.0", CanRollBack: name == canRollBack}) {
 				t.Fatalf("StepBack() = %+v, %v; want an error with 2.0 active", got, err)
 			}
 			for _, name := range []string{"tool", "extra"} {

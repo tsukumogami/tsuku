@@ -14,8 +14,9 @@ import (
 //   - Updated              -> UpdateOutcomeSuccess
 //   - RolledBack           -> UpdateOutcomeRollback (explicit rollback by user)
 //   - UpdateFailed         -> UpdateOutcomeFailure; AND UpdateOutcomeRollback when
-//     ActiveAfter == FromVersion && FromVersion != ""
-//     (automatic recovery succeeded)
+//     ActiveAfter == FromVersion && FromVersion != "" and
+//     FromVersion != AttemptedVersion (the update went back; a failed
+//     reinstall has nothing to go back to)
 //   - LibraryInstalled     -> LibraryInstallOutcomeSuccess
 //   - LibraryInstallFailed -> LibraryInstallOutcomeFailure
 //   - LibraryRemoved       -> LibraryRemoveOutcomeSuccess

@@ -915,10 +915,7 @@ func verifyInstalled(r *recipe.Recipe, toolName string, cfg *config.Config, mgr 
 	// Verbose: false — post-install; sub-step output is noise during install flow.
 	// The tsuku verify command passes Verbose: true to show full detail.
 	opts := ToolVerifyOptions{Verbose: false, SkipPATHChecks: true, SkipDependencyValidation: true}
-	if err := RunToolVerification(r, toolName, toolState, cfg, state, opts); err != nil {
-		return fmt.Errorf("installation verification failed: %w", err)
-	}
-	return nil
+	return RunToolVerification(r, toolName, toolState, cfg, state, opts)
 }
 
 // resolveRuntimeDeps uses the new dependency resolution to get runtime dependencies

@@ -82,6 +82,8 @@ In all cases, the check is non-blocking: the entry point stats the cache file, s
 
 **R9: Rollback.** `tsuku rollback <tool>` switches to the immediately preceding active version (one step back) without re-downloading if the version directory is still on disk. Rollback history is one level deep; further rollback requires `tsuku install tool@version`. Rollback doesn't change the `Requested` field, so auto-update may re-apply the update on the next cycle. This is intentional: rollback is a temporary fix for a broken release, not a permanent pin change.
 
+> **Changed since:** the version rolled back from stays installed, and auto-update doesn't switch to an installed version. So it doesn't apply the same update again, only a newer one that fits the pin. The message of `tsuku rollback` says so.
+
 **R10: Automatic rollback on failure.** If an auto-update fails at any point (download, extraction, verification, symlink creation), the previous version remains active. No user intervention is needed. The failure is reported via the notification system.
 
 **R11: Deferred failure reporting.** Failed auto-updates write a notice to `$TSUKU_HOME/notices/`. The notice is displayed on the next tsuku command invocation (stderr, once). Failures with fewer than 3 consecutive occurrences for the same tool are considered transient and suppressed. At 3+ consecutive failures, or on immediately actionable errors (checksum mismatch, disk full, recipe incompatibility), a notice is produced.

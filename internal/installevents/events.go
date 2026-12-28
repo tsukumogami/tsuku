@@ -243,9 +243,10 @@ func (e LibraryInstalled) GetSource() Source { return e.Source }
 // version if any, "" if the library was fully removed. The shape
 // mirrors Removed for tools so subscriber-side handling stays uniform.
 //
-// No production code path mutates State.Libs for a remove today; the
+// Nothing publishes it yet. A library that fails its verification is
+// removed again, but that is reported as LibraryInstallFailed. The
 // event type is defined now so subscribers and renderers compose
-// unchanged when a future library-remove flow lands. See
+// unchanged when a library-remove command lands. See
 // internal/install/library.go for the deferral note.
 type LibraryRemoved struct {
 	Library     string

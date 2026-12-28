@@ -724,7 +724,7 @@ func (s *Subscriber) Handle(event installevents.Event) {
         s.client.SendInstallOutcome(NewInstallOutcomeFailureEvent(e.Tool, e.AttemptedVersion, ClassifyError(e.Err), trigger))
     case installevents.UpdateFailed:
         s.client.SendUpdateOutcome(NewUpdateOutcomeFailureEvent(e.Tool, e.AttemptedVersion, ClassifyError(e.Err), trigger))
-        if e.ActiveAfter == e.FromVersion && e.FromVersion != "" {
+        if e.ActiveAfter == e.FromVersion && e.FromVersion != "" && e.FromVersion != e.AttemptedVersion {
             // Automatic recovery succeeded — emit the rollback event too.
             s.client.SendUpdateOutcome(NewUpdateOutcomeRollbackEvent(e.Tool, e.FromVersion, e.AttemptedVersion, trigger))
         }
@@ -1047,7 +1047,8 @@ land because neither has runtime effect until subscribed to a live bus.
   package.
 - Tests assert the rollback-detection logic for `UpdateFailed`
   (`ActiveAfter == FromVersion && FromVersion != ""` → emits both
-  failure and rollback events).
+  failure and rollback events, except for a failed reinstall, where
+  `FromVersion == AttemptedVersion`).
 
 Deliverables:
 - `internal/installevents/events.go` (touched again to add `GetSource`)

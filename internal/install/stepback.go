@@ -36,6 +36,10 @@ type StepBackResult struct {
 	Active  string // the version that is active now
 	Removed bool   // whether the failed version was removed
 	InUse   bool   // it wasn't, because another tool seems to use it
+
+	// CanRollBack is set when going back failed, the failed version is still
+	// active and `tsuku rollback` can switch to the version from before.
+	CanRollBack bool
 }
 
 var errOtherVersionActive = errors.New("another command changed the active version in the meantime")
@@ -132,7 +136,7 @@ func (s *ToolSnapshot) StepBack(version string) (StepBackResult, error) {
 		return stays, fmt.Errorf("invalid version: %w", err)
 	}
 	if s.err != nil {
-		return stays, s.err
+		return s.couldNotGoBack(old, version), s.err
 	}
 
 	state, err := s.m.state.Load()
@@ -148,12 +152,7 @@ func (s *ToolSnapshot) StepBack(version string) (StepBackResult, error) {
 	}
 
 	if err := s.goBack(old, version, now); err != nil {
-		if errors.Is(err, errOtherVersionActive) {
-			if state, loadErr := s.m.state.Load(); loadErr == nil {
-				return StepBackResult{Active: activeVersionOf(state.Installed[s.name])}, err
-			}
-		}
-		return stays, err
+		return s.couldNotGoBack(old, version), err
 	}
 	failed := now.Versions[version]
 	shells := make(map[string]bool)
@@ -182,6 +181,23 @@ func (s *ToolSnapshot) StepBack(version string) (StepBackResult, error) {
 	}
 	result.Removed = true
 	return result, nil
+}
+
+// couldNotGoBack says how things stand after going back from version to old
+// failed.
+func (s *ToolSnapshot) couldNotGoBack(old, version string) StepBackResult {
+	state, err := s.m.state.Load()
+	if err != nil {
+		return StepBackResult{Active: version}
+	}
+	now := state.Installed[s.name]
+	result := StepBackResult{Active: activeVersionOf(now)}
+	// What `tsuku rollback` asks for before it switches.
+	if _, recorded := now.Versions[old]; recorded && result.Active == version && now.PreviousVersion == old {
+		_, err := os.Stat(s.m.config.ToolDir(s.name, old))
+		result.CanRollBack = err == nil
+	}
+	return result
 }
 
 // goBack puts links, files and state back. If one of them fails, the links and
@@ -342,7 +358,8 @@ func (s *ToolSnapshot) remove(version string, failed VersionState) error {
 
 	retained := s.m.recordedPaths()
 	for _, ca := range failed.CleanupActions {
-		if !retained[ca.Path] {
+		// Without the state, any of them may belong to another version.
+		if retained != nil && !retained[ca.Path] {
 			s.m.executeSingleCleanup(ca)
 		}
 	}
