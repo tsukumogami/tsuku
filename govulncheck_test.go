@@ -389,6 +389,8 @@ func TestVulnScanDecision(t *testing.T) {
 			want: []string{"didn't complete a scan", `"module" level`}},
 		{name: "end while fetching", stdout: vulnConfig + vulnFetching, stderr: "fetching vulnerabilities: made up\n",
 			want: []string{"didn't complete a scan", "fetching vulnerabilities: made up"}},
+		{name: "end after the entries, before the check", stdout: vulnConfig + vulnFetching + vulnEntry,
+			want: []string{"didn't complete a scan", "ended before it checked the code"}},
 		{name: "empty vulnerability data", stdout: vulnConfig + vulnFetching + vulnChecking,
 			want: []string{"didn't complete a scan", "data was empty"}},
 		{name: "finding without a trace", stdout: vulnClean + `{"finding":{"osv":"GO-0000-0001"}}`,
