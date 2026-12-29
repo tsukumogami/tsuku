@@ -12,7 +12,27 @@ action = "npm_install"
 package = "@anthropic-ai/claude-code"
 executables = ["claude"]
 
+# npm runs here without install scripts. The package's own script would put the
+# program for this platform in place of a stub that only prints an error, so link
+# the program, which npm has already downloaded as an optional dependency.
+[[steps]]
+action = "run_command"
+description = "Link claude to the program for this platform"
+working_dir = "{install_dir}"
+command = """
+case "$(uname -m)" in
+  x86_64) platform=linux-x64 ;;
+  aarch64|arm64) platform=linux-arm64 ;;
+  *) echo "Claude Code has no program for $(uname -m)" >&2; exit 1 ;;
+esac
+program="node_modules/@anthropic-ai/claude-code-$platform/claude"
+if [ ! -f "$program" ] || [ ! -x "$program" ]; then
+  echo "@anthropic-ai/claude-code {version} came without a program for $platform" >&2
+  exit 1
+fi
+ln -sf "../$program" bin/claude
+"""
+
 [verify]
 command = "claude --version"
-mode = "output"
-reason = "claude --version output is not a parseable semver string"
+pattern = "{version} (Claude Code)"
