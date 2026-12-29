@@ -112,8 +112,8 @@ func (f libraryFinder) recordedLibrary(library string, state *install.State) (na
 }
 
 // inMacOS reports whether the run path leads to one of macOS's own libraries for
-// dep. They live in the dyld shared cache, so none of them is on disk, and only
-// known names count.
+// dep. They live in the dyld shared cache, so none of them is on disk. Only known
+// library names count, and everything in the system's framework folders.
 func (f libraryFinder) inMacOS(dep string) bool {
 	for _, candidate := range f.candidates(dep) {
 		if filepath.Dir(candidate) == systemSwiftDir && strings.HasPrefix(filepath.Base(candidate), "libswift") {
