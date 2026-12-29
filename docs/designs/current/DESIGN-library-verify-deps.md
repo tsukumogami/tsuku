@@ -149,7 +149,7 @@ tsuku verify <target>
 ### Static Binary Handling
 
 Static binaries (common in Go/Rust) are detected and handled specially:
-- Check PT_INTERP segment - if absent, binary is statically linked
+- Check PT_INTERP segment - if absent, an executable is statically linked (a shared library has none either)
 - Steps 4-5 have nothing to validate (no dependencies)
 - Result: "<file>: statically linked" - PASS
 
@@ -317,7 +317,7 @@ For each DT_NEEDED entry:
    → NO  → UNKNOWN → FAIL
 ```
 
-**The tool's own folder:** The run path is followed in order, as the dynamic linker does, and the first usable file decides. It counts only below `$TSUKU_HOME/tools/<name>-<version>` of the tool being checked. What such a library needs itself isn't checked.
+**The tool's own folder:** The run path is followed in order, as the dynamic linker does, and the first file for this architecture decides. It counts only below `$TSUKU_HOME/tools/<name>-<version>` of the tool being checked. What such a library needs itself isn't checked.
 
 **macOS executables:** A name that begins with a path variable such as `@rpath` has to be found: in the tool's own folder, in the folder of a recorded library, or among macOS's own libraries, which aren't on disk.
 
@@ -339,7 +339,7 @@ For each DT_NEEDED entry:
 │                                                                 │
 │  ┌─────────────────┐    ┌─────────────────┐    ┌─────────────┐ │
 │  │ CheckABI()      │    │ ClassifyDep()   │    │ Recurse()   │ │
-│  │ (PT_INTERP)     │    │ (3 categories)  │    │ (cycle-safe)│ │
+│  │ (PT_INTERP)     │    │ (own lib first) │    │ (cycle-safe)│ │
 │  └─────────────────┘    └─────────────────┘    └─────────────┘ │
 │           │                      │                      │       │
 │           ▼                      ▼                      ▼       │
