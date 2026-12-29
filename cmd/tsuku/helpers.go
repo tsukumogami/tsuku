@@ -250,6 +250,7 @@ func generateInstallPlan(
 		Downloader:         downloader,
 		DownloadCache:      downloadCache,
 		RecipeLoader:       loader, // Enables self-contained plans with dependencies
+		IncludeRuntimeDeps: true,   // The sandbox installs from the plan alone
 		AutoAcceptEvalDeps: true,   // Auto-install eval-time deps (non-interactive)
 		OnEvalDepsNeeded: func(deps []string, autoAccept bool) error {
 			return installEvalDeps(deps, autoAccept)

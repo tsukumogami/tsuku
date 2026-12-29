@@ -86,6 +86,12 @@ type InstallationPlan struct {
 	// from the recipe name (e.g., azure-cli installs `az`, httpie installs
 	// `http`) get a wrapper pointing at a non-existent path.
 	Binaries []string `json:"binaries,omitempty"`
+
+	// RuntimeDependencies names the tool's runtime dependencies, whose own
+	// plans are then among Dependencies. The homebrew steps read it to link
+	// the tool to their libraries. Set only when the plan was made with
+	// PlanConfig.IncludeRuntimeDeps.
+	RuntimeDependencies []string `json:"runtime_dependencies,omitempty"`
 }
 
 // DependencyPlan represents a nested installation plan for a dependency.
@@ -104,6 +110,8 @@ type DependencyPlan struct {
 	Verify *PlanVerify `json:"verify,omitempty"`
 	// Recipe type
 	RecipeType string `json:"recipe_type,omitempty"`
+	// Runtime dependencies; see InstallationPlan.RuntimeDependencies
+	RuntimeDependencies []string `json:"runtime_dependencies,omitempty"`
 }
 
 // PlanVerify captures verification information from the recipe.

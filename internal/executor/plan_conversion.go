@@ -39,6 +39,8 @@ func ToStoragePlan(plan *InstallationPlan) *install.Plan {
 		Verify:        verifyToStorage(plan.Verify),
 		RecipeType:    plan.RecipeType,
 		Binaries:      plan.Binaries,
+
+		RuntimeDependencies: plan.RuntimeDependencies,
 	}
 }
 
@@ -73,6 +75,8 @@ func FromStoragePlan(plan *install.Plan) *InstallationPlan {
 		Verify:        verifyFromStorage(plan.Verify),
 		RecipeType:    plan.RecipeType,
 		Binaries:      plan.Binaries,
+
+		RuntimeDependencies: plan.RuntimeDependencies,
 	}
 }
 
@@ -131,6 +135,8 @@ func depsToStorage(deps []DependencyPlan) []install.PlanDependency {
 			Steps:        stepsToStorage(d.Steps),
 			Verify:       verifyToStorage(d.Verify),
 			RecipeType:   d.RecipeType,
+
+			RuntimeDependencies: d.RuntimeDependencies,
 		}
 	}
 	return out
@@ -149,6 +155,8 @@ func depsFromStorage(deps []install.PlanDependency) []DependencyPlan {
 			Steps:        stepsFromStorage(d.Steps),
 			Verify:       verifyFromStorage(d.Verify),
 			RecipeType:   d.RecipeType,
+
+			RuntimeDependencies: d.RuntimeDependencies,
 		}
 	}
 	return out

@@ -530,12 +530,16 @@ func (e *Executor) ExecutePlan(ctx context.Context, plan *InstallationPlan) erro
 	}
 
 	// Always carry the recipe's metadata-level runtime_dependencies into
-	// the execution context. The plan JSON does not encode this list, so
+	// the execution context. Most plans don't encode this list, so
 	// the resolver-driven path (e.resolvedDeps) and the plan-fallback path
 	// both need to layer it back on from the recipe before downstream
-	// consumers (wrapper PATH, RPATH chain) read it.
+	// consumers (wrapper PATH, RPATH chain) read it. An install from a plan
+	// file has no recipe, only a stand-in, and takes the plan's list.
 	if recipeForContext != nil && len(recipeForContext.Metadata.RuntimeDependencies) > 0 && len(resolvedDeps.RuntimeDependencies) == 0 {
 		resolvedDeps.RuntimeDependencies = append([]string{}, recipeForContext.Metadata.RuntimeDependencies...)
+	}
+	if len(resolvedDeps.RuntimeDependencies) == 0 {
+		resolvedDeps.RuntimeDependencies = plan.RuntimeDependencies
 	}
 
 	// Create execution context from plan
@@ -875,6 +879,7 @@ func (e *Executor) installSingleDependency(ctx context.Context, dep *DependencyP
 	// This uses actual resolved versions (e.g., "3.6.0") rather than
 	// constraints from recipe parsing (e.g., "latest")
 	depResolvedDeps := buildResolvedDepsFromPlan(dep.Dependencies)
+	depResolvedDeps.RuntimeDependencies = dep.RuntimeDependencies
 
 	// Create execution context for this dependency.
 	//
