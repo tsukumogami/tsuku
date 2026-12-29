@@ -272,8 +272,9 @@ func (r *Resolver) resolveFromTags(ctx context.Context, owner, repoName string) 
 	var latestTag string
 	var latestVersion string
 
-	// The highest preview tag, used only when the repository has no other. A
-	// preview can be tagged ahead of its release without having a download.
+	// The highest preview tag, used only when the tags read hold no other
+	// version. A preview can be tagged ahead of its release without having a
+	// download.
 	var previewTag string
 	var previewVersion string
 
