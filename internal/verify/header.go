@@ -29,7 +29,13 @@ const magicSize = 4
 // ValidateHeader validates that the file at path is a valid shared library
 // for the current platform. It returns header information on success or
 // a categorized error on failure.
-func ValidateHeader(path string) (info *HeaderInfo, err error) {
+func ValidateHeader(path string) (*HeaderInfo, error) {
+	return readHeader(path, false)
+}
+
+// readHeader does the work of ValidateHeader. With programs set, it accepts a
+// program as well as a shared library.
+func readHeader(path string, programs bool) (*HeaderInfo, error) {
 	// Read magic bytes for format detection
 	magic, err := readMagic(path)
 	if err != nil {
@@ -52,11 +58,11 @@ func ValidateHeader(path string) (info *HeaderInfo, err error) {
 	format := detectFormat(magic)
 	switch format {
 	case "elf":
-		return validateELFPath(path)
+		return validateELFPath(path, programs)
 	case "macho":
-		return validateMachOPath(path)
+		return validateMachOPath(path, programs)
 	case "fat":
-		return validateFatPath(path)
+		return validateFatPath(path, programs)
 	case "ar":
 		return nil, &ValidationError{
 			Category: ErrNotSharedLib,
@@ -110,7 +116,7 @@ func detectFormat(magic []byte) string {
 }
 
 // validateELFPath validates an ELF file as a shared object.
-func validateELFPath(path string) (info *HeaderInfo, err error) {
+func validateELFPath(path string, programs bool) (info *HeaderInfo, err error) {
 	// Panic recovery for robustness against malicious input
 	defer func() {
 		if r := recover(); r != nil {
@@ -128,11 +134,16 @@ func validateELFPath(path string) (info *HeaderInfo, err error) {
 	}
 	defer func() { _ = file.Close() }()
 
-	return validateELF(path, file)
+	return readELF(path, file, programs)
 }
 
-// validateELF validates the ELF file that r reads.
+// validateELF validates the shared object that r reads.
 func validateELF(path string, r io.ReaderAt) (*HeaderInfo, error) {
+	return readELF(path, r, false)
+}
+
+// readELF reads the header of the ELF file that r reads.
+func readELF(path string, r io.ReaderAt, programs bool) (*HeaderInfo, error) {
 	// The dependencies are read after parse returns, so keep a reader of our own.
 	reader := &lastReadReader{r: r}
 	f, err := parse(reader, elf.NewFile)
@@ -140,8 +151,9 @@ func validateELF(path string, r io.ReaderAt) (*HeaderInfo, error) {
 		return nil, categorizeELFError(path, err)
 	}
 
-	// Check file type - must be shared object (ET_DYN)
-	if f.Type != elf.ET_DYN {
+	// Check file type - must be shared object (ET_DYN), which a
+	// position-independent program is too
+	if f.Type != elf.ET_DYN && (!programs || f.Type != elf.ET_EXEC) {
 		return nil, &ValidationError{
 			Category: ErrNotSharedLib,
 			Path:     path,
@@ -171,7 +183,7 @@ func validateELF(path string, r io.ReaderAt) (*HeaderInfo, error) {
 
 	return &HeaderInfo{
 		Format:       "ELF",
-		Type:         "shared object",
+		Type:         elfTypeName(f.Type),
 		Architecture: mapELFMachine(f.Machine),
 		Dependencies: deps,
 		SymbolCount:  symbolCount,
@@ -197,7 +209,7 @@ func elfDependencies(f *elf.File) ([]string, error) {
 }
 
 // validateMachOPath validates a Mach-O file as a dynamic library.
-func validateMachOPath(path string) (info *HeaderInfo, err error) {
+func validateMachOPath(path string, programs bool) (info *HeaderInfo, err error) {
 	// Panic recovery for robustness against malicious input
 	defer func() {
 		if r := recover(); r != nil {
@@ -221,7 +233,7 @@ func validateMachOPath(path string) (info *HeaderInfo, err error) {
 	}
 
 	// Check file type - must be dylib or bundle
-	if f.Type != macho.TypeDylib && f.Type != macho.TypeBundle {
+	if !acceptsMachOType(f.Type, programs) {
 		return nil, &ValidationError{
 			Category: ErrNotSharedLib,
 			Path:     path,
@@ -258,8 +270,12 @@ func validateMachOPath(path string) (info *HeaderInfo, err error) {
 	}, nil
 }
 
+func acceptsMachOType(t macho.Type, programs bool) bool {
+	return t == macho.TypeDylib || t == macho.TypeBundle || programs && t == macho.TypeExec
+}
+
 // validateFatPath validates a fat/universal binary and extracts the appropriate architecture.
-func validateFatPath(path string) (info *HeaderInfo, err error) {
+func validateFatPath(path string, programs bool) (info *HeaderInfo, err error) {
 	// Panic recovery for robustness against malicious input
 	defer func() {
 		if r := recover(); r != nil {
@@ -287,7 +303,7 @@ func validateFatPath(path string) (info *HeaderInfo, err error) {
 	// Find matching architecture
 	for _, arch := range ff.Arches {
 		if arch.Cpu == targetCpu {
-			info, err := validateMachOFile(path, arch.File)
+			info, err := validateMachOFile(path, arch.File, programs)
 			if err != nil {
 				return nil, err
 			}
@@ -311,9 +327,9 @@ func validateFatPath(path string) (info *HeaderInfo, err error) {
 }
 
 // validateMachOFile validates a Mach-O file struct (used for fat binary slices).
-func validateMachOFile(path string, f *macho.File) (*HeaderInfo, error) {
+func validateMachOFile(path string, f *macho.File, programs bool) (*HeaderInfo, error) {
 	// Check file type - must be dylib or bundle
-	if f.Type != macho.TypeDylib && f.Type != macho.TypeBundle {
+	if !acceptsMachOType(f.Type, programs) {
 		return nil, &ValidationError{
 			Category: ErrNotSharedLib,
 			Path:     path,

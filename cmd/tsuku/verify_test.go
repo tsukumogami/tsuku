@@ -413,7 +413,7 @@ func TestFindLibraryFiles_BrokenSymlink(t *testing.T) {
 }
 
 func TestCheckDependencyResults_Empty(t *testing.T) {
-	// Empty results should pass (statically linked)
+	// Empty results should pass (no library to check)
 	result := checkDependencyResults(nil, false)
 	if !result {
 		t.Error("expected empty results to pass")

@@ -1,6 +1,7 @@
 package verify
 
 import (
+	"debug/macho"
 	"errors"
 	"fmt"
 	"os"
@@ -84,15 +85,14 @@ func ValidateDependencies(
 		return nil, err
 	}
 
-	// Extract dependencies via header validation, which only accepts shared
-	// libraries. On Linux, position-independent executables count as such.
-	headerInfo, err := extractDependencies(binaryPath)
+	// Extract dependencies via header validation
+	headerInfo, err := readHeader(binaryPath, true)
 	var verr *ValidationError
 	if errors.As(err, &verr) {
 		switch verr.Category {
 		case ErrInvalidFormat, ErrNotSharedLib, ErrWrongArch:
-			// A script, any other executable or a file for another
-			// architecture: nothing to validate.
+			// A script, an object file or a file for another architecture:
+			// nothing to validate.
 			return []DepResult{}, nil
 		}
 	}
@@ -114,9 +114,27 @@ func ValidateDependencies(
 	// Compute allowed prefix for path validation
 	allowedPrefix := filepath.Join(tsukuHome, "tools")
 
+	finder := libraryFinder{file: resolvedPath, rpaths: rpaths, tsukuHome: tsukuHome}
+	machOProgram := headerInfo.Format == "Mach-O" && headerInfo.Type == machoTypeName(macho.TypeExec)
+
 	// Process each dependency
 	var results []DepResult
 	for _, dep := range headerInfo.Dependencies {
+		// A library that the tool ships itself is neither recorded nor part of
+		// the system, so look for it first.
+		if library := finder.find(dep); library != "" && finder.isOwn(library) {
+			results = append(results, DepResult{
+				Soname:       dep,
+				Category:     DepOwnLibrary,
+				Status:       ValidationPass,
+				ResolvedPath: library,
+			})
+			continue
+		}
+		if machOProgram && IsPathVariable(dep) {
+			results = append(results, finder.validateMachOReference(dep, state))
+			continue
+		}
 		result := validateSingleDependency(
 			dep, binaryPath, rpaths, allowedPrefix,
 			state, index, loader, actionLookup,
@@ -127,14 +145,6 @@ func ValidateDependencies(
 	}
 
 	return results, nil
-}
-
-// extractDependencies extracts the dependency list from a binary.
-func extractDependencies(binaryPath string) (*HeaderInfo, error) {
-	// For now, use ValidateHeader which already extracts dependencies
-	// In the future, we might want a separate function that doesn't require
-	// the file to be a shared library
-	return ValidateHeader(binaryPath)
 }
 
 // validateSingleDependency validates a single dependency and optionally recurses.

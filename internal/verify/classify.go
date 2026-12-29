@@ -19,6 +19,10 @@ const (
 	// DepUnknown indicates an unclassified dependency.
 	// Pre-GA, this causes verification failure to surface corner cases.
 	DepUnknown
+
+	// DepOwnLibrary indicates a library that the tool ships in its own folder and
+	// that the program finds there by its own run path.
+	DepOwnLibrary
 )
 
 // String returns a human-readable name for the category.
@@ -32,6 +36,8 @@ func (c DepCategory) String() string {
 		return "EXTERNALLY_MANAGED"
 	case DepUnknown:
 		return "UNKNOWN"
+	case DepOwnLibrary:
+		return "OWN_LIBRARY"
 	default:
 		return "INVALID"
 	}

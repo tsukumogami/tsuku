@@ -36,73 +36,21 @@ func init() {
 	verifyCmd.Flags().BoolVar(&verifySkipDlopenFlag, "skip-dlopen", false, "Skip dlopen load testing for libraries")
 }
 
-// displayDependencyResults formats and prints dependency validation results.
-// Returns true if all dependencies passed, false if any failed.
-func displayDependencyResults(results []verify.DepResult) bool {
-	if len(results) == 0 {
-		printInfo("    No dynamic dependencies (statically linked)\n")
-		return true
-	}
-
-	allPassed := true
-	for _, r := range results {
-		var status string
-		switch r.Category {
-		case verify.DepTsukuManaged:
-			if r.Status == verify.ValidationPass {
-				status = fmt.Sprintf("OK (tsuku:%s@%s)", r.Recipe, r.Version)
-			} else {
-				status = fmt.Sprintf("FAIL (tsuku:%s@%s) - %s", r.Recipe, r.Version, r.Error)
-				allPassed = false
-			}
-		case verify.DepExternallyManaged:
-			if r.Status == verify.ValidationPass {
-				status = fmt.Sprintf("OK (tsuku:%s@%s, external)", r.Recipe, r.Version)
-			} else {
-				status = fmt.Sprintf("FAIL (tsuku:%s@%s, external) - %s", r.Recipe, r.Version, r.Error)
-				allPassed = false
-			}
-		case verify.DepPureSystem:
-			if r.Status == verify.ValidationPass {
-				status = "OK (system)"
-			} else {
-				status = fmt.Sprintf("FAIL (system) - %s", r.Error)
-				allPassed = false
-			}
-		default:
-			status = fmt.Sprintf("UNKNOWN - %s", r.Error)
-			allPassed = false
+// validateBinaryDependencies validates the dependencies of each file. If verbose
+// is set, it says for a file without any why there are none.
+func validateBinaryDependencies(files []string, state *install.State, cfg *config.Config, verbose bool) ([]verify.DepResult, error) {
+	var all []verify.DepResult
+	for _, file := range files {
+		results, err := verify.ValidateDependenciesSimple(file, state, cfg.HomeDir)
+		if err != nil {
+			return nil, fmt.Errorf("dependency validation failed for %s: %w", filepath.Base(file), err)
 		}
-		printInfof("    %s: %s\n", r.Soname, status)
-
-		// Display transitive dependencies (indented further)
-		for _, t := range r.Transitive {
-			var tStatus string
-			switch t.Category {
-			case verify.DepTsukuManaged:
-				if t.Status == verify.ValidationPass {
-					tStatus = fmt.Sprintf("OK (tsuku:%s@%s)", t.Recipe, t.Version)
-				} else {
-					tStatus = fmt.Sprintf("FAIL - %s", t.Error)
-					allPassed = false
-				}
-			case verify.DepPureSystem:
-				if t.Status == verify.ValidationPass {
-					tStatus = "OK (system)"
-				} else {
-					tStatus = fmt.Sprintf("FAIL - %s", t.Error)
-					allPassed = false
-				}
-			default:
-				tStatus = fmt.Sprintf("UNKNOWN - %s", t.Error)
-				allPassed = false
-			}
-			printInfof("      -> %s: %s\n", t.Soname, tStatus)
+		if len(results) == 0 && verbose {
+			printInfof("    %s: %s\n", filepath.Base(file), verify.DescribeNoDependencies(file))
 		}
+		all = append(all, results...)
 	}
-
-	printInfof("  Tier 2: %d dependencies validated\n", len(results))
-	return allPassed
+	return all, nil
 }
 
 // findToolBinaries returns absolute paths to binary files for a tool.
@@ -360,13 +308,9 @@ func runHiddenToolVerification(r *recipe.Recipe, toolName, version, installDir s
 			}
 		}
 
-		var allResults []verify.DepResult
-		for _, binPath := range binaries {
-			results, err := verify.ValidateDependenciesSimple(binPath, state, cfg.HomeDir)
-			if err != nil {
-				return fmt.Errorf("dependency validation failed for %s: %w", filepath.Base(binPath), err)
-			}
-			allResults = append(allResults, results...)
+		allResults, err := validateBinaryDependencies(binaries, state, cfg, opts.Verbose)
+		if err != nil {
+			return err
 		}
 
 		if !checkDependencyResults(allResults, opts.Verbose) {
@@ -503,17 +447,12 @@ func runVisibleToolVerification(r *recipe.Recipe, toolName string, toolState *in
 				printInfo("\n    No binaries found to validate\n")
 			}
 		} else {
-			var allResults []verify.DepResult
-			for _, binPath := range binaries {
-				results, err := verify.ValidateDependenciesSimple(binPath, state, cfg.HomeDir)
-				if err != nil {
-					return fmt.Errorf("dependency validation failed for %s: %w", filepath.Base(binPath), err)
-				}
-				allResults = append(allResults, results...)
-			}
-
 			if opts.Verbose {
 				printInfo("\n")
+			}
+			allResults, err := validateBinaryDependencies(binaries, state, cfg, opts.Verbose)
+			if err != nil {
+				return err
 			}
 			if !checkDependencyResults(allResults, opts.Verbose) {
 				return fmt.Errorf("dependency validation failed")
@@ -568,9 +507,6 @@ func verifyBinaryIntegrityInternal(toolDir string, versionState *install.Version
 // checkDependencyResults checks dependency validation results and returns true if all passed.
 func checkDependencyResults(results []verify.DepResult, verbose bool) bool {
 	if len(results) == 0 {
-		if verbose {
-			printInfo("    No dynamic dependencies (statically linked)\n")
-		}
 		return true
 	}
 
@@ -599,6 +535,8 @@ func checkDependencyResults(results []verify.DepResult, verbose bool) bool {
 				status = fmt.Sprintf("FAIL (system) - %s", r.Error)
 				allPassed = false
 			}
+		case verify.DepOwnLibrary:
+			status = "OK (shipped with the tool)"
 		default:
 			status = fmt.Sprintf("UNKNOWN - %s", r.Error)
 			allPassed = false
@@ -870,16 +808,12 @@ func runTier2Validation(libFiles []string, state *install.State, cfg *config.Con
 		return nil
 	}
 
-	var allResults []verify.DepResult
-	for _, libFile := range libFiles {
-		results, err := verify.ValidateDependenciesSimple(libFile, state, cfg.HomeDir)
-		if err != nil {
-			return fmt.Errorf("dependency validation failed for %s: %w", filepath.Base(libFile), err)
-		}
-		allResults = append(allResults, results...)
+	allResults, err := validateBinaryDependencies(libFiles, state, cfg, true)
+	if err != nil {
+		return err
 	}
 
-	if !displayDependencyResults(allResults) {
+	if !checkDependencyResults(allResults, true) {
 		return fmt.Errorf("dependency validation failed: one or more dependencies could not be verified")
 	}
 

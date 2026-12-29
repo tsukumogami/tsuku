@@ -1591,7 +1591,8 @@ func TestIsExternallyManaged_NonExternalRecipe(t *testing.T) {
 	}
 }
 
-// Files that aren't shared libraries for this system have nothing to validate.
+// Files that are neither programs nor shared libraries for this system have
+// nothing to validate.
 // A file that can't be read, or is damaged, isn't one of them.
 func TestValidateDependencies_HeaderRefused(t *testing.T) {
 	skipUnlessELF64(t)
@@ -1606,7 +1607,7 @@ func TestValidateDependencies_HeaderRefused(t *testing.T) {
 		wantErr bool
 	}{
 		{"script", []byte("#!/bin/sh\n"), false},
-		{"executable", with(16, byte(elf.ET_EXEC)), false},
+		{"object file", with(16, byte(elf.ET_REL)), false},
 		{"other architecture", with(18, byte(elf.EM_386)), false},
 		{"empty file", nil, true},
 		{"cut-off library", newTestLibrary().bytes()[:100], true},
