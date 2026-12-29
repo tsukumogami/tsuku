@@ -673,7 +673,7 @@ The plans of registry recipes aren't in the repository. They're stored outside i
 
 - It passes when the plan changes but the downloads stay the same. The job's summary shows the whole difference.
 - It passes when your change doesn't alter the plan and the stored one was out of date before. The summary says so and names the addresses that had changed.
-- Adding a platform doesn't fail it. The summary lists what the new platform downloads.
+- It passes when your change adds a platform and the recipe gives a plan for it. The summary lists what the new platform downloads.
 - It fails when your change alters what is downloaded: an address, a checksum, a lock file, the name of a package, or a new dependency.
 - It fails when your change drops a platform that has a stored plan.
 - It fails when a download has the same address as in the stored plan but another checksum, even if your change isn't the reason. Somebody may have replaced the file, so find out why before anything else.

@@ -28,25 +28,28 @@ cmd=$1
 while [ $# -gt 0 ]; do
   [ "$1" = --recipe ] && recipe=$2
   [ "$1" = --os ] && os=$2
+  [ "$1" = --version ] && version=$2
   shift
 done
 case "$cmd" in
   info) jq -e '{supported_platforms: .platforms | values}' "$recipe" ;;
   eval)
     # What this tsuku writes into every plan now, whatever the recipe
-    jq -e --arg os "$os" 'select(.without != $os) | .plan | values | . + {generated_at: "now", patchelf: "new address"}' "$recipe" ;;
+    jq -e --arg os "$os" --arg v "${version:-}" 'select(.without != $os and .without != $os + " " + $v) | .plan | values | . + {generated_at: "now", patchelf: "new address"}' "$recipe" ;;
 esac
 STUB
 chmod +x "$T/tsuku"
 
 LINUX='[{"os":"linux","arch":"amd64"}]'
 BOTH='[{"os":"linux","arch":"amd64"},{"os":"darwin","arch":"arm64"}]'
+FAMILIES='[{"os":"linux","arch":"amd64","linux_family":"debian"},{"os":"linux","arch":"amd64","linux_family":"suse"}]'
 STEP='{"action":"download_file","url":"https://a/1","checksum":"aa","params":{"dest":"x"}}'
 COPY='{"action":"install_binaries","params":{"binaries":["foo"]}}'
 
 plan() { local IFS=,; echo "{\"tool\":\"foo\",\"steps\":[$*]}"; }
 
 # run <base recipe> <changed recipe> <stored plan> [<platform of the stored plan>...]
+# A platform may have a version in front, as in v2.0.0-linux-amd64.
 # Leaves the output in $out, the summary in $summary, the code in $rc.
 EXCLUDED='{"exclusions":[]}'
 run() {
@@ -55,7 +58,10 @@ run() {
   [ $# -gt 0 ] || set -- linux-amd64
   rm -rf "$T/testdata/golden/plans" "$T/summary"
   mkdir -p "$T/testdata/golden/plans/f/foo"
-  for platform in "$@"; do echo "$stored" > "$T/testdata/golden/plans/f/foo/v1.0.0-$platform.json"; done
+  for platform in "$@"; do
+    [[ "$platform" == v[0-9]* ]] || platform="v1.0.0-$platform"
+    echo "$stored" > "$T/testdata/golden/plans/f/foo/$platform.json"
+  done
   echo "$EXCLUDED" > "$T/testdata/golden/code-validation-exclusions.json"
   echo "$base" > "$T/base.toml"
   echo "$changed" > "$T/recipes/f/foo.toml"
@@ -111,13 +117,52 @@ check "the same plan from both recipes and another stored one passes" 0 "Nothing
 NEW=$(plan "${STEP/a\/1/a/2}" "$COPY")
 run "$(recipe "$LINUX" "$NEW")" "$(recipe "$LINUX" "$NEW")" "$P"
 check "an address that had changed before is named first" 0 "Nothing stops the change" \
-  "one"$'\n\n'"- an address had changed before this pull request: old \`https://a/1\`, new \`https://a/2\`" \
+  "one"$'\n\n'"- an address had changed before this pull request (\`foo\`): old \`https://a/1\`, new \`https://a/2\`" \
   "this change doesn't alter the plan"
 
 NEW=$(plan "$STEP" "${STEP/a\/1/b/1}" "$COPY")
 run "$(recipe "$LINUX" "$NEW")" "$(recipe "$LINUX" "$NEW")" "$P"
 check "an address that came in before is named" 0 "Nothing stops the change" \
-  "an address had changed before this pull request: new \`https://b/1\`"
+  "an address was new before this pull request (\`foo\`): \`https://b/1\`"
+
+# with_deps <steps of foo> [<dependency> <its step>]...
+with_deps() {
+  local steps=$1 deps=
+  shift
+  while [ $# -gt 0 ]; do deps="$deps${deps:+,}{\"tool\":\"$1\",\"steps\":[$2]}"; shift 2; done
+  echo "{\"tool\":\"foo\",\"dependencies\":[$deps],\"steps\":[$steps]}"
+}
+at() { echo "${STEP/a\/1/$1}"; }  # the step with another address
+# moved <case> <stored plan> <plan now> <line wanted>...
+moved() {
+  local name=$1 stored=$2 plan=$3
+  shift 3
+  run "$(recipe "$FAMILIES" "$plan")" "$(recipe "$FAMILIES" "$plan")" "$stored" linux-debian-amd64 linux-suse-amd64
+  check "$name" 0 "Nothing stops the change"
+  if [ "$(grep 'before this pull request' <<< "$summary")" != "$(printf -- '- an address %s\n' "$@")" ]; then
+    echo "FAIL: ... but it names other addresses:"
+    grep 'before this pull request' <<< "$summary"
+    FAILED=1
+  fi
+}
+moved "a new dependency isn't taken for the new address of another one" \
+  "$(with_deps "$STEP" patchelf "$(at p/1)")" "$(with_deps "$STEP" glibc "$(at g/1)" patchelf "$(at p/2)")" \
+  "had changed before this pull request (\`patchelf\`): old \`https://p/1\`, new \`https://p/2\`" \
+  "was new before this pull request (\`glibc\`): \`https://g/1\`"
+moved "old and new addresses belong to the same tool, whatever the order" \
+  "$(with_deps "$STEP" patchelf "$(at p/1)" zlib "$(at z/1)")" "$(with_deps "$STEP" zlib "$(at z/2)" patchelf "$(at p/2)")" \
+  "had changed before this pull request (\`patchelf\`): old \`https://p/1\`, new \`https://p/2\`" \
+  "had changed before this pull request (\`zlib\`): old \`https://z/1\`, new \`https://z/2\`"
+moved "another dependency in place of one isn't a changed address" \
+  "$(with_deps "$STEP" patchelf "$(at p/1)")" "$(with_deps "$STEP" glibc "$(at g/1)")" \
+  "was gone before this pull request (\`patchelf\`): \`https://p/1\`" \
+  "was new before this pull request (\`glibc\`): \`https://g/1\`"
+moved "several changed addresses in one tool aren't paired" \
+  "$(plan "$(at c/1)" "$(at d/1)")" "$(plan "$(at d/2)" "$(at c/2)")" \
+  "was gone before this pull request (\`foo\`): \`https://c/1\`" \
+  "was gone before this pull request (\`foo\`): \`https://d/1\`" \
+  "was new before this pull request (\`foo\`): \`https://d/2\`" \
+  "was new before this pull request (\`foo\`): \`https://c/2\`"
 
 # replaced <what> <stored step> <step in main's recipe> <step in the changed one> <address> <old> <new>
 replaced() {
@@ -140,6 +185,19 @@ replaced "a patch" '{"action":"apply_patch","params":{"url":"https://a/p","sha25
 replaced "a key" '{"action":"apt_repo","params":{"key_url":"https://a/k","key_sha256":"aa"}}' \
   '{"action":"apt_repo","params":{"key_url":"https://a/k","key_sha256":"bb"}}' \
   '{"action":"apt_repo","params":{"key_url":"https://a/k","key_sha256":"bb"}}' https://a/k aa bb
+
+FALLBACK='{"action":"get","checksum":"aa","params":{"url":"https://a/1","fallback_urls":["https://b/1"]}}'
+SWAPPED='{"action":"get","checksum":"bb","params":{"url":"https://b/1","fallback_urls":["https://a/1"]}}'
+replaced "main and fallback address swapped" "$FALLBACK" "$SWAPPED" "$SWAPPED" https://b/1 aa bb
+
+PATCH='{"action":"apply_patch","params":{"url":"https://a/p","sha256":"aa"}}'
+BARE='{"action":"apply_patch","params":{"url":"https://a/p"}}'
+run "$(recipe "$LINUX" "$(plan "$BARE")")" "$(recipe "$LINUX" "$(plan "$BARE")")" "$(plan "$PATCH")"
+check "a checksum that both recipes lack is named" 0 "Nothing stops the change" \
+  "\`https://a/p\` has a checksum in the stored plan and none now"
+
+run "$(recipe "$LINUX" "$P")" "$(recipe "$LINUX" "$P")" "$(plan "$STEP" "${STEP/aa/bb}" "$COPY")"
+check "one of two stored checksums for an address passes" 0 "Nothing stops the change"
 
 run "$(recipe "$LINUX" "$P")" "$(recipe "$LINUX" "$P")" "$(plan "${STEP/aa/sha256:AA}" "$COPY")"
 check "the same checksum written differently passes" 0 "Nothing stops the change"
@@ -210,13 +268,28 @@ run "$(recipe "$LINUX" "$P")" "{\"without\":\"darwin\",\"platforms\":$BOTH,\"pla
 check "a platform the change adds fails without a plan" 1 "gives no plan for it" \
   "failed: \`darwin-arm64\`: the change adds this platform"
 
+run "$(recipe "$LINUX" "$P")" "{\"without\":\"darwin 1.0.0\",\"platforms\":$BOTH,\"plan\":$P}" "$(now "$P")" \
+  v1.0.0-linux-amd64 v2.0.0-linux-amd64
+check "a platform the change adds needs a plan for one stored version only" 0 "Nothing stops the change" \
+  "\`v1.0.0-darwin-arm64\`: the change adds this platform, and the recipe gives no plan for this version" \
+  "What the added platform downloads (v2.0.0-darwin-arm64)"
+
+ODDS=$(plan "$ODD")
+run "$(recipe "$LINUX" "$ODDS")" "$(recipe "$BOTH" "$ODDS")" "$(now "$ODDS")"
+check "an added platform whose downloads can't be read fails" 1 "couldn't tell what the added platform downloads"
+[[ "$out" != *"gives no plan"* ]] || { echo "FAIL: ... but it says there's no plan"; FAILED=1; }
+
+echo '{"exclusions":[{"recipe":"foo","platform":{"os":"darwin","arch":"arm64"}}]}' > "$T/testdata/golden/exclusions.json"
+run "$(recipe "$LINUX" "$P")" "{\"without\":\"darwin\",\"platforms\":$BOTH,\"plan\":$P}" "$(now "$P")"
+check "an added platform on the list of excluded ones isn't tried" 0 "up to date"
+echo '{"exclusions":[]}' > "$T/testdata/golden/exclusions.json"
+
 run "$(recipe null "$P")" "$(recipe "$BOTH" "$P")" "$(now "$P")"
 check "a missing stored plan fails when main's recipe can't be read" 1 "Missing golden files"
 
 run "$(recipe "$BOTH" "$P")" "$(recipe "$BOTH" "$P")" "$(now "$P")"
 check "a platform main's recipe has without a stored plan fails" 1 "Missing golden files"
 
-FAMILIES='[{"os":"linux","arch":"amd64","linux_family":"debian"},{"os":"linux","arch":"amd64","linux_family":"suse"}]'
 run "$(recipe "$FAMILIES" "$P")" "$(recipe "${FAMILIES%%,\{\"os*}]" "$P")" "$(now "$P")" linux-debian-amd64 linux-suse-amd64
 check "dropping one Linux family fails" 1 "drops this platform" "\`v1.0.0-linux-suse-amd64\`"
 

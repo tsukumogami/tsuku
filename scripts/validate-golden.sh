@@ -490,7 +490,7 @@ if [[ -n "$BASE_RECIPE" ]]; then
 fi
 BASE_FAILURES=()  # with --base-recipe: why the change can't pass
 BASE_NOTES=()     # with --base-recipe: what is worth knowing but doesn't stop it
-BASE_MOVED=()     # with --base-recipe: addresses that had changed before the change
+BASE_MOVED=()     # with --base-recipe: addresses that differ from the stored plan
 
 # Check that all supported platforms have golden files
 MISSING_PLATFORMS=()
@@ -597,20 +597,32 @@ downloads() {  # downloads <plan>
             $d + {action}] | unique | .[]' "$1"
 }
 
-# The checksum a plan has for each address, as lines of address, tab, checksum
+# The checksum a plan has for each address, as lines of address, tab, checksum. A fallback
+# address has to give the same file, so the step's checksum counts for it too.
 checksums() {  # checksums <plan>
     jq -r '
         [.. | objects | (.params? | objects) as $p | ., {
-            url: (.url // $p.url), checksum: (.checksum // $p.checksum // .sha256 // $p.sha256)}, $p] +
+            url: (.url // $p.url), fallback_urls: (.fallback_urls // $p.fallback_urls),
+            checksum: (.checksum // $p.checksum // .sha256 // $p.sha256)}, $p] +
         [.. | objects] | .[] |
-        [.url, (.checksum // .sha256)], [.key_url, .key_sha256] |
+        [.url, (.checksum // .sha256)], [.key_url, .key_sha256],
+        ((.fallback_urls | arrays | .[]) as $url | [$url, (.checksum // .sha256)]) |
         select(all(.[]; type == "string" and . != "")) |
         .[1] |= (ascii_downcase | ltrimstr("sha256:")) | @tsv' "$1" | sort -u
 }
 
-# Every address in a plan, once, in the plan's order
+# Every address in a plan, as lines of tool, tab, address, in the plan's order
 addresses() {  # addresses <plan>
-    jq -r '.. | strings | scan("https?://[^\\s\"\u0027\\\\<>]+")' "$1" | awk '!seen[$0]++'
+    jq -r '.. | objects | select(has("steps")) | .tool as $tool | del(.dependencies) |
+        .. | strings | scan("https?://[^\\s\"\u0027\\\\<>]+") | [$tool, .] | @tsv' "$1" | awk '!seen[$0]++'
+}
+
+add_moved() {  # add_moved <line>: once, however many plans it's true for
+    local line
+    for line in "${BASE_MOVED[@]+"${BASE_MOVED[@]}"}"; do
+        [[ "$line" != "$1" ]] || return 0
+    done
+    BASE_MOVED+=("$1")
 }
 
 # Fail for each file whose address is as stored and whose checksum isn't
@@ -621,29 +633,46 @@ check_replaced_files() {  # check_replaced_files <name> <stored plan> <new plan>
         return 0
     fi
     while IFS=$'\t' read -r address sum; do
-        old=$(awk -F'\t' -v a="$address" '$1 == a { print $2 }' "$TEMP_DIR/sums-stored" | paste -sd' ')
+        old=$(ADDRESS="$address" awk -F'\t' '$1 == ENVIRON["ADDRESS"] { print $2 }' "$TEMP_DIR/sums-stored" | paste -sd' ')
         if [[ -n "$old" && " $old " != *" $sum "* ]]; then
             BASE_FAILURES+=("\`$1\`: \`$address\` has another checksum than in the stored plan. Stored: \`$old\`, now: \`$sum\`. Either the file behind the address was replaced or a checksum is wrong, so look at that first")
         fi
     done < "$TEMP_DIR/sums-new"
+
+    addresses "$3" | cut -f2 > "$TEMP_DIR/addresses-new"
+    while IFS= read -r address; do
+        if grep -Fxq -- "$address" "$TEMP_DIR/addresses-new"; then
+            add_moved "\`$address\` has a checksum in the stored plan and none now"
+        fi
+    done < <(comm -23 <(cut -f1 "$TEMP_DIR/sums-stored" | sort -u) <(cut -f1 "$TEMP_DIR/sums-new" | sort -u))
 }
 
-# Name the addresses that are different in the stored plan and in the one from main's recipe
+# Name the addresses that are different in the stored plan and in the one from main's recipe.
+# An old and a new one belong together only if they're the one change within a tool.
 note_moved_addresses() {  # note_moved_addresses <stored plan> <plan from the base recipe>
-    local gone came i line
+    local kind tool old new
     addresses "$1" > "$TEMP_DIR/addresses-stored"
     addresses "$2" > "$TEMP_DIR/addresses-base"
-    mapfile -t gone < <(grep -Fxv -f "$TEMP_DIR/addresses-base" "$TEMP_DIR/addresses-stored")
-    mapfile -t came < <(grep -Fxv -f "$TEMP_DIR/addresses-stored" "$TEMP_DIR/addresses-base")
-    for (( i = 0; i < ${#gone[@]} || i < ${#came[@]}; i++ )); do
-        if [[ ${#gone[@]} -eq ${#came[@]} ]]; then
-            line="old \`${gone[i]}\`, new \`${came[i]}\`"
-        else
-            line="${gone[i]:+old \`${gone[i]}\`}${came[i]:+${gone[i]:+, }new \`${came[i]}\`}"
-        fi
-        line="an address had changed before this pull request: $line"
-        [[ " ${BASE_MOVED[*]+"${BASE_MOVED[*]}"} " == *"$line"* ]] || BASE_MOVED+=("$line")
-    done
+    while IFS=$'\t' read -r kind tool old new; do
+        case "$kind" in
+            moved) add_moved "an address had changed before this pull request (\`$tool\`): old \`$old\`, new \`$new\`" ;;
+            gone) add_moved "an address was gone before this pull request (\`$tool\`): \`$old\`" ;;
+            new) add_moved "an address was new before this pull request (\`$tool\`): \`$old\`" ;;
+        esac
+    done < <(awk -F'\t' '
+        FILENAME != last || FNR == 1 { file++; last = FILENAME }
+        file == 1 { stored[$2]; next }
+        file == 2 { base[$2]; next }
+        file == 3 && !($2 in base) { gone[$1]++; old[$1] = $2; order[++n] = "gone\t" $0; next }
+        file == 4 && !($2 in stored) { came[$1]++; new[$1] = $2; order[++n] = "new\t" $0 }
+        END {
+            for (i = 1; i <= n; i++) {
+                split(order[i], f, "\t")
+                if (gone[f[2]] == 1 && came[f[2]] == 1) {
+                    if (f[1] == "gone") print "moved\t" f[2] "\t" old[f[2]] "\t" new[f[2]]
+                } else print order[i]
+            }
+        }' "$TEMP_DIR/addresses-stored" "$TEMP_DIR/addresses-base" "$TEMP_DIR/addresses-stored" "$TEMP_DIR/addresses-base")
 }
 
 # With --base-recipe: write to the log and to the job's summary. GitHub drops a summary
@@ -731,11 +760,11 @@ plan_added_platform() {  # plan_added_platform <golden filename> <version> <os> 
         BASE_NOTES+=("\`$name\`: the change adds this platform, and the recipe gives no plan for this version")
         return 0
     fi
+    ADDED_WITH_PLAN="$ADDED_WITH_PLAN$platform"$'\n'
     if ! downloads "$plan" > "$TEMP_DIR/difference"; then
         BASE_FAILURES+=("\`$name\`: couldn't tell what the added platform downloads")
         return 0
     fi
-    ADDED_WITH_PLAN="$ADDED_WITH_PLAN$platform"$'\n'
     COMPARED=$((COMPARED + 1))
     BASE_NOTES+=("\`$name\`: not compared, the change adds this platform and no plan is stored yet")
     mkdir -p "$TEMP_DIR/added"
