@@ -5,6 +5,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/tsukumogami/tsuku/internal/config"
+	"github.com/tsukumogami/tsuku/internal/install"
 )
 
 // LinkDependenciesAction creates symlinks from a tool's lib/ directory to shared library location
@@ -230,37 +233,30 @@ func (a *LinkDependenciesAction) validateSymlinkTarget(target, symlinkName strin
 	return nil
 }
 
-// discoverLibraryVersion finds the installed version of a library by scanning the libs directory
+// discoverLibraryVersion finds the installed version of a library, from the state and the libs directory
 func (a *LinkDependenciesAction) discoverLibraryVersion(toolsDir, library string) (string, error) {
 	// ToolsDir is $TSUKU_HOME/tools, libs is at ../libs
-	tsukuHome := filepath.Dir(toolsDir)
-	libsDir := filepath.Join(tsukuHome, "libs")
+	libsDir := filepath.Join(filepath.Dir(toolsDir), "libs")
 
-	// Look for directories matching {library}-*
-	entries, err := os.ReadDir(libsDir)
+	versions, err := installedLibraryVersions(libsDir, library)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return "", fmt.Errorf("libs directory does not exist; library %s may not be installed", library)
 		}
 		return "", fmt.Errorf("failed to read libs directory: %w", err)
 	}
-
-	prefix := library + "-"
-	var matchedVersion string
-	var matchCount int
-
-	for _, entry := range entries {
-		if entry.IsDir() && strings.HasPrefix(entry.Name(), prefix) {
-			version := strings.TrimPrefix(entry.Name(), prefix)
-			matchedVersion = version
-			matchCount++
-		}
+	if len(versions) == 0 {
+		return "", fmt.Errorf("library %s is not installed (no %s-* directory of it found in %s)", library, library, libsDir)
 	}
 
-	if matchCount == 0 {
-		return "", fmt.Errorf("library %s is not installed (no %s* directory found in %s)", library, prefix, libsDir)
-	}
+	// Multiple versions: use the last one in the order of the folder names.
+	return versions[len(versions)-1], nil
+}
 
-	// Multiple versions: use the last found; state-based selection is a future improvement.
-	return matchedVersion, nil
+// installedLibraryVersions returns the versions of a library in libsDir, which
+// is $TSUKU_HOME/libs. The state beside it says which folder belongs to which
+// library.
+func installedLibraryVersions(libsDir, library string) ([]string, error) {
+	state := install.NewStateManager(&config.Config{HomeDir: filepath.Dir(libsDir)})
+	return install.InstalledLibraryVersions(libsDir, state, library)
 }

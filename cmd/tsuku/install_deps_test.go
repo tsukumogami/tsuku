@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -307,11 +308,31 @@ func TestGetOrGeneratePlanWith_StaleStorageVersion(t *testing.T) {
 	}
 }
 
+// An older tsuku could store a plan with an empty version for "dev". Replaying
+// it would install the tool under an empty version.
+func TestGetOrGeneratePlanWith_CachedPlanWithoutVersion(t *testing.T) {
+	stored := &install.Plan{
+		StorageVersion: install.PlanStorageVersion,
+		FormatVersion:  executor.PlanFormatVersion,
+		Tool:           "gh",
+		Platform:       install.PlanPlatform{OS: "linux", Arch: "amd64"},
+	}
+	generator := &mockPlanGenerator{plan: &executor.InstallationPlan{Tool: "gh", Version: "dev"}}
+	cfg := planRetrievalConfig{Tool: "gh", OS: "linux", Arch: "amd64"}
+	plan, err := getOrGeneratePlanWith(context.Background(), &mockVersionResolver{version: "dev"}, generator,
+		&mockPlanCacheReader{plan: stored}, cfg, progress.NoopReporter{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plan.Version != "dev" {
+		t.Errorf("plan is for version %q, want dev", plan.Version)
+	}
+}
+
 func TestGetOrGeneratePlanWith_VersionResolutionFallback(t *testing.T) {
 	ctx := context.Background()
 
-	// When version resolution fails, the function should fall back to "dev" version
-	// and continue with plan generation (matching Execute() behavior)
+	// A tool without a version goes on as "dev".
 	generatedPlan := &executor.InstallationPlan{
 		FormatVersion: executor.PlanFormatVersion,
 		Tool:          "gh",
@@ -322,7 +343,7 @@ func TestGetOrGeneratePlanWith_VersionResolutionFallback(t *testing.T) {
 		},
 	}
 
-	resolver := &mockVersionResolver{err: errors.New("network error")}
+	resolver := &mockVersionResolver{err: fmt.Errorf("%w: no version source", executor.ErrUnversioned)}
 	generator := &mockPlanGenerator{plan: generatedPlan}
 	cacheReader := &mockPlanCacheReader{}
 
@@ -339,6 +360,20 @@ func TestGetOrGeneratePlanWith_VersionResolutionFallback(t *testing.T) {
 
 	if result.Version != "dev" {
 		t.Errorf("result.Version = %q, want %q", result.Version, "dev")
+	}
+}
+
+// A lookup that failed says nothing about the tool's version, so nothing may be
+// installed in its place, whether or not the user named one.
+func TestGetOrGeneratePlanWith_FailedLookupStops(t *testing.T) {
+	for _, constraint := range []string{"", "1.2", "1.2.3"} {
+		generator := &mockPlanGenerator{plan: &executor.InstallationPlan{Tool: "gh", Version: "dev"}}
+		cfg := planRetrievalConfig{Tool: "gh", VersionConstraint: constraint, OS: "linux", Arch: "amd64"}
+		plan, err := getOrGeneratePlanWith(context.Background(), &mockVersionResolver{err: errors.New("GitHub returned status 503")},
+			generator, &mockPlanCacheReader{}, cfg, progress.NoopReporter{})
+		if err == nil || !strings.Contains(err.Error(), "status 503") {
+			t.Errorf("version %q: plan %+v, error %v; want the reason the lookup failed", constraint, plan, err)
+		}
 	}
 }
 
@@ -543,9 +578,9 @@ func TestAlreadyInstalledShortCircuit(t *testing.T) {
 		t.Error("IsVersionInstalled(jq, 2.40.0) = true, want false (different tool proceeds to install)")
 	}
 
-	// Empty plan version falls back to "dev" -- not installed as dev
+	// "dev" doesn't match a real version
 	if mgr.IsVersionInstalled("gh", "dev") {
-		t.Error("IsVersionInstalled(gh, dev) = true, want false (dev fallback should not match real version)")
+		t.Error("IsVersionInstalled(gh, dev) = true, want false")
 	}
 }
 

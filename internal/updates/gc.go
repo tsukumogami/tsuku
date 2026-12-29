@@ -36,16 +36,20 @@ type VersionStore interface {
 	// reconciling first means a failure leaves the version installed rather
 	// than recorded but absent.
 	//
-	// It refuses a version that state does not record, and it refuses the
-	// active version. Both refusals are load-bearing -- they are the second
-	// lock on a door this function is the first lock on -- so an
-	// implementation that answers differently is not a drop-in.
+	// It refuses a version that state does not record, the active version, and
+	// the version that state records as the previous one. All three refusals are
+	// load-bearing. The last one is the only thing that protects the rollback
+	// target when it isn't the version GarbageCollectVersions was told about,
+	// so an implementation that answers differently is not a drop-in.
 	ReapVersion(tool, version string) error
 }
 
 // GarbageCollectVersions removes old version directories for a tool that are
 // past the retention period. It protects the active version and the previous
 // version (rollback target). The now parameter enables clock injection for tests.
+//
+// previousVersion is what the caller took for the rollback target before the
+// update. State can name another version by now; ReapVersion refuses that one.
 //
 // Only versions the store records are candidates. A directory that state has no
 // record of stays put: deleting it would mean deleting on the strength of a

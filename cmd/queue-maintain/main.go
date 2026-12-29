@@ -4,8 +4,10 @@
 //     covers them (by name, source, alias or [metadata.satisfies] key).
 //  1. Mark failures: read failure JSONL data and set queue entry statuses
 //     to failed/blocked; expire backoffs on failed entries past next_retry_at.
+//     An entry whose named dependencies all have a recipe is failed, not blocked.
 //  2. Requeue: flip blocked entries to pending when their blocking
-//     dependencies have been resolved (status "success" in queue).
+//     dependencies have been resolved (status "success" in queue, or a recipe
+//     in the checkout).
 //  3. Reorder: sort entries within each priority level by transitive
 //     blocking impact.
 //
@@ -39,6 +41,13 @@ type maintainResult struct {
 	Reorder      *reorder.Result        `json:"reorder,omitempty"`
 }
 
+// options says where the recipes and failure records are and which steps to skip.
+type options struct {
+	failuresDir, recipesDir, embeddedDir string
+
+	skipReconcile, skipMarkFailures, skipRequeue, skipReorder bool
+}
+
 func main() {
 	queueFile := flag.String("queue", "data/queues/priority-queue.json", "path to unified priority queue file")
 	failuresDir := flag.String("failures-dir", "data/failures", "directory containing failures JSONL files")
@@ -60,54 +69,18 @@ func main() {
 		os.Exit(1)
 	}
 
-	var combined maintainResult
-
-	// Step 0: Reconcile with recipes on disk
-	if !*skipReconcile {
-		recipes, warnings, err := batch.ScanRecipeIdentities(*recipesDir, *embeddedDir)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "error: reconcile: scan recipes: %v\n", err)
-			os.Exit(1)
-		}
-		for _, w := range warnings {
-			fmt.Fprintf(os.Stderr, "warning: reconcile: skipping %s\n", w)
-		}
-		if len(recipes) == 0 {
-			// Reconciling against nothing would silently report zero changes.
-			fmt.Fprintf(os.Stderr, "error: reconcile: no recipes found in %s or %s\n", *recipesDir, *embeddedDir)
-			os.Exit(1)
-		}
-		combined.Reconcile = batch.Reconcile(queue, recipes)
-	}
-
-	// Step 1: Mark failures
-	if !*skipMarkFailures {
-		markResult, err := markfailures.Run(queue, *failuresDir)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "error: mark-failures: %v\n", err)
-			os.Exit(1)
-		}
-		combined.MarkFailures = markResult
-	}
-
-	// Step 2: Requeue
-	if !*skipRequeue {
-		requeueResult, err := requeue.Run(queue, *failuresDir)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "error: requeue: %v\n", err)
-			os.Exit(1)
-		}
-		combined.Requeue = requeueResult
-	}
-
-	// Step 2: Reorder
-	if !*skipReorder {
-		reorderResult, err := reorder.Run(queue, *failuresDir)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "error: reorder: %v\n", err)
-			os.Exit(1)
-		}
-		combined.Reorder = reorderResult
+	combined, err := maintain(queue, options{
+		failuresDir:      *failuresDir,
+		recipesDir:       *recipesDir,
+		embeddedDir:      *embeddedDir,
+		skipReconcile:    *skipReconcile,
+		skipMarkFailures: *skipMarkFailures,
+		skipRequeue:      *skipRequeue,
+		skipReorder:      *skipReorder,
+	})
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		os.Exit(1)
 	}
 
 	if *jsonOutput {
@@ -138,6 +111,60 @@ func main() {
 			fmt.Fprintf(os.Stderr, "\nQueue written to: %s\n", outputPath)
 		}
 	}
+}
+
+// maintain runs the steps on the queue in memory.
+func maintain(queue *batch.UnifiedQueue, opts options) (maintainResult, error) {
+	var combined maintainResult
+
+	registry, warnings, err := batch.ScanRecipeIdentities(opts.recipesDir)
+	if err != nil {
+		return combined, fmt.Errorf("scan recipes: %w", err)
+	}
+	embedded, more, err := batch.ScanRecipeIdentities(opts.embeddedDir)
+	if err != nil {
+		return combined, fmt.Errorf("scan recipes: %w", err)
+	}
+	for _, w := range append(warnings, more...) {
+		fmt.Fprintf(os.Stderr, "warning: skipping %s\n", w)
+	}
+
+	// Step 0: Reconcile with recipes on disk
+	if !opts.skipReconcile {
+		if len(registry)+len(embedded) == 0 {
+			// Reconciling against nothing would silently report zero changes.
+			return combined, fmt.Errorf("reconcile: no recipes found in %s or %s", opts.recipesDir, opts.embeddedDir)
+		}
+		combined.Reconcile = batch.Reconcile(queue, append(registry[:len(registry):len(registry)], embedded...))
+	}
+
+	solved := batch.SolvedDependencies(queue, registry, embedded)
+
+	// Step 1: Mark failures
+	if !opts.skipMarkFailures {
+		combined.MarkFailures, err = markfailures.Run(queue, opts.failuresDir, solved)
+		if err != nil {
+			return combined, fmt.Errorf("mark-failures: %w", err)
+		}
+	}
+
+	// Step 2: Requeue
+	if !opts.skipRequeue {
+		combined.Requeue, err = requeue.Run(queue, opts.failuresDir, solved)
+		if err != nil {
+			return combined, fmt.Errorf("requeue: %w", err)
+		}
+	}
+
+	// Step 3: Reorder
+	if !opts.skipReorder {
+		combined.Reorder, err = reorder.Run(queue, opts.failuresDir)
+		if err != nil {
+			return combined, fmt.Errorf("reorder: %w", err)
+		}
+	}
+
+	return combined, nil
 }
 
 func printHumanOutput(combined maintainResult, dryRun bool) {

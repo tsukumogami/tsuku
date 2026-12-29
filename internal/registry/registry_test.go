@@ -408,7 +408,7 @@ func TestRegistryHTTPClient_DisableCompression(t *testing.T) {
 	client := NewRegistryHTTPClient()
 
 	// Verify the transport has DisableCompression set
-	transport, ok := client.Transport.(*http.Transport)
+	transport, ok := client.Transport.(*retryTransport).next.(*http.Transport)
 	if !ok {
 		t.Fatal("Expected *http.Transport, got different type")
 	}

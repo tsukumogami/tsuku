@@ -8,6 +8,9 @@ on:
       - 'recipes/**/*.toml'
       - 'testdata/golden/exclusions.json'
       - '.github/workflows/validate-recipe-golden-files.yml'
+      - 'scripts/validate-golden.sh'
+      - 'scripts/validate-golden_test.sh'
+      - 'scripts/lib/r2-layout.sh'
   workflow_dispatch:
     inputs:
       batch_size_override:
@@ -29,6 +32,19 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: ./scripts/validate-golden-exclusions.sh --check-issues
+
+  # When a changed recipe's plans may differ from the stored ones. Hermetic: `tsuku` is a
+  # stand-in.
+  test-comparison:
+    name: Test Comparison
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
+
+      # Copied into .claude/shirabe-extensions/verification-map.json (the /work-on verification map), with any deliberate differences noted in work-on.md beside it; change all three together.
+      - name: Check which differences pass and which don't
+        run: scripts/validate-golden_test.sh
 
   # Check R2 availability for registry recipe validation
   r2-health-check:
@@ -236,8 +252,11 @@ jobs:
       R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY_READONLY }}
       R2_AVAILABLE: ${{ needs.r2-health-check.outputs.r2_available }}
     steps:
+      # With the history, for the recipes as they are on main
       - name: Checkout
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
+        with:
+          fetch-depth: 0
 
       - name: Set up Go
         uses: actions/setup-go@7a3fe6cf4cb3a834922a1244abfce67bcef6a0c5  # v6.2.0
@@ -260,6 +279,9 @@ jobs:
           COMPARED=0
           NOT_COMPARED=()
           UNREACHABLE=()
+
+          # For a pull request this is main as it was merged into the checked-out commit
+          BASE=$(git merge-base origin/main HEAD)
 
           COUNT=$(echo "$RECIPES" | jq 'length')
           for i in $(seq 0 $((COUNT - 1))); do
@@ -304,8 +326,19 @@ jobs:
 
             echo "Using TSUKU_GOLDEN_SOURCE=$TSUKU_GOLDEN_SOURCE"
 
+            # A registry recipe's stored plans are made anew after the merge, so a
+            # difference the change makes is compared with the plan from main's recipe.
+            # An embedded recipe's plans are part of the change, so they have to match.
+            base_args=()
+            recipe_path="recipes/${RECIPE:0:1}/$RECIPE.toml"
+            if [[ "$CATEGORY" == "registry" ]] && git cat-file -e "$BASE:$recipe_path" 2>/dev/null; then
+              mkdir -p "${{ runner.temp }}/base-recipes"
+              git show "$BASE:$recipe_path" > "${{ runner.temp }}/base-recipes/$RECIPE.toml"
+              base_args=(--base-recipe "${{ runner.temp }}/base-recipes/$RECIPE.toml")
+            fi
+
             validate_rc=0
-            ./scripts/validate-golden.sh "$RECIPE" --category "$CATEGORY" || validate_rc=$?
+            ./scripts/validate-golden.sh "$RECIPE" --category "$CATEGORY" "${base_args[@]}" || validate_rc=$?
             if [ "$validate_rc" -eq 0 ]; then
               COMPARED=$((COMPARED + 1))
             elif [ "$validate_rc" -eq 3 ]; then
@@ -314,12 +347,11 @@ jobs:
             else
               COMPARED=$((COMPARED + 1))
               echo ""
-              echo "::error::Golden files are out of date for recipe '$RECIPE'."
               if [[ "$CATEGORY" == "embedded" ]]; then
+                echo "::error::Golden files are out of date for recipe '$RECIPE'."
                 echo "::error::Run './scripts/regenerate-golden.sh $RECIPE --category $CATEGORY' and commit the changes."
               else
-                echo "::error::Golden files in R2 don't match. The post-merge workflow will regenerate them after merge."
-                echo "::error::If this is unexpected, check that the recipe changes are correct."
+                echo "::error::The plans for recipe '$RECIPE' didn't pass. The log above says why."
               fi
               echo "$RECIPE" >> "$FAIL_FILE"
             fi

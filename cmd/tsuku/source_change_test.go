@@ -227,8 +227,8 @@ func TestSourceChange_UpdateGoesOnWithoutAQuestion(t *testing.T) {
 	}
 }
 
-// State is written before the recipe's check command runs. A version whose
-// check failed is therefore the installed one, and its own plan counts.
+// A program from the new source that fails its check doesn't replace the old
+// one, so the next update still has a change of source to ask about.
 func TestSourceChange_AfterAFailedCheck(t *testing.T) {
 	h := movedHarness(t)
 	r, err := loader.Get(movedTool, recipe.LoaderOptions{})
@@ -238,8 +238,32 @@ func TestSourceChange_AfterAFailedCheck(t *testing.T) {
 	r.Verify = &recipe.VerifySection{Command: "false"}
 
 	_, _ = h.installMoved(installArgs{IsExplicit: true, MaySwitchSource: true})
-	if got := h.movedState().ActiveVersion; got != reinstallVersion {
-		t.Fatalf("active version = %s, want %s", got, reinstallVersion)
+	if got := h.movedState().ActiveVersion; got != movedOldVersion {
+		t.Fatalf("active version = %s, want %s", got, movedOldVersion)
+	}
+	var held *toolsource.Held
+	if _, err := h.installMoved(installArgs{IsExplicit: true}); !errors.As(err, &held) {
+		t.Errorf("the update after a failed check ends with %v, want it to stop at the source", err)
+	}
+}
+
+// A version that failed its check stays active when there is none to go back
+// to. Its own plan counts then.
+func TestSourceChange_AfterAFailedReinstall(t *testing.T) {
+	h := movedHarness(t)
+	h.addVersion(reinstallVersion, &install.Plan{Version: reinstallVersion, Steps: []install.PlanStep{oldSource}})
+	h.activate(reinstallVersion)
+	r, err := loader.Get(movedTool, recipe.LoaderOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Verify = &recipe.VerifySection{Command: "false"}
+
+	if _, err := h.installMoved(installArgs{IsExplicit: true, MaySwitchSource: true}); err == nil {
+		t.Fatal("the failed check was not reported")
+	}
+	if got := h.movedState().ActiveVersion; got != reinstallVersion || !h.newProgramInstalled() {
+		t.Fatalf("active version = %s, new program installed = %v", got, h.newProgramInstalled())
 	}
 	var held *toolsource.Held
 	if _, err := h.installMoved(installArgs{IsExplicit: true}); errors.As(err, &held) {

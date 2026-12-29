@@ -1,35 +1,25 @@
 [metadata]
-  name = "cagent"
-  description = "Agent Builder and Runtime by Docker Engineering"
-  homepage = "https://github.com/docker/cagent"
-  version_format = ""
-  requires_sudo = false
-  unsupported_platforms = ["darwin/arm64", "darwin/amd64"]
-  tier = 0
-  type = ""
-  llm_validation = "skipped"
-
-[version]
-  source = ""
-  github_repo = ""
-  tag_prefix = ""
-  module = ""
-  formula = ""
-  cask = ""
-  tap = ""
-  fossil_repo = ""
-  project_name = ""
-  version_separator = ""
-  timeline_tag = ""
+name = "cagent"
+description = "Docker's AI agent runner, now called docker-agent; cagent stays as a link to it"
+homepage = "https://github.com/docker/docker-agent"
+supported_libc = ["glibc"]
+unsupported_platforms = ["darwin/arm64", "darwin/amd64"]
 
 [[steps]]
-  action = "homebrew"
-  formula = "cagent"
+action = "homebrew"
+formula = "docker-agent"
+
+# The project renamed the program. The link keeps the old command working.
+[[steps]]
+action = "run_command"
+command = "ln -s docker-agent bin/cagent"
+description = "Link the old command name to docker-agent"
 
 [[steps]]
-  action = "install_binaries"
-  binaries = ["bin/cagent"]
+action = "install_binaries"
+binaries = ["bin/docker-agent", "bin/cagent"]
+install_mode = "directory"
 
 [verify]
-  command = "cagent --version"
-  pattern = ""
+command = "docker-agent version"
+pattern = "{version}"

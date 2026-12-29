@@ -86,11 +86,8 @@ func TestResolveVersionWith_UnknownSource(t *testing.T) {
 
 	// Call resolveVersionWith
 	versionInfo, err := exec.resolveVersionWith(ctx, resolver)
-
-	// Should get an error or fall back to "dev"
-	if err == nil && versionInfo.Version != "dev" {
-		// If no error, should have fallen back to "dev"
-		t.Logf("resolveVersionWith() with unknown source: version=%s", versionInfo.Version)
+	if err == nil || errors.Is(err, ErrUnversioned) {
+		t.Errorf("resolveVersionWith() = %+v, %v; want an error that stops the install", versionInfo, err)
 	}
 }
 

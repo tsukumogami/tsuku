@@ -60,6 +60,9 @@ var applyUpdatesCmd = &cobra.Command{
 				}
 				if r, err := loadRecipeForTool(ctx, args.Tool, state, cfg); err == nil && r != nil {
 					loader.CacheRecipe(args.Tool, r)
+					if err := noUpdatesFor(args.Tool, r); err != nil {
+						return err
+					}
 				}
 				return runInstallWithReporter(ctx, args)
 			}),
@@ -77,13 +80,20 @@ var applyUpdatesCmd = &cobra.Command{
 // stopWhenCanceled makes runInstall return updates.ErrCanceled once ctx is
 // canceled, without starting another installation. The context decides, not the
 // error: a step that the cancellation killed only says "signal: killed". An
-// installation that succeeded all the same stays a success.
+// installation that succeeded all the same stays a success. And one that
+// couldn't go back to the old version stays a failure: the new version is active
+// without having passed its verification, so the next run has nothing to update,
+// and nobody would be told.
 func stopWhenCanceled(ctx context.Context, runInstall func(installArgs) error) func(installArgs) error {
 	return func(args installArgs) error {
 		if ctx.Err() != nil {
 			return updates.ErrCanceled
 		}
 		err := runInstall(args)
+		var failed *failedVerification
+		if errors.As(err, &failed) && failed.stepBackErr != nil {
+			return err
+		}
 		if err != nil && ctx.Err() != nil {
 			return fmt.Errorf("%w: %w", updates.ErrCanceled, err)
 		}

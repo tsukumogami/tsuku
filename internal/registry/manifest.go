@@ -6,8 +6,11 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	neturl "net/url"
 	"os"
 	"path/filepath"
+
+	"github.com/tsukumogami/tsuku/internal/httputil"
 )
 
 const (
@@ -97,18 +100,28 @@ func (r *Registry) FetchManifest(ctx context.Context) (*Manifest, error) {
 	var err error
 
 	if r.isLocal {
+		if !isLocalPath(url) {
+			// The address can hold a login, so the error doesn't repeat it.
+			return nil, fmt.Errorf("%s is a web address, but it has to be a file path while %s is a local folder", EnvManifestURL, EnvRegistryURL)
+		}
 		data, err = os.ReadFile(url)
 		if err != nil {
 			return nil, fmt.Errorf("failed to read manifest from local registry: %w", err)
 		}
 	} else {
+		if u, parseErr := neturl.Parse(url); parseErr == nil && u.Scheme != "http" && u.Scheme != "https" {
+			// What stands before the first colon can be part of a login, so
+			// the error doesn't repeat the value.
+			return nil, fmt.Errorf("%s has to be a web address, since the registry isn't a local folder", EnvManifestURL)
+		}
+
 		req, reqErr := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 		if reqErr != nil {
 			return nil, &RegistryError{
 				Type:    ErrTypeNetwork,
 				Recipe:  "manifest",
 				Message: "failed to create manifest request",
-				Err:     reqErr,
+				Err:     httputil.HideLogin(reqErr),
 			}
 		}
 

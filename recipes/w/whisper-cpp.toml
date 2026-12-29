@@ -1,36 +1,44 @@
 [metadata]
-  name = "whisper-cpp"
-  description = "Port of OpenAI's Whisper model in C/C++"
-  homepage = "https://github.com/ggml-org/whisper.cpp"
-  version_format = ""
-  requires_sudo = false
-  runtime_dependencies = ["sdl2"]
-  tier = 0
-  type = ""
-  llm_validation = "skipped"
-  unsupported_platforms = ["darwin/arm64", "darwin/amd64"]
+name = "whisper-cpp"
+description = "Port of OpenAI's Whisper model in C/C++"
+homepage = "https://github.com/ggml-org/whisper.cpp"
+dependencies = ["ggml"]
+supported_libc = ["glibc"]
+unsupported_platforms = ["darwin/arm64", "darwin/amd64"]
+unsupported_reason = "The recipe has only been tried on Linux with glibc"
 
-[version]
-  source = ""
-  github_repo = ""
-  tag_prefix = ""
-  module = ""
-  formula = ""
-  cask = ""
-  tap = ""
-  fossil_repo = ""
-  project_name = ""
-  version_separator = ""
-  timeline_tag = ""
+# Homebrew renamed its package from whisper-cpp to whisper.cpp.
+[[steps]]
+action = "homebrew"
+formula = "whisper.cpp"
 
 [[steps]]
-  action = "homebrew"
-  formula = "whisper-cpp"
+action = "set_rpath"
+binaries = ["bin/whisper-cli", "bin/whisper-bench", "bin/whisper-quantize", "bin/whisper-server", "bin/whisper-vad-speech-segments", "bin/parakeet-cli", "bin/parakeet-quantize", "lib/libwhisper.so", "lib/libparakeet.so"]
+rpath = "$ORIGIN/../lib:{libs_dir}/ggml-{deps.ggml.version}/lib"
+
+# ggml finds its CPU backends beside the running program. They have to be of the
+# version the programs load, so it's read from the path set above.
+# whisper-command, whisper-lsp, whisper-stream and whisper-talk-llama need SDL2,
+# and whisper-talk-llama needs libllama too.
+[[steps]]
+action = "run_command"
+command = '''
+set -e
+rm bin/whisper-command bin/whisper-lsp bin/whisper-stream bin/whisper-talk-llama
+ggml=$(grep -a -o 'libs/ggml-[^/:]*/lib' bin/whisper-cli | head -n 1 | cut -d/ -f2)
+for f in "{libs_dir}/$ggml"/libexec/libggml-cpu-*.so; do
+  test -f "$f" || { echo "no CPU backend found in {libs_dir}/$ggml/libexec"; exit 1; }
+  ln -s "../../../libs/$ggml/libexec/$(basename "$f")" bin/
+done
+'''
+description = "Link ggml's CPU backends beside the programs"
 
 [[steps]]
-  action = "install_binaries"
-  binaries = ["bin/whisper-bench", "bin/whisper-cli", "bin/whisper-command", "bin/whisper-lsp", "bin/whisper-quantize", "bin/whisper-server", "bin/whisper-stream", "bin/whisper-talk-llama", "bin/whisper-vad-speech-segments"]
+action = "install_binaries"
+install_mode = "directory"
+binaries = ["bin/whisper-cli", "bin/whisper-bench", "bin/whisper-quantize", "bin/whisper-server", "bin/whisper-vad-speech-segments", "bin/parakeet-cli", "bin/parakeet-quantize"]
 
 [verify]
-  command = "whisper-bench --version"
-  pattern = ""
+command = "whisper-cli --version"
+pattern = "{version}"

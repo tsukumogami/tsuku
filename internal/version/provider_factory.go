@@ -1,6 +1,7 @@
 package version
 
 import (
+	"errors"
 	"fmt"
 	"regexp"
 	"sort"
@@ -92,6 +93,15 @@ func (f *ProviderFactory) Register(strategy ProviderStrategy) {
 	})
 }
 
+// ErrNoVersionSource is returned for a recipe that doesn't say where its
+// versions come from. It's about the recipe, never about a lookup that failed.
+var ErrNoVersionSource = errors.New("no version source configured")
+
+// HasVersionSource reports whether r says where its versions come from.
+func HasVersionSource(r *recipe.Recipe) bool {
+	return NewFactoryValidator(NewProviderFactory()).CanResolveVersion(r)
+}
+
 // ProviderFromRecipe creates the appropriate VersionProvider for a recipe.
 // This is the SINGLE SOURCE OF TRUTH for version resolution routing.
 func (f *ProviderFactory) ProviderFromRecipe(resolver *Resolver, r *recipe.Recipe) (VersionProvider, error) {
@@ -101,7 +111,7 @@ func (f *ProviderFactory) ProviderFromRecipe(resolver *Resolver, r *recipe.Recip
 		}
 	}
 
-	return nil, fmt.Errorf("no version source configured for recipe %s (add [version] section)", r.Metadata.Name)
+	return nil, fmt.Errorf("%w for recipe %s (add [version] section)", ErrNoVersionSource, r.Metadata.Name)
 }
 
 // PipxAwareStrategy is implemented by strategies that can construct a
@@ -132,7 +142,7 @@ func (f *ProviderFactory) ProviderFromRecipeForPipx(resolver *Resolver, r *recip
 			return strategy.Create(resolver, r)
 		}
 	}
-	return nil, fmt.Errorf("no version source configured for recipe %s (add [version] section)", r.Metadata.Name)
+	return nil, fmt.Errorf("%w for recipe %s (add [version] section)", ErrNoVersionSource, r.Metadata.Name)
 }
 
 // --- Concrete Strategies ---

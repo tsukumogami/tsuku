@@ -202,8 +202,13 @@ func addFailure(summaries map[string]*PackageFailureSummary, name, category stri
 //  2. Expire backoffs: failed entries whose next_retry_at has passed get
 //     flipped back to pending.
 //
+// A pending entry is blocked by the dependencies its failures name, unless all
+// of them are in solved. Then the batch didn't find a recipe that exists, and
+// the entry is marked failed. As blocked, it would go back to pending at once
+// and take a place in every batch.
+//
 // It modifies the queue in place. The caller handles I/O.
-func Run(queue *batch.UnifiedQueue, failuresDir string) (*Result, error) {
+func Run(queue *batch.UnifiedQueue, failuresDir string, solved map[string]bool) (*Result, error) {
 	failureMap, err := LoadFailureMap(failuresDir)
 	if err != nil {
 		return &Result{}, nil // no failure data is not an error
@@ -217,7 +222,7 @@ func Run(queue *batch.UnifiedQueue, failuresDir string) (*Result, error) {
 
 		switch entry.Status {
 		case batch.StatusPending:
-			markPendingEntry(entry, failureMap, now, result)
+			markPendingEntry(entry, failureMap, solved, now, result)
 		case batch.StatusFailed:
 			expireBackoff(entry, now, result)
 		}
@@ -228,7 +233,7 @@ func Run(queue *batch.UnifiedQueue, failuresDir string) (*Result, error) {
 
 // markPendingEntry checks a pending entry against failure data and marks
 // it as failed or blocked if new failures exist.
-func markPendingEntry(entry *batch.QueueEntry, failureMap *FailureMap, now time.Time, result *Result) {
+func markPendingEntry(entry *batch.QueueEntry, failureMap *FailureMap, solved map[string]bool, now time.Time, result *Result) {
 	summary := failureMap.For(*entry)
 	if summary == nil {
 		return // no failure data for this entry
@@ -243,7 +248,7 @@ func markPendingEntry(entry *batch.QueueEntry, failureMap *FailureMap, now time.
 
 	entry.FailureCount = summary.TotalFailures
 
-	if summary.HasMissingDep && len(summary.BlockedBy) > 0 {
+	if summary.HasMissingDep && !allIn(solved, summary.BlockedBy) {
 		entry.Status = batch.StatusBlocked
 		result.MarkedBlocked++
 		result.Details = append(result.Details, Change{
@@ -295,6 +300,16 @@ func computeRetryAt(now time.Time, failureCount int) time.Time {
 		delay = maxBackoff
 	}
 	return now.Add(delay)
+}
+
+// allIn reports whether every name is in the set.
+func allIn(set map[string]bool, names []string) bool {
+	for _, name := range names {
+		if !set[name] {
+			return false
+		}
+	}
+	return true
 }
 
 // containsString reports whether s is in the slice.

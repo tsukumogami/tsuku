@@ -2,6 +2,7 @@ package version
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -53,6 +54,9 @@ var formulaLocations = []string{
 	"%s.rb", // root directory
 }
 
+// errFormulaFileMissing means the tap has no file at that path.
+var errFormulaFileMissing = errors.New("formula not found")
+
 // ResolveLatest returns the latest version from the tap formula.
 // The returned VersionInfo includes Metadata with "bottle_url", "checksum",
 // "formula", and "tap" fields.
@@ -75,6 +79,11 @@ func (p *TapProvider) ResolveLatest(ctx context.Context) (*VersionInfo, error) {
 		// If we hit a rate limit error, return it immediately rather than trying other paths
 		if _, ok := fetchErr.(*GitHubRateLimitError); ok {
 			return nil, fetchErr
+		}
+		// Only a missing file says the formula may be somewhere else. After
+		// any other failure nobody knows whether it's there.
+		if !errors.Is(fetchErr, errFormulaFileMissing) {
+			return nil, fmt.Errorf("couldn't look up formula '%s' in tap '%s': %w", p.formula, p.tap, fetchErr)
 		}
 	}
 	if content == "" {
@@ -177,7 +186,7 @@ func (p *TapProvider) fetchFormulaFile(ctx context.Context, owner, repo, path st
 	defer resp.Body.Close()
 
 	if resp.StatusCode == http.StatusNotFound {
-		return "", fmt.Errorf("formula not found at %s", path)
+		return "", fmt.Errorf("%w at %s", errFormulaFileMissing, path)
 	}
 
 	// Handle rate limiting (403 with rate limit headers)

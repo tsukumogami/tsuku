@@ -88,7 +88,7 @@ Nothing below your home directory changed.
 | `tsuku install` | Install all tools from `.tsuku.toml` | `--yes`, `--dry-run`, `--fresh`, `--reinstall` |
 | `tsuku remove <tool>` | Remove a tool (or specific version with `@version`) | `--force` |
 | `tsuku update <tool>` | Update within pin boundaries | `--dry-run` |
-| `tsuku update --all` | Update all tools (skips exact-pinned) | `--dry-run` |
+| `tsuku update --all` | Update all tools (skips exact-pinned, unless `dev` was installed in place of the version) | `--dry-run` |
 | `tsuku activate <tool> <version>` | Switch to another already-installed version | |
 | `tsuku rollback <tool>` | Revert to the version active before the last update | |
 | `tsuku list` | List installed tools | `--json`, `--all` |
@@ -109,6 +109,25 @@ a fix in tsuku itself but not a fix in the recipe — the stored plan still
 describes the old steps. Add `--fresh` to regenerate the plan from the current
 recipe: `tsuku install <tool> --fresh --reinstall`. Repairing modified files is
 the case where you want the stored plan, since it is what produced the originals.
+
+**When a new version fails its check**: after an install or update, tsuku runs the
+recipe's verification command. If that fails and another version was active before,
+tsuku makes that one active again and removes the new one: `gh 2.0.0 failed its
+verification and was removed; 1.9.0 is active again: <reason>`. It keeps the new
+version if another tool uses it, and says so. It also keeps a version that was
+installed before this run, and names the `tsuku remove` command for it. With nothing to go back to (a first install, or
+`--reinstall` of the active version) the unverified version stays installed and
+active, and the message says how to remove it. If going back itself fails, tsuku
+removes nothing and says which version is active now. After Ctrl-C during the check
+it goes back the same way and says that the run was canceled. It leaves no notice if
+the earlier version is active again. The exit code is 6. If the
+reason shows that the recipe's own check is wrong, retrying doesn't help: that tool
+can't be updated until the recipe is fixed, so report it.
+
+`tsuku install <tool>@<version>` for a version that is already installed doesn't
+switch to it. If another version is active, tsuku says so and names the
+`tsuku activate` command. A background update that stops there says the same in a
+notice.
 
 **Generating a recipe**: `tsuku install <tool> --from <builder>` writes a recipe to
 `$TSUKU_HOME/recipes/<tool>.toml` and installs it. Running the same command again
@@ -131,13 +150,36 @@ The warning doesn't change the exit code. With `--dry-run`, install and update r
 the tool and list its limits instead. Background updates, `--plan` and `--sandbox`
 don't print the warning.
 
+**A retired recipe**: `recipe '<tool>' can't be installed anymore: <reason>` means that
+the recipe is kept only to say why the tool is gone and what to use instead, if there is
+a successor. No flag or version gets around it. A tool that depends on it can't be
+installed or updated either, even if the dependency is installed; the message names the
+dependency and its reason. Reinstalling it works only from the plan tsuku stored for that
+version, so not with `--fresh`. A dry run doesn't mention a retired dependency, so the
+real install or update can still refuse. A version you already have keeps working,
+and `tsuku run` still uses it. `tsuku outdated` says that it gets no more updates (not
+with `--json`), `tsuku update <tool>` exits 6 with the reason, and `tsuku update --all` names it, counts the
+tool as up to date and goes on with the others. `outdated` and `update --all` skip a
+tool pinned to an exact version without a word, as always. `tsuku remove <tool>` removes
+the tool, or exits 8 and names the tools that still need it; `--force` removes it anyway.
+
+**A tool that became a library**: when a recipe changes from a tool to a library, the
+version you installed as a tool stays and gets no more updates; `update` and `outdated`
+say so, as for a retired recipe. Tools that need the library get it by themselves.
+`tsuku install <tool>` installs the library next to the old tool, and `tsuku remove
+<tool>` removes only the old tool. If a tool that needs the library is installed,
+`remove` may take the old tool for what it needs and ask for `--force`; the library stays
+in any case.
+
 **Switching versions**: `activate` and `rollback` both re-point everything tsuku
 owns for that tool — the `$TSUKU_HOME/bin` symlinks and the shell integration.
-Rollback is one level deep and does not change the version pin, so auto-update
-may re-apply the update on the next cycle; pin with `tsuku install <tool>@<version>`
-to make it stick. A version whose recipe has since moved to another source isn't
-re-applied (see "When a recipe's source changes" below). Neither command downloads anything: the target version has to be
-installed already.
+Rollback is one level deep and does not change the version pin. The version you
+left stays installed, so auto-update doesn't switch back to it and only leaves a
+notice that it's installed but not active. A later release is applied as usual; pin
+with `tsuku install <tool>@<version>` to prevent that. If the recipe has since moved
+to another source, a later release from there isn't applied either (see "When a
+recipe's source changes" below). Neither command downloads anything: the target
+version has to be installed already.
 
 **Install output**: In a terminal, `tsuku install` shows a single in-place status line that updates throughout the full install — including dependency resolution, action execution, and verification — then replaces with a permanent success line when done. In CI or piped output (non-TTY), it prints one line when a tool starts installing, one line per verification step, and one line on completion. A binary tool with one dependency produces 4 permanent lines; tools with no dependencies produce 3. Errors, retries, and command output also appear as permanent lines. `--quiet` hides only part of the normal output: the progress and result lines above still appear.
 
@@ -469,7 +511,9 @@ By default, tsuku checks for updates in the background and applies them within y
 2. If `updates.auto_apply` is enabled, updates within pin boundaries are installed automatically.
 3. A later tsuku command shows which updates were installed or failed, with any
    warnings they gave. For a failed update it names the error and the version that
-   is still active; `tsuku notices` shows the same until the tool is updated. If
+   is still active; `tsuku notices` shows the same until the tool is updated, or
+   until the tool or the version that failed is removed. An
+   update whose new version fails its check goes back the same way as by hand. If
    `updates.auto_apply` is off, tsuku shows a summary of available updates instead.
    An update that a shutdown interrupts isn't a failure: tsuku says nothing about it
    and tries it again in the next background run.
@@ -478,6 +522,19 @@ By default, tsuku checks for updates in the background and applies them within y
    kept.
 
 Exact-pinned tools (`go = "1.23.4"`) are never auto-updated.
+
+An update keeps the version you asked for: after `tsuku install fzf@0.60`, every
+update stays within 0.60. Up to v0.17.0, `tsuku update` installed the right version
+but forgot the request, so the next update went to the newest one. A request lost
+that way doesn't come back by itself; `tsuku install fzf@0.60 --reinstall` sets it
+again.
+
+When a version can't be looked up, install and update stop with the reason, and the
+installed version stays. Up to v0.17.0 they could install a version called `dev` instead.
+`tsuku outdated` lists such a tool, and `tsuku update` replaces it, also when you
+had asked for an exact version. `pipx` is the exception: its recipe has also moved
+to PyPI, so `tsuku update` leaves it alone and `tsuku install pipx` replaces it (see
+the next section).
 
 ### When a recipe's source changes
 
@@ -553,7 +610,7 @@ Or configure via `config.toml` (see below).
 ### Checking Manually
 
 ```bash
-# See what's outdated
+# See what's outdated (names the tools it couldn't check)
 tsuku outdated
 
 # Update one tool
@@ -565,6 +622,23 @@ tsuku update --all
 # Preview changes
 tsuku update --all --dry-run
 ```
+
+"All tools are up to date!" from `tsuku outdated` means that every tool was
+checked, apart from those pinned to an exact version, which it leaves out. A tool
+it couldn't check is named on stderr with the reason. That's the case when its
+recipe or its latest version couldn't be loaded, and always when its recipe
+doesn't say where versions come from:
+
+```
+Couldn't check for updates:
+  example: pypi resolver: unexpected status code: 503
+```
+
+The exit code is 0 either way, so a script should read `--json`: `unchecked`
+lists these tools with `name` and `reason`, and is left out when there are none.
+An empty `updates` alone doesn't say that everything is current. A pinned tool can
+be in both lists: the version within its pin is known then, and the latest one
+overall isn't.
 
 ## User Configuration
 
