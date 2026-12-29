@@ -127,6 +127,7 @@ type EvalContext struct {
 	DownloadCache *DownloadCache    // For caching downloaded files (optional)
 	Constraints   *EvalConstraints  // Version constraints for constrained evaluation (optional)
 	Reporter      progress.Reporter // For emitting warnings during decomposition (optional)
+	KeyCacheDir   string            // For caching PGP keys; empty fetches a key anew for each check
 
 	// MacOSVersion is the macOS major version of the machine the plan is
 	// for, set only when the plan is generated on and for that machine.

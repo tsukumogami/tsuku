@@ -12,6 +12,7 @@ import (
 	"github.com/tsukumogami/tsuku/internal/executor"
 	"github.com/tsukumogami/tsuku/internal/install"
 	"github.com/tsukumogami/tsuku/internal/installevents"
+	"github.com/tsukumogami/tsuku/internal/platform"
 	"github.com/tsukumogami/tsuku/internal/progress"
 	"github.com/tsukumogami/tsuku/internal/recipe"
 	"github.com/tsukumogami/tsuku/internal/telemetry"
@@ -34,6 +35,11 @@ type planRetrievalConfig struct {
 	// CachedPlanFits reports whether a stored plan still belongs to the
 	// recipe. Nil accepts every plan.
 	CachedPlanFits func(*install.Plan) bool
+
+	// ChecksSignatures reports whether a stored plan was made with a check of
+	// every signature that the recipes of the tool and its dependencies name.
+	// Nil accepts every plan.
+	ChecksSignatures func(*install.Plan) bool
 }
 
 // versionResolver abstracts version resolution for testing.
@@ -49,6 +55,42 @@ type planGenerator interface {
 // planCacheReader abstracts reading cached plans for testing.
 type planCacheReader interface {
 	GetCachedPlan(tool, version string) (*install.Plan, error)
+}
+
+// hostTarget is the target that a plan for this machine is made for. As there,
+// the C library follows from the Linux family, and an unknown distribution has
+// no family.
+func hostTarget() platform.Target {
+	var family, libc string
+	if runtime.GOOS == "linux" {
+		libc = platform.DetectLibc()
+		if detected, err := platform.DetectFamily(); err == nil && detected != "" {
+			family, libc = detected, platform.LibcForFamily(detected)
+		}
+	}
+	return platform.NewTarget(runtime.GOOS+"/"+runtime.GOARCH, family, libc, platform.DetectGPU())
+}
+
+// signaturesIn returns the ChecksSignatures check for a tool's recipe.
+func signaturesIn(ctx context.Context, r *recipe.Recipe, loader actions.RecipeLoader, target recipe.Matchable) func(*install.Plan) bool {
+	return func(stored *install.Plan) bool {
+		return executor.CarriesSignatures(r, target, stored.Steps) &&
+			dependenciesCarrySignatures(ctx, loader, target, stored.Dependencies)
+	}
+}
+
+// dependenciesCarrySignatures is executor.CarriesSignatures for the
+// dependencies in a stored plan and theirs. A recipe that can't be loaded
+// counts as one whose signature is missing, since nothing says otherwise.
+func dependenciesCarrySignatures(ctx context.Context, loader actions.RecipeLoader, target recipe.Matchable, deps []install.PlanDependency) bool {
+	for _, dep := range deps {
+		r, err := loader.GetWithContext(ctx, dep.Tool, recipe.LoaderOptions{RequireEmbedded: installRequireEmbedded})
+		if err != nil || !executor.CarriesSignatures(r, target, dep.Steps) ||
+			!dependenciesCarrySignatures(ctx, loader, target, dep.Dependencies) {
+			return false
+		}
+	}
+	return true
 }
 
 // getOrGeneratePlan implements the two-phase plan retrieval flow:
@@ -107,6 +149,10 @@ func getOrGeneratePlanWith(
 		// plan is regenerated instead.
 		if cachedPlan != nil && cachedPlan.StorageVersion < install.PlanStorageVersion {
 			reporter.Status("Cached plan predates the current storage format, regenerating...")
+			cachedPlan = nil
+		}
+		if cachedPlan != nil && cfg.ChecksSignatures != nil && !cfg.ChecksSignatures(cachedPlan) {
+			reporter.Status("Cached plan doesn't fit the recipe, regenerating...")
 			cachedPlan = nil
 		}
 		// The same version number can stand for another program once the
@@ -674,6 +720,7 @@ func installWithDependencies(ctx context.Context, args installArgs, visited map[
 			return toolsource.PlanFits(cached, r) || own && change.Verdict != toolsource.Changed
 		},
 	}
+	planCfg.ChecksSignatures = signaturesIn(globalCtx, r, loader, hostTarget())
 	plan, err := getOrGeneratePlan(globalCtx, exec, mgr.GetState(), planCfg, reporter)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Failed to generate plan: %v\n", err)

@@ -106,6 +106,10 @@ type PlanConfig struct {
 	// uses bottletag.CrossMachineMacOSVersion, as `tsuku eval` and golden
 	// files need.
 	MacOSVersion int
+	// KeyCacheDir is where the PGP keys for signature checks are cached. If
+	// empty, the executor's own directory is used (see SetKeyCacheDir), and
+	// without either a key is fetched anew for each check.
+	KeyCacheDir string
 }
 
 // HostMacOSVersion returns the MacOSVersion for a plan targeting os/arch
@@ -273,6 +277,12 @@ func (e *Executor) GeneratePlan(ctx context.Context, cfg PlanConfig) (*Installat
 	// Store version for later use
 	e.version = versionInfo.Version
 
+	// Mutates cfg.KeyCacheDir so dependency plans, which have executors of
+	// their own, use the same directory.
+	if cfg.KeyCacheDir == "" {
+		cfg.KeyCacheDir = e.keyCacheDir
+	}
+
 	// Get downloader for checksum computation
 	// Callers must provide a Downloader; if nil, no checksums will be computed
 	downloader := cfg.Downloader
@@ -304,6 +314,7 @@ func (e *Executor) GeneratePlan(ctx context.Context, cfg PlanConfig) (*Installat
 		DownloadCache: cfg.DownloadCache,
 		Constraints:   cfg.Constraints,
 		Reporter:      cfg.Reporter,
+		KeyCacheDir:   cfg.KeyCacheDir,
 		MacOSVersion:  cfg.MacOSVersion,
 	}
 
@@ -944,6 +955,7 @@ func generateSingleDependencyPlan(
 		Constraints:        cfg.Constraints, // Propagate constraints for nested decomposition
 		PinnedVersion:      pinnedVersion,   // Bypass version resolution for pinned deps
 		MacOSVersion:       cfg.MacOSVersion,
+		KeyCacheDir:        cfg.KeyCacheDir,
 	}
 
 	plan, err := exec.GeneratePlan(ctx, depCfg)
