@@ -121,7 +121,7 @@ func ValidateDependencies(
 	var results []DepResult
 	for _, dep := range headerInfo.Dependencies {
 		// A library that the tool ships itself is neither recorded nor part of
-		// the system, so look for it first.
+		// the system, so look for it first. What it needs itself isn't checked.
 		if library := finder.find(dep); library != "" && finder.isOwn(library) {
 			results = append(results, DepResult{
 				Soname:       dep,
@@ -263,7 +263,7 @@ func validateSingleDependency(
 
 	case DepUnknown:
 		result.Status = ValidationFail
-		result.Error = "dependency not found in soname index or system patterns"
+		result.Error = "dependency not found through the run path in the tool's own folder, in the soname index or in the system patterns"
 	}
 
 	return result

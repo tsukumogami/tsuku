@@ -10,8 +10,7 @@ import (
 	"github.com/tsukumogami/tsuku/internal/realpath"
 )
 
-// systemSwiftDir holds macOS's own Swift libraries. They live in the dyld shared
-// cache, so none of them is on disk.
+// systemSwiftDir holds macOS's own Swift libraries.
 const systemSwiftDir = "/usr/lib/swift"
 
 // libraryFinder looks for the libraries of one program or library file where the
@@ -112,12 +111,18 @@ func (f libraryFinder) recordedLibrary(library string, state *install.State) (na
 	return "", "", false
 }
 
-// inSystemSwift reports whether the run path leads to macOS's Swift libraries for
-// dep, which can't be looked up on disk.
-func (f libraryFinder) inSystemSwift(dep string) bool {
+// inMacOS reports whether the run path leads to one of macOS's own libraries for
+// dep. They live in the dyld shared cache, so none of them is on disk, and only
+// known names count.
+func (f libraryFinder) inMacOS(dep string) bool {
 	for _, candidate := range f.candidates(dep) {
 		if filepath.Dir(candidate) == systemSwiftDir && strings.HasPrefix(filepath.Base(candidate), "libswift") {
 			return true
+		}
+		for _, known := range DefaultRegistry.darwinSonamePatterns {
+			if strings.HasPrefix(candidate, known) {
+				return true
+			}
 		}
 	}
 	return false
@@ -134,7 +139,7 @@ func (f libraryFinder) validateMachOReference(dep string, state *install.State) 
 	case library != "" && recorded:
 		result.Category, result.Recipe, result.Version = DepTsukuManaged, name, version
 		result.ResolvedPath = library
-	case library == "" && f.inSystemSwift(dep):
+	case library == "" && f.inMacOS(dep):
 		result.Category = DepPureSystem
 	case library == "":
 		result.Category, result.Status = DepUnknown, ValidationFail

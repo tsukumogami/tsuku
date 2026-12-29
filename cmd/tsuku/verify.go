@@ -563,6 +563,8 @@ func checkDependencyResults(results []verify.DepResult, verbose bool) bool {
 					tStatus = fmt.Sprintf("FAIL - %s", t.Error)
 					allPassed = false
 				}
+			case verify.DepOwnLibrary:
+				tStatus = "OK (shipped with the tool)"
 			default:
 				tStatus = fmt.Sprintf("UNKNOWN - %s", t.Error)
 				allPassed = false

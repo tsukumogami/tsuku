@@ -12,15 +12,48 @@ import (
 	"testing"
 )
 
-// universal returns a universal binary with content as its only slice.
-func universal(content []byte) []byte {
-	const offset = 4096
+// slice is the part of a universal binary for one architecture.
+type slice struct {
+	cpu     macho.Cpu
+	content []byte
+}
+
+// universal returns a universal binary with the given slices.
+func universal(slices ...slice) []byte {
+	const size = 4096 // of the header and of each slice
 	b := new(bytes.Buffer)
-	_ = binary.Write(b, binary.BigEndian, []uint32{0xcafebabe, 1,
-		uint32(mapGoArchToMachO(runtime.GOARCH)), 0, offset, uint32(len(content)), 12})
-	b.Write(make([]byte, offset-b.Len()))
-	b.Write(content)
+	_ = binary.Write(b, binary.BigEndian, []uint32{0xcafebabe, uint32(len(slices))})
+	for i, s := range slices {
+		_ = binary.Write(b, binary.BigEndian,
+			[]uint32{uint32(s.cpu), 0, uint32(size * (i + 1)), uint32(len(s.content)), 12})
+	}
+	for i, s := range slices {
+		b.Write(make([]byte, size*(i+1)-b.Len()))
+		b.Write(s.content)
+	}
 	return b.Bytes()
+}
+
+// The slices of a universal binary can have different run paths. The one for
+// this architecture counts, wherever it stands in the file.
+func TestExtractRpaths_UniversalBinary(t *testing.T) {
+	skipUnlessELF64(t)
+	other := testMachOProgram(macho.TypeExec, []string{"@loader_path/other"})
+	otherCPU := macho.CpuArm64
+	if runtime.GOARCH == "arm64" {
+		otherCPU = macho.CpuAmd64
+	}
+	binary.LittleEndian.PutUint32(other[4:], uint32(otherCPU))
+	content := universal(slice{otherCPU, other},
+		slice{mapGoArchToMachO(runtime.GOARCH), testMachOProgram(macho.TypeExec, []string{"@loader_path/own"})})
+
+	got, err := ExtractRpaths(writeTestFile(t, content))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"@loader_path/own"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("run paths = %q, want %q", got, want)
+	}
 }
 
 // The check of library files relies on ValidateHeader refusing a program, while
@@ -35,7 +68,7 @@ func TestReadHeader_Programs(t *testing.T) {
 	}{
 		{"ELF", testELFProgram(elf.ET_EXEC, "/bin/sh", "", "libone.so", "libtwo.so"), []string{"libone.so", "libtwo.so"}},
 		{"Mach-O", machOProgram, []string{"libone.dylib", "libtwo.dylib"}},
-		{"universal binary", universal(machOProgram), []string{"libone.dylib", "libtwo.dylib"}},
+		{"universal binary", universal(slice{mapGoArchToMachO(runtime.GOARCH), machOProgram}), []string{"libone.dylib", "libtwo.dylib"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -96,4 +129,17 @@ func TestDescribeNoDependencies(t *testing.T) {
 			t.Errorf("got %q, want statically linked", got)
 		}
 	})
+}
+
+// The aws command is such a program: it's linked at a fixed address and takes
+// zlib from the system. Any other library it can't find still fails.
+func TestValidateDependencies_FixedAddressProgram(t *testing.T) {
+	skipUnlessELF64(t)
+	const program = "tools/app-1.0/bin/app"
+	for library, pass := range map[string]bool{"libz.so.1": true, "libmissing.so.1": false} {
+		home := writeFiles(t, map[string][]byte{program: testELFProgram(elf.ET_EXEC, "/bin/sh", "", library)})
+		if reason := checkProgram(t, home, program, "linux", nil); (reason == "") != pass {
+			t.Errorf("%s passes = %v, want %v; reason: %s", library, reason == "", pass, reason)
+		}
+	}
 }

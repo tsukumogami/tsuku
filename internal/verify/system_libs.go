@@ -26,10 +26,10 @@ type SystemLibraryRegistry struct {
 	pathVariablePrefixes []string
 }
 
-// DefaultRegistry is the default system library registry with 55 patterns
+// DefaultRegistry is the default system library registry with 56 patterns
 // covering Linux and macOS system libraries.
 var DefaultRegistry = &SystemLibraryRegistry{
-	// Linux soname patterns (26 patterns)
+	// Linux soname patterns (27 patterns)
 	// These match libraries that are part of the base Linux system.
 	linuxSonamePatterns: []string{
 		// Virtual dynamic shared objects (kernel-provided, no files on disk)
@@ -73,6 +73,10 @@ var DefaultRegistry = &SystemLibraryRegistry{
 		// libsystemd ships with systemd itself, so it's on every systemd
 		// distribution and tsuku never provides it. Ubuntu 26.04's ls links it.
 		"libsystemd.so", // systemd client library (journal, sd-bus, login sessions)
+
+		// The package managers of the supported distributions need zlib, so it's
+		// on every one. A zlib installed by tsuku is recognized before this list.
+		"libz.so.1", // Compression library (used by the aws command, for one)
 	},
 
 	// macOS library patterns (10 patterns)

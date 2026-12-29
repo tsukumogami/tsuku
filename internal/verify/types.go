@@ -3,12 +3,12 @@ package verify
 
 import "fmt"
 
-// HeaderInfo contains validated header information for a shared library.
+// HeaderInfo contains validated header information for a shared library or a program.
 type HeaderInfo struct {
 	// Format identifies the binary format ("ELF" or "Mach-O")
 	Format string
 
-	// Type describes the file type ("shared object", "dynamic library", etc.)
+	// Type describes the file type ("shared object", "dynamic library", "executable", etc.)
 	Type string
 
 	// Architecture is the target architecture ("x86_64", "arm64", etc.)

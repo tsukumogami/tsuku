@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"github.com/tsukumogami/tsuku/internal/realpath"
@@ -199,8 +200,12 @@ func extractFatRpaths(path string) ([]string, error) {
 	}
 	defer func() { _ = ff.Close() }()
 
-	// RPATH should be the same across all architectures,
-	// so just extract from the first slice
+	// Read the slice that the dependencies come from; the slices can differ.
+	for _, arch := range ff.Arches {
+		if arch.Cpu == mapGoArchToMachO(runtime.GOARCH) {
+			return extractMachORpathsFromFile(arch.File, path)
+		}
+	}
 	if len(ff.Arches) > 0 {
 		return extractMachORpathsFromFile(ff.Arches[0].File, path)
 	}
