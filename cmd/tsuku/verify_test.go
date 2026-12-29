@@ -561,3 +561,50 @@ func TestVerifyBinaryIntegrityInternal_Mismatch(t *testing.T) {
 		t.Error("expected error for mismatched checksums")
 	}
 }
+
+// tsuku verify used to call every file without libraries statically linked, a
+// script among them.
+func TestValidateBinaryDependencies_SaysWhyNothingWasChecked(t *testing.T) {
+	cfg, cleanup := testutil.NewTestConfig(t)
+	defer cleanup()
+	script := filepath.Join(t.TempDir(), "tool")
+	if err := os.WriteFile(script, []byte("#!/bin/sh\necho tool\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, verbose := range []bool{true, false} {
+		var results []verify.DepResult
+		var err error
+		out, _ := captureStreams(t, func() {
+			results, err = validateBinaryDependencies([]string{script}, &install.State{}, cfg, verbose)
+		})
+		if err != nil || len(results) != 0 {
+			t.Fatalf("validateBinaryDependencies() = %v, %v, want nothing", results, err)
+		}
+		want := ""
+		if verbose {
+			want = "    tool: not checked (a script or another file that isn't a program)\n"
+		}
+		if out != want {
+			t.Errorf("verbose=%v: output = %q, want %q", verbose, out, want)
+		}
+	}
+}
+
+func TestCheckDependencyResults_OwnLibrary(t *testing.T) {
+	own := verify.DepResult{Soname: "libown.so.1", Category: verify.DepOwnLibrary, Status: verify.ValidationPass}
+	missing := verify.DepResult{Soname: "libgone.so.1", Category: verify.DepUnknown, Status: verify.ValidationFail, Error: "dependency not found"}
+
+	out, _ := captureStreams(t, func() {
+		if !checkDependencyResults([]verify.DepResult{own}, true) {
+			t.Error("a tool's own library fails verification")
+		}
+	})
+	if want := "    libown.so.1: OK (shipped with the tool)\n"; !strings.HasPrefix(out, want) {
+		t.Errorf("output = %q, want it to start with %q", out, want)
+	}
+
+	if checkDependencyResults([]verify.DepResult{own, missing}, false) {
+		t.Error("a missing library passes beside one of the tool's own")
+	}
+}

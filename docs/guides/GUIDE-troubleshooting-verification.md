@@ -62,8 +62,9 @@ Error: ABI validation failed: interpreter /lib64/ld-linux-x86-64.so.2 not found
 Error: Dependency validation failed: libunknown.so.1 - UNKNOWN
 ```
 
-**Cause**: The library depends on a shared library that:
+**Cause**: The tool or library depends on a shared library that:
 - Isn't a recognized system library
+- Isn't found in the tool's own folder, where the program itself would look for it
 - Isn't provided by tsuku
 - Isn't from an external package manager
 
