@@ -21,6 +21,14 @@ min_version = "2.38"
 action = "homebrew"
 formula = "ggml"
 
+# An install from a stored plan doesn't know the runtime dependencies of a
+# dependency, so the path to libgomp is set here. The backends in libexec find it
+# through libggml-base, which is always loaded first.
+[[steps]]
+action = "set_rpath"
+binaries = ["lib/libggml.so", "lib/libggml-base.so"]
+rpath = "$ORIGIN:{libs_dir}/libgomp-{deps.libgomp.version}/lib"
+
 # The BLAS and Vulkan backends need openblas and shaderc, which have no recipe.
 [[steps]]
 action = "run_command"
