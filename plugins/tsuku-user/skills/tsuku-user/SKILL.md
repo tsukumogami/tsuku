@@ -150,6 +150,27 @@ The warning doesn't change the exit code. With `--dry-run`, install and update r
 the tool and list its limits instead. Background updates, `--plan` and `--sandbox`
 don't print the warning.
 
+**A retired recipe**: `recipe '<tool>' can't be installed anymore: <reason>` means that
+the recipe is kept only to say why the tool is gone and what to use instead, if there is
+a successor. No flag or version gets around it. A tool that depends on it can't be
+installed or updated either, even if the dependency is installed; the message names the
+dependency and its reason. Reinstalling it works only from the plan tsuku stored for that
+version, so not with `--fresh`. A dry run doesn't mention a retired dependency, so the
+real install or update can still refuse. A version you already have keeps working,
+and `tsuku run` still uses it. `tsuku outdated` says that it gets no more updates (not
+with `--json`), `tsuku update <tool>` exits 6 with the reason, and `tsuku update --all` names it, counts the
+tool as up to date and goes on with the others. `outdated` and `update --all` skip a
+tool pinned to an exact version without a word, as always. `tsuku remove <tool>` removes
+the tool, or exits 8 and names the tools that still need it; `--force` removes it anyway.
+
+**A tool that became a library**: when a recipe changes from a tool to a library, the
+version you installed as a tool stays and gets no more updates; `update` and `outdated`
+say so, as for a retired recipe. Tools that need the library get it by themselves.
+`tsuku install <tool>` installs the library next to the old tool, and `tsuku remove
+<tool>` removes only the old tool. If a tool that needs the library is installed,
+`remove` may take the old tool for what it needs and ask for `--force`; the library stays
+in any case.
+
 **Switching versions**: `activate` and `rollback` both re-point everything tsuku
 owns for that tool — the `$TSUKU_HOME/bin` symlinks and the shell integration.
 Rollback is one level deep and does not change the version pin. The version you
@@ -581,7 +602,7 @@ Or configure via `config.toml` (see below).
 ### Checking Manually
 
 ```bash
-# See what's outdated
+# See what's outdated (names the tools it couldn't check)
 tsuku outdated
 
 # Update one tool
@@ -593,6 +614,23 @@ tsuku update --all
 # Preview changes
 tsuku update --all --dry-run
 ```
+
+"All tools are up to date!" from `tsuku outdated` means that every tool was
+checked, apart from those pinned to an exact version, which it leaves out. A tool
+it couldn't check is named on stderr with the reason. That's the case when its
+recipe or its latest version couldn't be loaded, and always when its recipe
+doesn't say where versions come from:
+
+```
+Couldn't check for updates:
+  example: pypi resolver: unexpected status code: 503
+```
+
+The exit code is 0 either way, so a script should read `--json`: `unchecked`
+lists these tools with `name` and `reason`, and is left out when there are none.
+An empty `updates` alone doesn't say that everything is current. A pinned tool can
+be in both lists: the version within its pin is known then, and the latest one
+overall isn't.
 
 ## User Configuration
 

@@ -1,7 +1,6 @@
 // Package requeue flips blocked queue entries to pending when their
-// missing dependency recipes have been resolved. A dependency is
-// considered resolved if its name appears as a "success" entry in
-// the unified queue.
+// missing dependency recipes have been resolved, as told by
+// batch.SolvedDependencies.
 package requeue
 
 import (
@@ -23,27 +22,18 @@ type Change struct {
 }
 
 // Run checks each blocked entry in the queue and flips it to pending if all
-// its dependency blockers appear as "success" entries in the queue. It modifies
-// the queue in place and does not perform any queue I/O (the caller loads and
-// saves the queue).
+// its dependency blockers are in resolved. It modifies the queue in place and
+// does not perform any queue I/O (the caller loads and saves the queue).
 //
 // An entry's blocking dependencies come from legacy failure records whose
 // package_id is the entry's source, plus per-recipe records under the entry's
 // name (blocker.LoadBlockerIndex). Matching legacy records by bare name (the
 // part of the package_id after the colon) instead would miss any entry whose
 // name differs from its source's identifier, such as hub (github:github/hub).
-func Run(queue *batch.UnifiedQueue, failuresDir string) (*Result, error) {
+func Run(queue *batch.UnifiedQueue, failuresDir string, resolved map[string]bool) (*Result, error) {
 	index, err := blocker.LoadBlockerIndex(failuresDir)
 	if err != nil {
 		return nil, err
-	}
-
-	// Build resolved set from queue entries with status "success"
-	resolved := make(map[string]bool)
-	for _, entry := range queue.Entries {
-		if entry.Status == batch.StatusSuccess {
-			resolved[entry.Name] = true
-		}
 	}
 
 	result := &Result{}

@@ -356,11 +356,13 @@ func (s *ToolSnapshot) remove(version string, failed VersionState) error {
 	// that can't be deleted.
 	_ = os.RemoveAll(s.m.config.ToolDir(s.name, version))
 
-	retained := s.m.recordedPaths()
-	for _, ca := range failed.CleanupActions {
-		// Without the state, any of them may belong to another version.
-		if retained != nil && !retained[ca.Path] {
-			s.m.executeSingleCleanup(ca)
+	// Without the state, any of the files may belong to another version.
+	if state, err := s.m.state.Load(); err == nil {
+		retained := recordedPaths(state)
+		for _, ca := range failed.CleanupActions {
+			if !retained[ca.Path] {
+				s.m.executeSingleCleanup(ca)
+			}
 		}
 	}
 	for _, path := range s.m.outsideFiles(VersionState{

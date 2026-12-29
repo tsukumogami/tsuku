@@ -16,6 +16,7 @@ import (
 	"github.com/tsukumogami/tsuku/internal/recipe"
 	"github.com/tsukumogami/tsuku/internal/telemetry"
 	"github.com/tsukumogami/tsuku/internal/toolsource"
+	"github.com/tsukumogami/tsuku/internal/updates"
 	"github.com/tsukumogami/tsuku/internal/validate"
 )
 
@@ -170,6 +171,16 @@ func installEvalDepsCallback(deps []string, autoAccept bool) error {
 	return installEvalDeps(deps, autoAccept)
 }
 
+// hiddenWithoutUpdates reports whether the tool is installed but hidden, and
+// its recipe can't update it anymore.
+func hiddenWithoutUpdates(cfg *config.Config, tool string) bool {
+	if hidden, err := install.IsHidden(cfg, tool); err != nil || !hidden {
+		return false
+	}
+	r, err := loader.Get(tool, recipe.LoaderOptions{})
+	return err == nil && updates.NoMoreUpdates(r) != ""
+}
+
 // shouldInstallRuntimeDep reports whether depRecipe applies to the current
 // runtime platform. A recipe with platform constraints (supported_os,
 // supported_arch, unsupported_platforms, supported_libc) that exclude the
@@ -179,9 +190,10 @@ func installEvalDepsCallback(deps []string, autoAccept bool) error {
 //
 // Returns true if depRecipe is nil so a missing recipe defers the decision
 // to the recursive installWithDependencies call (which will surface the
-// lookup error in its standard form).
+// lookup error in its standard form). A retired recipe defers it too, so that
+// the install is refused with the reason.
 func shouldInstallRuntimeDep(depRecipe *recipe.Recipe) bool {
-	if depRecipe == nil {
+	if depRecipe == nil || depRecipe.Retired() {
 		return true
 	}
 	return depRecipe.SupportsPlatformRuntime()
@@ -306,7 +318,10 @@ func installWithDependencies(ctx context.Context, args installArgs, visited map[
 	// Not under --reinstall either. Exposing only creates symlinks; it never
 	// touches the payload. Someone repairing a hidden tool's files would get
 	// links to the same broken files and a success message.
-	if isExplicit && parent == "" && reqVersion == "" && versionConstraint == "" && !reinstall {
+	//
+	// Nor when the recipe has nothing to offer for the tool anymore: a retired
+	// one is refused below, and a library is installed beside the tool.
+	if isExplicit && parent == "" && reqVersion == "" && versionConstraint == "" && !reinstall && !hiddenWithoutUpdates(cfg, toolName) {
 		wasHidden, err := install.CheckAndExposeHidden(ctx, mgr, toolName)
 		if err != nil {
 			reporter.Warn("failed to check hidden status: %v", err)
@@ -375,6 +390,19 @@ func installWithDependencies(ctx context.Context, args installArgs, visited map[
 		return err
 	}
 
+	// A retired recipe installs nothing, whatever the version and whoever asks.
+	// A version that is already installed stays as it is.
+	if err := r.RetiredError(); err != nil {
+		return err
+	}
+
+	// The recipe of an installed tool may have become a library's. Only
+	// somebody who asks for it, or a tool that needs it, gets the library: for
+	// an update it would be something else than what is installed.
+	if isInstalled && r.IsLibrary() && !args.MaySwitchSource && !args.AsDependency {
+		return noUpdatesFor(toolName, r)
+	}
+
 	// An update stops here when the recipe installs from another source than
 	// the active version came from. This comes before anything that warns or
 	// installs, so a stopped update leaves no trace of its own.
@@ -390,7 +418,11 @@ func installWithDependencies(ctx context.Context, args installArgs, visited map[
 		// go back to.
 		before = recorded
 	}
-	if !args.MaySwitchSource {
+	// A library that another tool needs is the exception while only a tool of
+	// that name is installed: it goes beside the tool and replaces nothing, and
+	// without it the other tool would lack its library.
+	addsLibrary := r.IsLibrary() && args.AsDependency && mgr.GetInstalledLibraryVersion(toolName) == ""
+	if !args.MaySwitchSource && !addsLibrary {
 		if held := toolsource.Check(ctx, toolName, installedState, r, versionConstraint); held != nil {
 			return stopAtSource(held, args)
 		}
@@ -442,7 +474,13 @@ func installWithDependencies(ctx context.Context, args installArgs, visited map[
 
 	// Check if this is a library recipe
 	if r.IsLibrary() {
-		return installLibrary(ctx, toolName, reqVersion, reinstall, mgr, telemetryClient, reporter)
+		if err := installLibrary(ctx, toolName, reqVersion, reinstall, mgr, telemetryClient, reporter); err != nil {
+			return err
+		}
+		if isInstalled && !args.AsDependency {
+			reporter.Log("%s is a library now. The tool of that name stays installed too. To remove it, run: tsuku remove %s", toolName, toolName)
+		}
+		return nil
 	}
 
 	// Check and display system dependency instructions (for explicit installs only)
@@ -809,7 +847,9 @@ func installWithDependencies(ctx context.Context, args installArgs, visited map[
 		// version still claims the path.
 		if reinstall {
 			newCleanup := convertCleanupActions(exec.GetCleanupActions())
-			mgr.ExecuteStaleCleanup(install.StaleCleanupActions(priorCleanup, newCleanup))
+			if err := mgr.ExecuteStaleCleanup(install.StaleCleanupActions(priorCleanup, newCleanup)); err != nil {
+				reporter.Warn("%v", err)
+			}
 		}
 
 		// Update state with explicit flag, parent, and dependencies

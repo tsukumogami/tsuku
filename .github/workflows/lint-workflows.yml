@@ -142,6 +142,11 @@ jobs:
       # and `tsuku` are stand-ins, and a hang fails its case after ten seconds.
       - name: Check a leftover podman helper can't hold up the sandbox families
         run: scripts/test-sandbox-families_test.sh
+      # How regenerate-golden.sh finds a recipe and its latest version: from the checkout,
+      # with the reason shown when the lookup fails, and with tsuku's background updater
+      # off. Hermetic: `tsuku` is a stand-in.
+      - name: Check regenerate-golden.sh shows why a version lookup failed
+        run: scripts/regenerate-golden_test.sh
       # Copied into .claude/shirabe-extensions/verification-map.json (the /work-on verification map), with any deliberate differences noted in work-on.md beside it; change all three together.
       # release-prepare.yml names the checks a release needs green on its commit. A
       # renamed job, or one whose `if:` skips it on a dispatch, would refuse every release,

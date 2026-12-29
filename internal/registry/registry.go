@@ -36,10 +36,11 @@ type Registry struct {
 // - DisableCompression: prevents decompression bomb attacks
 // - Proper timeouts
 // - HTTPS_PROXY, HTTP_PROXY and NO_PROXY honored
+// - A request sent again after a 5xx answer or a timeout (see retryTransport)
 func NewRegistryHTTPClient() *http.Client {
 	return &http.Client{
 		Timeout: config.GetAPITimeout(),
-		Transport: &http.Transport{
+		Transport: &retryTransport{next: &http.Transport{
 			Proxy:              httputil.ProxyFromEnvironment(),
 			DisableCompression: true, // CRITICAL: Prevents decompression bomb attacks
 			DialContext: (&net.Dialer{
@@ -49,7 +50,7 @@ func NewRegistryHTTPClient() *http.Client {
 			TLSHandshakeTimeout:   10 * time.Second,
 			ResponseHeaderTimeout: 10 * time.Second,
 			ExpectContinueTimeout: 1 * time.Second,
-		},
+		}},
 	}
 }
 
@@ -149,7 +150,7 @@ func (r *Registry) fetchRemoteRecipe(ctx context.Context, name string) ([]byte, 
 			Type:    ErrTypeNetwork,
 			Recipe:  name,
 			Message: "failed to create request",
-			Err:     err,
+			Err:     httputil.HideLogin(err),
 		}
 	}
 
@@ -258,7 +259,7 @@ func (r *Registry) fetchRemoteDiscoveryEntry(ctx context.Context, relPath string
 			Type:    ErrTypeNetwork,
 			Recipe:  relPath,
 			Message: "failed to create request",
-			Err:     err,
+			Err:     httputil.HideLogin(err),
 		}
 	}
 

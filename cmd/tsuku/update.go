@@ -13,8 +13,10 @@ import (
 	"github.com/tsukumogami/tsuku/internal/install"
 	"github.com/tsukumogami/tsuku/internal/installevents"
 	"github.com/tsukumogami/tsuku/internal/progress"
+	"github.com/tsukumogami/tsuku/internal/recipe"
 	"github.com/tsukumogami/tsuku/internal/telemetry"
 	"github.com/tsukumogami/tsuku/internal/toolsource"
+	"github.com/tsukumogami/tsuku/internal/updates"
 	"github.com/tsukumogami/tsuku/internal/version"
 )
 
@@ -98,6 +100,12 @@ Examples:
 			loader.CacheRecipe(toolName, r)
 		}
 
+		if err := noUpdatesFor(toolName, r); err != nil {
+			printError(err)
+			fmt.Fprintf(os.Stderr, "Version %s stays installed. To remove it, run: tsuku remove %s\n", previousVersion, toolName)
+			exitWithCode(ExitInstallFailed)
+		}
+
 		// Read the Requested field to respect install-time version constraint.
 		// This ensures "tsuku update node" after "tsuku install node@18" stays
 		// within 18.x.y instead of jumping to the absolute latest.
@@ -176,6 +184,18 @@ Examples:
 			telemetryClient.Send(event)
 		}
 	},
+}
+
+// noUpdatesFor returns an updates.NoUpdatesError when recipe r has no update to offer
+// for the installed tool. r may be nil, for a recipe that couldn't be loaded.
+func noUpdatesFor(tool string, r *recipe.Recipe) error {
+	if r == nil {
+		return nil
+	}
+	if why := updates.NoMoreUpdates(r); why != "" {
+		return &updates.NoUpdatesError{Tool: tool, Why: why}
+	}
+	return nil
 }
 
 // updateOutcomeMessage returns the user-facing summary line for an
@@ -352,6 +372,11 @@ func runUpdateAll(cmd *cobra.Command) {
 		}
 		if loadErr == nil && r != nil {
 			loader.CacheRecipe(tool.Name, r)
+		}
+		if err := noUpdatesFor(tool.Name, r); err != nil {
+			printStderrf("%v", err)
+			upToDate++
+			continue
 		}
 
 		if updateDryRun {

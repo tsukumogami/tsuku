@@ -42,6 +42,22 @@ RECIPE_BASE="$REPO_ROOT/internal/recipe/recipes"
 GOLDEN_BASE="$REPO_ROOT/testdata/golden/plans"
 TSUKU="$REPO_ROOT/tsuku"
 
+# Take every recipe tsuku looks up by name, dependencies included, from this checkout.
+# The published recipes can lag behind it: right after a merge, or on a branch.
+export TSUKU_REGISTRY_URL="$REPO_ROOT"
+
+# The background updater inherits that address and would update the tools installed on
+# this machine from this checkout's recipes. The first setting stops it from looking for
+# updates, the other two from installing one it found earlier.
+export TSUKU_NO_UPDATE_CHECK=1 CI=true TSUKU_AUTO_UPDATE=0
+
+# What the last tsuku command wrote to stderr
+TSUKU_ERR=$(mktemp)
+# The plan that told which version an install picks, and the platform it's for
+PICKED_PLAN=$(mktemp)
+PICKED_FOR=""
+trap 'rm -f "$TSUKU_ERR" "$PICKED_PLAN"' EXIT
+
 # Parse arguments
 RECIPE=""
 FILTER_VERSION=""
@@ -208,6 +224,18 @@ if [[ -z "$PLATFORMS" ]]; then
     exit 2
 fi
 
+# make_plan <os:arch:family> [<tsuku eval argument>...]: the recipe's plan for that platform
+make_plan() {
+    local os arch family
+    IFS=: read -r os arch family <<< "$1"
+    shift
+    local args=(--recipe "$RECIPE_PATH" --os "$os" --arch "$arch" --install-deps "$@")
+    if [[ -n "$family" ]]; then
+        args+=(--linux-family "$family")
+    fi
+    "$TSUKU" eval "${args[@]}" 2>"$TSUKU_ERR"
+}
+
 # Determine versions to regenerate
 if [[ -n "$FILTER_VERSION" ]]; then
     # Normalize version (add v prefix if missing for filename)
@@ -242,10 +270,24 @@ elif [[ -d "$GOLDEN_DIR" ]] && ls "$GOLDEN_DIR"/*.json >/dev/null 2>&1; then
         fi
     done | sort -u)
 else
-    # Get latest version (versions may or may not have 'v' prefix depending on source)
-    LATEST=$("$TSUKU" versions "$RECIPE" 2>/dev/null | grep -E '^\s+' | head -1 | xargs || true)
+    # Take the version an install picks. `tsuku versions` can't tell: it lists prereleases
+    # too, and the newest of them comes first. Making a plan downloads the recipe's files,
+    # so this one is kept and used below.
+    PICKED_FOR="${PLATFORMS%% *}"
+    if ! make_plan "$PICKED_FOR" > "$PICKED_PLAN"; then
+        echo "Could not resolve latest version for $RECIPE: tsuku eval failed" >&2
+        grep -v '^[[:space:]]*$' "$TSUKU_ERR" | tail -3 | sed 's/^/    /' >&2 || true
+        exit 1
+    fi
+    LATEST=$(jq -r '.version // empty' "$PICKED_PLAN" || true)
     if [[ -z "$LATEST" ]]; then
-        echo "Could not resolve latest version for $RECIPE" >&2
+        echo "Could not resolve latest version for $RECIPE: the plan names no version" >&2
+        exit 1
+    fi
+    # What tsuku calls the version of a recipe without a version source. A plan stored
+    # under it would never change with the program, so it would check nothing.
+    if [[ "$LATEST" == dev ]]; then
+        echo "The recipe $RECIPE names no version to store a plan for" >&2
         exit 1
     fi
     # Ensure version has v prefix for filename consistency
@@ -260,8 +302,6 @@ fi
 # print "Failed" and exit 0, so callers published less than they asked for without knowing.
 GENERATED=0
 FAILED=()
-EVAL_ERR=$(mktemp)
-trap 'rm -f "$EVAL_ERR"' EXIT
 for VERSION in $VERSIONS; do
     # Remove v prefix for tsuku eval (it expects version without v)
     VERSION_NO_V="${VERSION#v}"
@@ -282,19 +322,18 @@ for VERSION in $VERSIONS; do
             OUTPUT="$GOLDEN_DIR/${VERSION}-${os}-${arch}.json"
         fi
 
-        # Build eval command arguments
-        # Use --pin-from when an existing golden file exists so dependency
-        # versions stay pinned (matches validate-golden.sh behavior).
-        eval_args=(--recipe "$RECIPE_PATH" --os "$os" --arch "$arch" --version "$VERSION_NO_V" --install-deps)
-        if [[ -f "$OUTPUT" ]]; then
-            eval_args+=(--pin-from "$OUTPUT")
-        fi
-        if [[ -n "$family" ]]; then
-            eval_args+=(--linux-family "$family")
+        if [[ "$platform_desc" == "$PICKED_FOR" ]]; then
+            plan=(cat "$PICKED_PLAN")
+        else
+            plan=(make_plan "$platform_desc" --version "$VERSION_NO_V")
+            # Use --pin-from when an existing golden file exists so dependency
+            # versions stay pinned (matches validate-golden.sh behavior).
+            if [[ -f "$OUTPUT" ]]; then
+                plan+=(--pin-from "$OUTPUT")
+            fi
         fi
 
-        if "$TSUKU" eval "${eval_args[@]}" 2>"$EVAL_ERR" | \
-            jq 'del(.generated_at, .recipe_source)' > "$OUTPUT.tmp"; then
+        if "${plan[@]}" | jq 'del(.generated_at, .recipe_source)' > "$OUTPUT.tmp"; then
             mv "$OUTPUT.tmp" "$OUTPUT"
             echo "  Generated: $OUTPUT"
             GENERATED=$((GENERATED + 1))
@@ -302,7 +341,7 @@ for VERSION in $VERSIONS; do
             rm -f "$OUTPUT.tmp"
             echo "  Failed: $OUTPUT" >&2
             # The reason, which used to be discarded with eval's stderr.
-            grep -v '^[[:space:]]*$' "$EVAL_ERR" | tail -3 | sed 's/^/    /' >&2
+            grep -v '^[[:space:]]*$' "$TSUKU_ERR" | tail -3 | sed 's/^/    /' >&2
             FAILED+=("$(basename "$OUTPUT")")
         fi
     done

@@ -27,6 +27,7 @@ type LoaderOptions struct {
 
 // Loader handles loading and discovering recipes from multiple providers.
 type Loader struct {
+	ctx              context.Context // What Get loads under; see SetContext
 	providers        []RecipeProvider
 	recipes          map[string]*Recipe        // In-memory parsed cache
 	recipeSources    map[string]RecipeSource   // Tracks which source each cached recipe came from
@@ -41,6 +42,7 @@ type Loader struct {
 // Providers are consulted in order; earlier providers shadow later ones.
 func NewLoader(providers ...RecipeProvider) *Loader {
 	return &Loader{
+		ctx:           context.Background(),
 		providers:     providers,
 		recipes:       make(map[string]*Recipe),
 		recipeSources: make(map[string]RecipeSource),
@@ -54,11 +56,17 @@ func (l *Loader) SetConstraintLookup(lookup ConstraintLookup) {
 	l.constraintLookup = lookup
 }
 
-// Get retrieves a recipe by name.
+// SetContext sets the context Get loads recipes under, so that canceling it
+// also ends a download Get is waiting for. The default is never canceled.
+func (l *Loader) SetContext(ctx context.Context) {
+	l.ctx = ctx
+}
+
+// Get retrieves a recipe by name, under the context SetContext was given.
 // Priority follows the provider order, with in-memory cache checked first.
 // When opts.RequireEmbedded is true, only checks embedded providers.
 func (l *Loader) Get(name string, opts LoaderOptions) (*Recipe, error) {
-	return l.GetWithContext(context.Background(), name, opts)
+	return l.GetWithContext(l.ctx, name, opts)
 }
 
 // GetWithContext retrieves a recipe by name with context support.

@@ -60,6 +60,9 @@ var applyUpdatesCmd = &cobra.Command{
 				}
 				if r, err := loadRecipeForTool(ctx, args.Tool, state, cfg); err == nil && r != nil {
 					loader.CacheRecipe(args.Tool, r)
+					if err := noUpdatesFor(args.Tool, r); err != nil {
+						return err
+					}
 				}
 				return runInstallWithReporter(ctx, args)
 			}),
