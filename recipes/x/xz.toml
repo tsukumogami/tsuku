@@ -16,6 +16,7 @@ supported_os = ["linux"]
 
 [[steps]]
   action = "install_binaries"
+  install_mode = "directory"
   binaries = ["bin/lzmadec", "bin/lzmainfo", "bin/xz", "bin/xzdec", "bin/xzdiff", "bin/xzgrep", "bin/xzless", "bin/xzmore"]
 
 [verify]
