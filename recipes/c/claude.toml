@@ -14,7 +14,8 @@ executables = ["claude"]
 
 # npm runs here without install scripts. The package's own script would put the
 # program for this platform in place of a stub that only prints an error, so link
-# the program, which npm has already downloaded as an optional dependency.
+# the program, which npm has already downloaded as an optional dependency. Older
+# versions name no such dependency and run as npm links them.
 [[steps]]
 action = "run_command"
 description = "Link claude to the program for this platform"
@@ -25,6 +26,7 @@ case "$(uname -m)" in
   aarch64|arm64) platform=linux-arm64 ;;
   *) echo "Claude Code has no program for $(uname -m)" >&2; exit 1 ;;
 esac
+grep -q "\\"@anthropic-ai/claude-code-$platform\\"" node_modules/@anthropic-ai/claude-code/package.json || exit 0
 program="node_modules/@anthropic-ai/claude-code-$platform/claude"
 if [ ! -f "$program" ] || [ ! -x "$program" ]; then
   echo "@anthropic-ai/claude-code {version} came without a program for $platform" >&2
