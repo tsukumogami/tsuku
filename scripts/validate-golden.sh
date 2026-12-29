@@ -1,9 +1,19 @@
 #!/usr/bin/env bash
 # Validate golden files for a single recipe
-# Usage: ./scripts/validate-golden.sh <recipe> [--recipe <path>] [--os <linux|darwin>] [--category <embedded|registry>] [--golden-dir <path>]
+# Usage: ./scripts/validate-golden.sh <recipe> [--recipe <path>] [--os <linux|darwin>] [--category <embedded|registry>] [--golden-dir <path>] [--base-recipe <path>]
 #
 # Compares current plan generation output against stored golden files.
 # Uses fast hash comparison first, then shows diff on mismatch.
+#
+# With --base-recipe, a plan that differs from its golden file is also compared with the
+# plan the same tsuku makes from that other recipe, normally main's. That tells what the
+# recipe change does from what tsuku has changed since the golden file was stored:
+#   - fails when both recipes give the same plan, since the difference isn't the change's
+#   - fails when what is downloaded differs between the two recipes: an address, a
+#     checksum, a lock file, or a package named for a package manager
+#   - fails when the change drops a platform that has a golden file
+#   - otherwise passes, and prints the whole difference (also into $GITHUB_STEP_SUMMARY)
+# It is for registry recipes, whose golden files are made anew after the merge.
 #
 # Golden files are organized by category:
 #   - Embedded recipes: <golden-base>/embedded/<recipe>/
@@ -20,6 +30,7 @@
 # Exit codes:
 #   0: All golden files match
 #   1: Mismatch detected (with diff output), or a plan could not be generated
+#      (with --base-recipe: one of the failures listed above)
 #   2: Error (missing files, invalid recipe, etc.)
 #   3: Nothing compared: no supported platform applies (e.g. --os filters them all out)
 
@@ -63,6 +74,7 @@ CUSTOM_RECIPE_PATH=""
 FILTER_OS=""
 CATEGORY=""
 CUSTOM_GOLDEN_DIR=""
+BASE_RECIPE=""
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -70,8 +82,9 @@ while [[ $# -gt 0 ]]; do
         --os)         FILTER_OS="$2"; shift 2 ;;
         --category)   CATEGORY="$2"; shift 2 ;;
         --golden-dir) CUSTOM_GOLDEN_DIR="$2"; shift 2 ;;
+        --base-recipe) BASE_RECIPE="$2"; shift 2 ;;
         -h|--help)
-            echo "Usage: $0 <recipe> [--recipe <path>] [--os <linux|darwin>] [--category <embedded|registry>] [--golden-dir <path>]"
+            echo "Usage: $0 <recipe> [--recipe <path>] [--os <linux|darwin>] [--category <embedded|registry>] [--golden-dir <path>] [--base-recipe <path>]"
             echo ""
             echo "Validate golden files for a recipe."
             echo ""
@@ -80,6 +93,7 @@ while [[ $# -gt 0 ]]; do
             echo "  --os <os>             Only validate golden files for the specified OS (linux or darwin)"
             echo "  --category <cat>      Force category (embedded or registry). Auto-detected if not specified."
             echo "  --golden-dir <dir>    Use custom golden files directory"
+            echo "  --base-recipe <path>  Accept a difference that comes from changing this recipe, if no download changes"
             exit 0
             ;;
         -*)        echo "Unknown flag: $1" >&2; exit 2 ;;
@@ -90,6 +104,11 @@ done
 # Validate arguments
 if [[ -z "$RECIPE" ]]; then
     echo "Usage: $0 <recipe> [--recipe <path>] [--os <linux|darwin>]" >&2
+    exit 2
+fi
+
+if [[ -n "$BASE_RECIPE" && ! -f "$BASE_RECIPE" ]]; then
+    echo "Base recipe not found: $BASE_RECIPE" >&2
     exit 2
 fi
 
@@ -528,6 +547,130 @@ if is_recipe_excluded_from_code_validation "$RECIPE"; then
     exit 0
 fi
 
+# Generate a plan, constrained by a golden file, without the fields that change every time
+make_plan() {  # make_plan <recipe path> <golden file> <version> <os> <arch> <family>
+    local args=(--recipe "$1" --os "$4" --arch "$5" --version "$3" --install-deps --pin-from "$2")
+    if [[ -n "$6" ]]; then
+        args+=(--linux-family "$6")
+    fi
+    "$TSUKU" eval "${args[@]}" 2>/dev/null | jq 'del(.generated_at, .recipe_source, .storage_version)'
+}
+
+# What a plan downloads, one line per step: addresses, checksums and lock files, the names
+# given to package managers, and the addresses in a command.
+downloads() {  # downloads <plan>
+    jq -cS '
+        def pinned: with_entries(select(.key | IN(
+            "url", "fallback_urls", "checksum", "checksum_url", "signature_url", "signature_key_url",
+            "key_url", "key_sha256", "repo", "tap", "package", "packages", "distribution", "module",
+            "install_module", "crate", "gem", "go_sum", "lock_data", "lock_checksum",
+            "locked_requirements", "package_lock", "flake_ref", "locks")));
+        [.. | objects | select(has("action")) |
+            {step: pinned,
+             params: (.params // {} | pinned),
+             command: [.params.command? // "" | tostring | scan("https?://[^\\s\"\u0027\\\\]+")]} |
+            select(.step != {} or .params != {} or .command != [])] | unique | .[]' "$1"
+}
+
+# With --base-recipe: write to the log and to the job's summary. GitHub drops a summary
+# over 1 MiB whole, so beyond a margin the rest stays in the log.
+SUMMARY_LIMIT="${SUMMARY_LIMIT:-900000}"
+note() {  # note <file>
+    cat "$1"
+    [[ -n "${GITHUB_STEP_SUMMARY:-}" ]] || return 0
+    local size=0
+    if [[ -f "$GITHUB_STEP_SUMMARY" ]]; then
+        size=$(wc -c < "$GITHUB_STEP_SUMMARY")
+    fi
+    if (( size + $(wc -c < "$1") > SUMMARY_LIMIT )); then
+        echo "- \`$RECIPE\`: more in the job's log, there's no room for it here" >> "$GITHUB_STEP_SUMMARY"
+    else
+        cat "$1" >> "$GITHUB_STEP_SUMMARY"
+    fi
+}
+
+# Keep a difference for the report, once for all the plans it's the same in
+keep_difference() {  # keep_difference <kind> <golden filename> <from> <to>
+    local kept="$TEMP_DIR/difference" key
+    diff -u "$3" "$4" | tail -n +3 > "$kept" || true
+    [[ -s "$kept" ]] || return 0
+    key=$(sha256sum "$kept" | cut -d' ' -f1)
+    mkdir -p "$TEMP_DIR/$1"
+    mv "$kept" "$TEMP_DIR/$1/$key.diff"
+    echo "${2%.json}" >> "$TEMP_DIR/$1/$key.plans"
+}
+
+report_differences() {  # report_differences <kind> <heading>
+    local file
+    for file in "$TEMP_DIR/$1"/*.diff; do
+        [[ -f "$file" ]] || continue
+        {
+            echo ""
+            echo "<details><summary>$2 ($(paste -sd' ' "${file%.diff}.plans"))</summary>"
+            echo ""
+            echo "~~~~diff"
+            cat "$file"
+            echo "~~~~"
+            echo "</details>"
+        } > "$TEMP_DIR/note"
+        note "$TEMP_DIR/note"
+    done
+}
+
+BASE_FAILURES=()  # with --base-recipe: why the change can't pass
+BASE_NOTES=()     # with --base-recipe: what is worth knowing but doesn't stop it
+
+# Decide about a plan that differs from its golden file by the plan of the base recipe
+compare_with_base() {  # compare_with_base <golden filename> <version> <os> <arch> <family>
+    local name="${1%.json}" plan="$TEMP_DIR/base-$1" stored="$TEMP_DIR/golden-$1" new="$TEMP_DIR/$1"
+    if ! make_plan "$BASE_RECIPE" "$GOLDEN_DIR/$1" "$2" "$3" "$4" "$5" > "$plan"; then
+        BASE_FAILURES+=("\`$name\`: the stored plan differs, and main's recipe gives no plan to compare with")
+        keep_difference unexplained "$1" "$stored" "$new"
+        return 1
+    fi
+    keep_difference since "$1" "$stored" "$plan"
+    if cmp -s "$plan" "$new"; then
+        BASE_FAILURES+=("\`$name\`: the stored plan is out of date, and this change isn't the reason: both recipes give the same plan")
+        return 1
+    fi
+    keep_difference change "$1" "$plan" "$new"
+    if ! downloads "$plan" > "$TEMP_DIR/downloads-base" || ! downloads "$new" > "$TEMP_DIR/downloads-new"; then
+        BASE_FAILURES+=("\`$name\`: couldn't tell what the two plans download")
+        return 1
+    fi
+    if ! cmp -s "$TEMP_DIR/downloads-base" "$TEMP_DIR/downloads-new"; then
+        BASE_FAILURES+=("\`$name\`: the change alters what is downloaded")
+        return 1
+    fi
+    BASE_NOTES+=("\`$name\`: the plan changes, the downloads stay the same")
+}
+
+has_platform() {  # has_platform <golden filename> <supported platforms as JSON lines>
+    jq -se --arg f "$1" 'any(.[];
+        . as $p | $f | endswith("-" + ([$p.os, $p.linux_family // empty, $p.arch] | join("-")) + ".json"))' \
+        <<< "$2" > /dev/null
+}
+
+# Golden files of a platform the recipe doesn't list are never reached by the loop below.
+# Whether that stops the change depends on whether the change is what dropped it.
+check_dropped_platforms() {
+    local base_platforms file name
+    base_platforms=$("$TSUKU" info --recipe "$BASE_RECIPE" --metadata-only --json | jq -c '.supported_platforms[]') || base_platforms=""
+    for file in "$GOLDEN_DIR"/*.json; do
+        name=$(basename "$file")
+        if [[ -n "$FILTER_OS" && "$name" != *-"$FILTER_OS"-* ]] || has_platform "$name" "$PLATFORMS_JSON"; then
+            continue
+        fi
+        if [[ -z "$base_platforms" ]]; then
+            BASE_FAILURES+=("\`${name%.json}\`: the recipe doesn't support this platform, and main's recipe couldn't be read to compare")
+        elif has_platform "$name" "$base_platforms"; then
+            BASE_FAILURES+=("\`${name%.json}\`: the change drops this platform, which has a stored plan")
+        else
+            BASE_NOTES+=("\`${name%.json}\`: not compared, main's recipe doesn't support this platform any more either")
+        fi
+    done
+}
+
 MISMATCH=0
 GENERATION_FAILED=0
 COMPARED=0
@@ -558,12 +701,6 @@ for VERSION in $VERSIONS; do
         GOLDEN="$GOLDEN_DIR/$filename"
         ACTUAL="$TEMP_DIR/$filename"
 
-        # Build eval command arguments with constrained evaluation
-        eval_args=(--recipe "$RECIPE_PATH" --os "$os" --arch "$arch" --version "$VERSION_NO_V" --install-deps --pin-from "$GOLDEN")
-        if [[ -n "$family" ]]; then
-            eval_args+=(--linux-family "$family")
-        fi
-
         # Generate current plan with constrained evaluation (stripping non-deterministic fields)
         # The --pin-from flag extracts constraints from the golden file (pip versions,
         # go.sum, cargo.lock, etc.) to produce deterministic output.
@@ -573,14 +710,14 @@ for VERSION in $VERSIONS; do
         # compare equal -- stripping from both sides is what makes a future
         # PlanStorageVersion bump cost no regeneration.
         # Note: missing platforms already caught by pre-check above
-        if ! "$TSUKU" eval "${eval_args[@]}" 2>/dev/null | \
-            jq 'del(.generated_at, .recipe_source, .storage_version)' > "$ACTUAL"; then
+        if ! make_plan "$RECIPE_PATH" "$GOLDEN" "$VERSION_NO_V" "$os" "$arch" "$family" > "$ACTUAL"; then
             # A plan that cannot be generated is not a plan that matched. Counting it as
             # neither would let a recipe whose every eval fails pass having compared nothing.
             echo "FAILED: could not generate plan for $RECIPE@$VERSION ($filename)" >&2
             receipt "$filename" eval-failed
             HANDLED="$HANDLED$filename"$'\n'
             GENERATION_FAILED=1
+            BASE_NOTES+=("failed: \`${filename%.json}\`: the changed recipe gives no plan")
             continue
         fi
         COMPARED=$((COMPARED + 1))
@@ -591,7 +728,10 @@ for VERSION in $VERSIONS; do
         GOLDEN_HASH=$(sha256sum "$GOLDEN_NORMALIZED" | cut -d' ' -f1)
         ACTUAL_HASH=$(sha256sum "$ACTUAL" | cut -d' ' -f1)
 
-        if [[ "$GOLDEN_HASH" != "$ACTUAL_HASH" ]]; then
+        if [[ "$GOLDEN_HASH" != "$ACTUAL_HASH" && -n "$BASE_RECIPE" ]]; then
+            compare_with_base "$filename" "$VERSION_NO_V" "$os" "$arch" "$family" || true
+            receipt "$filename" mismatch
+        elif [[ "$GOLDEN_HASH" != "$ACTUAL_HASH" ]]; then
             MISMATCH=1
             echo "MISMATCH: $GOLDEN"
             echo "--- Expected (golden)"
@@ -616,6 +756,30 @@ if [[ -n "${COVERAGE_RECEIPT:-}" ]]; then
             receipt "$name" unsupported-platform
         fi
     done <<< "$(os_golden_files)"
+fi
+
+if [[ -n "$BASE_RECIPE" ]]; then
+    check_dropped_platforms
+    if [[ ${#BASE_FAILURES[@]} -gt 0 || ${#BASE_NOTES[@]} -gt 0 ]]; then
+        {
+            echo ""
+            echo "### \`$RECIPE\`: stored plans compared with main's recipe and the changed one"
+            echo ""
+            for line in "${BASE_FAILURES[@]+"${BASE_FAILURES[@]}"}"; do echo "- failed: $line"; done
+            for line in "${BASE_NOTES[@]+"${BASE_NOTES[@]}"}"; do echo "- $line"; done
+        } > "$TEMP_DIR/note"
+        note "$TEMP_DIR/note"
+        report_differences change "What this change does to the plan"
+        report_differences since "What changed since the plan was stored, not by this change"
+        report_differences unexplained "How the plan differs from the stored one"
+    fi
+    if [[ ${#BASE_FAILURES[@]} -gt 0 ]]; then
+        echo ""
+        echo "If this is wanted: add $RECIPE to testdata/golden/code-validation-exclusions.json, with an"
+        echo "open issue that stays open until the entry is out again. The plans are made anew after the"
+        echo "merge; the entry comes out after that."
+        exit 1
+    fi
 fi
 
 if [[ $GENERATION_FAILED -eq 1 && $MISMATCH -eq 0 ]]; then
