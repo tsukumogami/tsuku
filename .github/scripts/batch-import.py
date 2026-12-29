@@ -348,7 +348,8 @@ def drop_uninstalled(args, recipes, required):
         if result and result["status"] == "fail" and ecosystem in ECOSYSTEMS:
             failure = install_failure(source, result, now.strftime("%Y-%m-%dT%H:%M:%SZ"))
             failures.setdefault(ecosystem, []).append(failure)
-            # Blocked only by a missing recipe that is named, as in internal/markfailures.
+            # Blocked only by a missing recipe that is named. internal/markfailures also
+            # looks whether that recipe exists by now, which isn't known here.
             blocked = failure["category"] == "missing_dep" and "blocked_by" in failure
             if numbers and not blocked:
                 numbers["failed"] += 1

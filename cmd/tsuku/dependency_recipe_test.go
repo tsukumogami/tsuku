@@ -358,6 +358,7 @@ func TestApplyUpdates_DependencyRecipeLoadFailure(t *testing.T) {
 				}
 				b.runRecipe(&recipe.Recipe{
 					Metadata: tt.metadata,
+					Version:  bgSource,
 					Steps:    []recipe.Step{{Action: "run_command", Params: params}},
 					Verify:   &recipe.VerifySection{Command: "true"},
 				})
