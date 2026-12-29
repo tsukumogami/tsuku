@@ -667,6 +667,15 @@ When you modify tsuku code (executor, actions, etc.):
 ./scripts/regenerate-golden.sh <recipe> --version v1.2.3
 ```
 
+### Registry Recipes
+
+The plans of registry recipes aren't in the repository. They're stored outside it and made anew after your pull request merges, so you have nothing to generate. When you change such a recipe, "Validate Golden Files (Recipes)" also makes a plan from the recipe on main, to tell what your change does from what tsuku has changed since the plan was stored:
+
+- It passes when the plan changes but the downloads stay the same. The job's summary shows the whole difference.
+- It fails when a download is added, dropped or gets another address or checksum, when your change drops a platform that has a stored plan, or when a plan can't be made. It also fails when the stored plan is out of date for a reason other than your change.
+
+If a failure is what you want, add the recipe to `testdata/golden/code-validation-exclusions.json` with an open issue. The entry skips the comparison and comes out again once the plans are new.
+
 ### Cross-Platform Generation
 
 Developers often work on a single platform but need golden files for all platforms. The **Generate Golden Files** workflow solves this:

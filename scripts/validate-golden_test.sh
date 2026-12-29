@@ -153,7 +153,7 @@ check "the same difference in two plans is shown once" 0 "downloads stay the sam
   "What this change does to the plan (v1.0.0-linux-debian-amd64 v1.0.0-linux-suse-amd64)"
 [ "$(grep -c 'install_mode' <<< "$summary")" = 1 ] || { echo "FAIL: ... but it's there more than once"; FAILED=1; }
 
-LIMIT=700 run "$(recipe "$LINUX" "$P")" "$(recipe "$LINUX" "$WHOLE")" "$P"
+LIMIT=400 run "$(recipe "$LINUX" "$P")" "$(recipe "$LINUX" "$WHOLE")" "$P"
 check "a summary without room says so, and the log has everything" 0 'install_mode' "more in the job's log"
 
 EXCLUDED='{"exclusions":[{"recipe":"foo","issue":"#1","reason":"wanted"}]}'
