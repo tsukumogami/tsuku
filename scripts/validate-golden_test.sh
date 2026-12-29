@@ -27,13 +27,14 @@ cat > "$T/tsuku" <<'STUB'
 cmd=$1
 while [ $# -gt 0 ]; do
   [ "$1" = --recipe ] && recipe=$2
+  [ "$1" = --os ] && os=$2
   shift
 done
 case "$cmd" in
   info) jq -e '{supported_platforms: .platforms | values}' "$recipe" ;;
   eval)
     # What this tsuku writes into every plan now, whatever the recipe
-    jq -e '.plan | values | . + {generated_at: "now", patchelf: "new address"}' "$recipe" ;;
+    jq -e --arg os "$os" 'select(.without != $os) | .plan | values | . + {generated_at: "now", patchelf: "new address"}' "$recipe" ;;
 esac
 STUB
 chmod +x "$T/tsuku"
@@ -103,8 +104,45 @@ run none "$(recipe "$LINUX" "$WHOLE")" "$P"
 check "without a base recipe any difference fails" 1 "MISMATCH"
 
 run "$(recipe "$LINUX" "$P")" "$(recipe "$LINUX" "$P")" "$P"
-check "the same plan from both recipes and another stored one fails" 1 "both recipes give the same plan" \
-  "this change isn't the reason" "patchelf"
+check "the same plan from both recipes and another stored one passes" 0 "Nothing stops the change" \
+  "this change doesn't alter the plan; the stored plan was out of date before it" "patchelf"
+[[ "$summary" != *"address had changed"* ]] || { echo "FAIL: ... but it names an address"; FAILED=1; }
+
+NEW=$(plan "${STEP/a\/1/a/2}" "$COPY")
+run "$(recipe "$LINUX" "$NEW")" "$(recipe "$LINUX" "$NEW")" "$P"
+check "an address that had changed before is named first" 0 "Nothing stops the change" \
+  "one"$'\n\n'"- an address had changed before this pull request: old \`https://a/1\`, new \`https://a/2\`" \
+  "this change doesn't alter the plan"
+
+NEW=$(plan "$STEP" "${STEP/a\/1/b/1}" "$COPY")
+run "$(recipe "$LINUX" "$NEW")" "$(recipe "$LINUX" "$NEW")" "$P"
+check "an address that came in before is named" 0 "Nothing stops the change" \
+  "an address had changed before this pull request: new \`https://b/1\`"
+
+# replaced <what> <stored step> <step in main's recipe> <step in the changed one> <address> <old> <new>
+replaced() {
+  run "$(recipe "$LINUX" "$(plan "$3")")" "$(recipe "$LINUX" "$(plan "$4")")" "$(plan "$2")"
+  check "the stored address with another checksum fails: $1" 1 "look at that first" \
+    "\`$5\` has another checksum than in the stored plan. Stored: \`$6\`, now: \`$7\`"
+}
+replaced "both recipes agree" "$STEP" "${STEP/aa/bb}" "${STEP/aa/bb}" https://a/1 aa bb
+replaced "the change brings it" "$STEP" "$STEP" "${STEP/aa/bb}" https://a/1 aa bb
+replaced "the recipes differ otherwise" "$STEP" "${STEP/aa/bb}" "${STEP/aa/bb},$COPY" https://a/1 aa bb
+replaced "as parameters" '{"action":"get","params":{"url":"https://a/1","checksum":"aa"}}' \
+  '{"action":"get","params":{"url":"https://a/1","checksum":"bb"}}' \
+  '{"action":"get","params":{"url":"https://a/1","checksum":"bb"}}' https://a/1 aa bb
+replaced "address and checksum apart" '{"action":"get","checksum":"aa","params":{"url":"https://a/1"}}' \
+  '{"action":"get","checksum":"bb","params":{"url":"https://a/1"}}' \
+  '{"action":"get","checksum":"bb","params":{"url":"https://a/1"}}' https://a/1 aa bb
+replaced "a patch" '{"action":"apply_patch","params":{"url":"https://a/p","sha256":"aa"}}' \
+  '{"action":"apply_patch","params":{"url":"https://a/p","sha256":"bb"}}' \
+  '{"action":"apply_patch","params":{"url":"https://a/p","sha256":"bb"}}' https://a/p aa bb
+replaced "a key" '{"action":"apt_repo","params":{"key_url":"https://a/k","key_sha256":"aa"}}' \
+  '{"action":"apt_repo","params":{"key_url":"https://a/k","key_sha256":"bb"}}' \
+  '{"action":"apt_repo","params":{"key_url":"https://a/k","key_sha256":"bb"}}' https://a/k aa bb
+
+run "$(recipe "$LINUX" "$P")" "$(recipe "$LINUX" "$P")" "$(plan "${STEP/aa/sha256:AA}" "$COPY")"
+check "the same checksum written differently passes" 0 "Nothing stops the change"
 
 run "$(recipe "$LINUX" "$P")" "$(recipe "$LINUX" null)" "$P"
 check "no plan from the changed recipe fails" 1 "could not generate plan" "the changed recipe gives no plan"
@@ -164,8 +202,16 @@ check "a stored plan of a platform main's recipe doesn't have is only named" 0 "
   "\`v1.0.0-darwin-arm64\`: not compared"
 
 run "$(recipe "$LINUX" "$P")" "$(recipe "$BOTH" "$P")" "$(now "$P")"
-check "a platform the change adds is only named" 0 "Nothing stops the change" \
-  "\`v1.0.0-darwin-arm64\`: not compared, the change adds this platform"
+check "a platform the change adds passes, with its downloads in the note" 0 "Nothing stops the change" \
+  "\`v1.0.0-darwin-arm64\`: not compared, the change adds this platform" \
+  "What the added platform downloads (v1.0.0-darwin-arm64)" '"checksum":"aa"' '"url":"https://a/1"'
+
+run "$(recipe "$LINUX" "$P")" "{\"without\":\"darwin\",\"platforms\":$BOTH,\"plan\":$P}" "$(now "$P")"
+check "a platform the change adds fails without a plan" 1 "gives no plan for it" \
+  "failed: \`darwin-arm64\`: the change adds this platform"
+
+run "$(recipe null "$P")" "$(recipe "$BOTH" "$P")" "$(now "$P")"
+check "a missing stored plan fails when main's recipe can't be read" 1 "Missing golden files"
 
 run "$(recipe "$BOTH" "$P")" "$(recipe "$BOTH" "$P")" "$(now "$P")"
 check "a platform main's recipe has without a stored plan fails" 1 "Missing golden files"
@@ -186,6 +232,8 @@ LIMIT=400 run "$(recipe "$LINUX" "$P")" "$(recipe "$LINUX" "$WHOLE")" "$P"
 check "a summary without room says so, and the log has everything" 0 'install_mode' "more in the job's log"
 
 EXCLUDED='{"exclusions":[{"recipe":"foo","issue":"#1","reason":"wanted"}]}'
+run "$(recipe "$LINUX" "$(plan "${STEP/aa/bb}")")" "$(recipe "$LINUX" "$(plan "${STEP/aa/bb}")")" "$P"
+check "an entry in the exclusions list allows a replaced file" 0 "SKIPPED"
 run "$(recipe "$LINUX" "$P")" "$(recipe "$LINUX" "$(plan "${STEP/aa/bb}")")" "$P"
 check "an entry in the exclusions list skips the comparison" 0 "SKIPPED"
 

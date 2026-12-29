@@ -8,12 +8,15 @@
 # With --base-recipe, a plan that differs from its golden file is also compared with the
 # plan the same tsuku makes from that other recipe, normally main's. That tells what the
 # recipe change does from what tsuku has changed since the golden file was stored:
-#   - fails when both recipes give the same plan, since the difference isn't the change's
+#   - fails when a download has the address it has in the golden file but another checksum,
+#     whichever recipe it's from: somebody replaced the file, or a checksum is wrong
 #   - fails when what is downloaded differs between the two recipes: an address, a
 #     checksum, a lock file, or a package named for a package manager
-#   - fails when a plan can't be made from one of the two recipes
+#   - fails when a plan can't be made from one of the two recipes, or for a platform that
+#     the change adds
 #   - fails when the change drops a platform that has a golden file
-#   - otherwise passes, and prints the whole difference (also into $GITHUB_STEP_SUMMARY)
+#   - otherwise passes, and prints the whole difference (also into $GITHUB_STEP_SUMMARY),
+#     even when both recipes give the same plan and only the golden file is out of date
 # It is for registry recipes, whose golden files are made anew after the merge.
 #
 # Golden files are organized by category:
@@ -487,6 +490,7 @@ if [[ -n "$BASE_RECIPE" ]]; then
 fi
 BASE_FAILURES=()  # with --base-recipe: why the change can't pass
 BASE_NOTES=()     # with --base-recipe: what is worth knowing but doesn't stop it
+BASE_MOVED=()     # with --base-recipe: addresses that had changed before the change
 
 # Check that all supported platforms have golden files
 MISSING_PLATFORMS=()
@@ -517,7 +521,7 @@ for VERSION in $VERSIONS; do
             if is_platform_excluded "$RECIPE" "$os" "$arch" "$family"; then
                 EXCLUDED_PLATFORMS+=("$expected_file")
             elif [[ -n "$BASE_PLATFORMS_JSON" ]] && ! has_platform "$expected_file" "$BASE_PLATFORMS_JSON"; then
-                BASE_NOTES+=("\`${expected_file%.json}\`: not compared, the change adds this platform and no plan is stored yet")
+                : # the change adds this platform, see plan_added_platform
             else
                 MISSING_PLATFORMS+=("$expected_file")
             fi
@@ -593,6 +597,55 @@ downloads() {  # downloads <plan>
             $d + {action}] | unique | .[]' "$1"
 }
 
+# The checksum a plan has for each address, as lines of address, tab, checksum
+checksums() {  # checksums <plan>
+    jq -r '
+        [.. | objects | (.params? | objects) as $p | ., {
+            url: (.url // $p.url), checksum: (.checksum // $p.checksum // .sha256 // $p.sha256)}, $p] +
+        [.. | objects] | .[] |
+        [.url, (.checksum // .sha256)], [.key_url, .key_sha256] |
+        select(all(.[]; type == "string" and . != "")) |
+        .[1] |= (ascii_downcase | ltrimstr("sha256:")) | @tsv' "$1" | sort -u
+}
+
+# Every address in a plan, once, in the plan's order
+addresses() {  # addresses <plan>
+    jq -r '.. | strings | scan("https?://[^\\s\"\u0027\\\\<>]+")' "$1" | awk '!seen[$0]++'
+}
+
+# Fail for each file whose address is as stored and whose checksum isn't
+check_replaced_files() {  # check_replaced_files <name> <stored plan> <new plan>
+    local address sum old
+    if ! checksums "$2" > "$TEMP_DIR/sums-stored" || ! checksums "$3" > "$TEMP_DIR/sums-new"; then
+        BASE_FAILURES+=("\`$1\`: couldn't read the checksums of the stored plan and the new one")
+        return 0
+    fi
+    while IFS=$'\t' read -r address sum; do
+        old=$(awk -F'\t' -v a="$address" '$1 == a { print $2 }' "$TEMP_DIR/sums-stored" | paste -sd' ')
+        if [[ -n "$old" && " $old " != *" $sum "* ]]; then
+            BASE_FAILURES+=("\`$1\`: \`$address\` has another checksum than in the stored plan. Stored: \`$old\`, now: \`$sum\`. Either the file behind the address was replaced or a checksum is wrong, so look at that first")
+        fi
+    done < "$TEMP_DIR/sums-new"
+}
+
+# Name the addresses that are different in the stored plan and in the one from main's recipe
+note_moved_addresses() {  # note_moved_addresses <stored plan> <plan from the base recipe>
+    local gone came i line
+    addresses "$1" > "$TEMP_DIR/addresses-stored"
+    addresses "$2" > "$TEMP_DIR/addresses-base"
+    mapfile -t gone < <(grep -Fxv -f "$TEMP_DIR/addresses-base" "$TEMP_DIR/addresses-stored")
+    mapfile -t came < <(grep -Fxv -f "$TEMP_DIR/addresses-stored" "$TEMP_DIR/addresses-base")
+    for (( i = 0; i < ${#gone[@]} || i < ${#came[@]}; i++ )); do
+        if [[ ${#gone[@]} -eq ${#came[@]} ]]; then
+            line="old \`${gone[i]}\`, new \`${came[i]}\`"
+        else
+            line="${gone[i]:+old \`${gone[i]}\`}${came[i]:+${gone[i]:+, }new \`${came[i]}\`}"
+        fi
+        line="an address had changed before this pull request: $line"
+        [[ " ${BASE_MOVED[*]+"${BASE_MOVED[*]}"} " == *"$line"* ]] || BASE_MOVED+=("$line")
+    done
+}
+
 # With --base-recipe: write to the log and to the job's summary. GitHub drops a summary
 # over 1 MiB whole, so beyond a margin the rest stays in the log.
 SUMMARY_LIMIT="${SUMMARY_LIMIT:-900000}"
@@ -641,15 +694,17 @@ report_differences() {  # report_differences <kind> <heading>
 # Decide about a plan that differs from its golden file by the plan of the base recipe
 compare_with_base() {  # compare_with_base <golden filename> <version> <os> <arch> <family>
     local name="${1%.json}" plan="$TEMP_DIR/base-$1" stored="$TEMP_DIR/golden-$1" new="$TEMP_DIR/$1"
+    check_replaced_files "$name" "$stored" "$new"
     if ! make_plan "$BASE_RECIPE" "$GOLDEN_DIR/$1" "$2" "$3" "$4" "$5" > "$plan"; then
         BASE_FAILURES+=("\`$name\`: the stored plan differs, and main's recipe gives no plan to compare with")
         keep_difference unexplained "$1" "$stored" "$new"
         return 1
     fi
     keep_difference since "$1" "$stored" "$plan"
+    note_moved_addresses "$stored" "$plan"
     if cmp -s "$plan" "$new"; then
-        BASE_FAILURES+=("\`$name\`: the stored plan is out of date, and this change isn't the reason: both recipes give the same plan")
-        return 1
+        BASE_NOTES+=("\`$name\`: this change doesn't alter the plan; the stored plan was out of date before it")
+        return 0
     fi
     keep_difference change "$1" "$plan" "$new"
     if ! downloads "$plan" > "$TEMP_DIR/downloads-base" || ! downloads "$new" > "$TEMP_DIR/downloads-new"; then
@@ -661,6 +716,40 @@ compare_with_base() {  # compare_with_base <golden filename> <version> <os> <arc
         return 1
     fi
     BASE_NOTES+=("\`$name\`: the plan changes, the downloads stay the same")
+}
+
+# A platform the change adds has no golden file to compare with. Show what it downloads.
+# Its plan is constrained by another platform's golden file of the same version. An older
+# version may not have the platform, so it's enough that one version gives a plan.
+ADDED_PLATFORMS=""   # those tried, newline-separated
+ADDED_WITH_PLAN=""   # those with a plan for some version
+plan_added_platform() {  # plan_added_platform <golden filename> <version> <os> <arch> <family>
+    local name="${1%.json}" platform="$3${5:+-$5}-$4" pin plan="$TEMP_DIR/$1"
+    ADDED_PLATFORMS="$ADDED_PLATFORMS$platform"$'\n'
+    pin=$(compgen -G "$GOLDEN_DIR/${name%-"$platform"}-linux-*.json" || compgen -G "$GOLDEN_DIR/${name%-"$platform"}-darwin-*.json")
+    if ! make_plan "$RECIPE_PATH" "${pin%%$'\n'*}" "$2" "$3" "$4" "$5" > "$plan"; then
+        BASE_NOTES+=("\`$name\`: the change adds this platform, and the recipe gives no plan for this version")
+        return 0
+    fi
+    if ! downloads "$plan" > "$TEMP_DIR/difference"; then
+        BASE_FAILURES+=("\`$name\`: couldn't tell what the added platform downloads")
+        return 0
+    fi
+    ADDED_WITH_PLAN="$ADDED_WITH_PLAN$platform"$'\n'
+    COMPARED=$((COMPARED + 1))
+    BASE_NOTES+=("\`$name\`: not compared, the change adds this platform and no plan is stored yet")
+    mkdir -p "$TEMP_DIR/added"
+    mv "$TEMP_DIR/difference" "$TEMP_DIR/added/$name.diff"
+    echo "$name" > "$TEMP_DIR/added/$name.plans"
+}
+
+check_added_platforms() {
+    local platform
+    while IFS= read -r platform; do
+        if [[ -n "$platform" ]] && ! grep -Fxq -- "$platform" <<< "$ADDED_WITH_PLAN"; then
+            BASE_FAILURES+=("\`$platform\`: the change adds this platform, and the recipe gives no plan for it")
+        fi
+    done <<< "$(sort -u <<< "$ADDED_PLATFORMS")"
 }
 
 # Golden files of a platform the recipe doesn't list are never reached by the loop below.
@@ -675,7 +764,7 @@ check_dropped_platforms() {
         if [[ -z "$BASE_PLATFORMS_JSON" ]]; then
             BASE_FAILURES+=("\`${name%.json}\`: the recipe doesn't support this platform, and main's recipe couldn't be read to compare")
         elif has_platform "$name" "$BASE_PLATFORMS_JSON"; then
-            BASE_FAILURES+=("\`${name%.json}\`: the change drops this platform, which has a stored plan")
+            BASE_FAILURES+=("\`${name%.json}\`: the change drops this platform, which has a stored plan (one plan for all of Linux and one per Linux family count as different platforms)")
         else
             BASE_NOTES+=("\`${name%.json}\`: not compared, main's recipe doesn't support this platform any more either")
         fi
@@ -712,8 +801,10 @@ for VERSION in $VERSIONS; do
         GOLDEN="$GOLDEN_DIR/$filename"
         ACTUAL="$TEMP_DIR/$filename"
 
-        # A platform the change adds: named in the notes above, nothing to compare
+        # A platform the change adds: nothing to compare
         if [[ -n "$BASE_PLATFORMS_JSON" && ! -f "$GOLDEN" ]] && ! has_platform "$filename" "$BASE_PLATFORMS_JSON"; then
+            is_platform_excluded "$RECIPE" "$os" "$arch" "$family" || \
+                plan_added_platform "$filename" "$VERSION_NO_V" "$os" "$arch" "$family"
             continue
         fi
 
@@ -776,22 +867,25 @@ fi
 
 if [[ -n "$BASE_RECIPE" ]]; then
     check_dropped_platforms
+    check_added_platforms
     if [[ ${#BASE_FAILURES[@]} -gt 0 || ${#BASE_NOTES[@]} -gt 0 ]]; then
         {
             echo ""
             echo "### \`$RECIPE\`: stored plans compared with main's recipe and the changed one"
             echo ""
             for line in "${BASE_FAILURES[@]+"${BASE_FAILURES[@]}"}"; do echo "- failed: $line"; done
+            for line in "${BASE_MOVED[@]+"${BASE_MOVED[@]}"}"; do echo "- $line"; done
             for line in "${BASE_NOTES[@]+"${BASE_NOTES[@]}"}"; do echo "- $line"; done
         } > "$TEMP_DIR/note"
         note "$TEMP_DIR/note"
         report_differences change "What this change does to the plan"
         report_differences since "What changed since the plan was stored, not by this change"
+        report_differences added "What the added platform downloads"
         report_differences unexplained "How the plan differs from the stored one"
     fi
     if [[ ${#BASE_FAILURES[@]} -gt 0 ]]; then
         echo ""
-        echo "If this is wanted: add $RECIPE to testdata/golden/code-validation-exclusions.json, with an"
+        echo "If the reason is clear and wanted: add $RECIPE to testdata/golden/code-validation-exclusions.json, with an"
         echo "open issue that stays open until the entry is out again. The plans are made anew after the"
         echo "merge; the entry comes out after that."
         exit 1

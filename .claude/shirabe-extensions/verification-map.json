@@ -50,6 +50,7 @@
     "escalation-backstop-test": {"run": [".github/scripts/checks/escalation-backstop_test.py"]},
 
     "coverage-receipt-test": {"run": [".github/scripts/checks/coverage-receipt_test.sh"]},
+    "golden-comparison-test": {"run": ["scripts/validate-golden_test.sh"]},
     "release-required-checks": {"run": [".github/scripts/checks/release-required-checks.sh"]},
     "release-required-checks-test": {"run": [".github/scripts/checks/release-required-checks_test.sh"]},
 
@@ -107,6 +108,10 @@
     {
       "paths": [".github/scripts/checks/assert-coverage.py", ".github/scripts/golden-declared-set.sh", "scripts/validate-golden.sh", ".github/workflows/nightly-registry-validation.yml"],
       "commands": ["coverage-receipt-test"]
+    },
+    {
+      "paths": ["scripts/validate-golden.sh", "scripts/validate-golden_test.sh", "scripts/lib/r2-layout.sh", ".github/workflows/validate-recipe-golden-files.yml"],
+      "commands": ["golden-comparison-test"]
     },
     {
       "paths": [".github/workflows/**", ".github/scripts/checks/release-required-checks.sh", ".github/scripts/checks/release-required-checks_test.sh"],
