@@ -245,6 +245,7 @@ func runEval(cmd *cobra.Command, args []string) {
 		exitWithCode(ExitGeneral)
 	}
 	defer exec.Cleanup()
+	exec.SetKeyCacheDir(cfg.KeyCacheDir)
 
 	// Create downloader for checksum computation
 	// This ensures `tsuku eval <tool> | tsuku install --plan -` is equivalent to `tsuku install <tool>`
