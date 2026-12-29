@@ -51,6 +51,9 @@ func (c DepCategory) String() string {
 //  2. Check system patterns - matches OS-provided library patterns
 //  3. Otherwise - UNKNOWN (fails pre-GA to surface corner cases)
 //
+// ValidateDependencies looks for a library in the tool's own folder before it calls
+// this function, which therefore never returns DepOwnLibrary.
+//
 // This order ensures that "libssl.so.3" is identified as TSUKU_MANAGED when we have
 // an openssl recipe installed, rather than potentially matching a system pattern.
 //

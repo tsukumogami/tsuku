@@ -115,7 +115,16 @@ func detectFormat(magic []byte) string {
 	}
 }
 
-// validateELFPath validates an ELF file as a shared object.
+// expectedType names what a header check accepts, for its error message.
+func expectedType(library string, programs bool) string {
+	if programs {
+		return library + " or program"
+	}
+	return library
+}
+
+// validateELFPath validates an ELF file as a shared object. With programs set, a
+// program linked at a fixed address passes too.
 func validateELFPath(path string, programs bool) (info *HeaderInfo, err error) {
 	// Panic recovery for robustness against malicious input
 	defer func() {
@@ -134,16 +143,11 @@ func validateELFPath(path string, programs bool) (info *HeaderInfo, err error) {
 	}
 	defer func() { _ = file.Close() }()
 
-	return readELF(path, file, programs)
+	return validateELF(path, file, programs)
 }
 
-// validateELF validates the shared object that r reads.
-func validateELF(path string, r io.ReaderAt) (*HeaderInfo, error) {
-	return readELF(path, r, false)
-}
-
-// readELF reads the header of the ELF file that r reads.
-func readELF(path string, r io.ReaderAt, programs bool) (*HeaderInfo, error) {
+// validateELF is validateELFPath for the ELF file that r reads.
+func validateELF(path string, r io.ReaderAt, programs bool) (*HeaderInfo, error) {
 	// The dependencies are read after parse returns, so keep a reader of our own.
 	reader := &lastReadReader{r: r}
 	f, err := parse(reader, elf.NewFile)
@@ -157,7 +161,7 @@ func readELF(path string, r io.ReaderAt, programs bool) (*HeaderInfo, error) {
 		return nil, &ValidationError{
 			Category: ErrNotSharedLib,
 			Path:     path,
-			Message:  fmt.Sprintf("file is %s, not shared object", elfTypeName(f.Type)),
+			Message:  fmt.Sprintf("file is %s, not %s", elfTypeName(f.Type), expectedType("shared object", programs)),
 		}
 	}
 
@@ -208,7 +212,8 @@ func elfDependencies(f *elf.File) ([]string, error) {
 	return deps, nil
 }
 
-// validateMachOPath validates a Mach-O file as a dynamic library.
+// validateMachOPath validates a Mach-O file as a dynamic library. With programs
+// set, a program passes too.
 func validateMachOPath(path string, programs bool) (info *HeaderInfo, err error) {
 	// Panic recovery for robustness against malicious input
 	defer func() {
@@ -232,12 +237,12 @@ func validateMachOPath(path string, programs bool) (info *HeaderInfo, err error)
 		return nil, categorizeMachOError(path, err)
 	}
 
-	// Check file type - must be dylib or bundle
+	// Check file type - must be dylib or bundle, or a program if those are wanted
 	if !acceptsMachOType(f.Type, programs) {
 		return nil, &ValidationError{
 			Category: ErrNotSharedLib,
 			Path:     path,
-			Message:  fmt.Sprintf("file is %s, not dynamic library", machoTypeName(f.Type)),
+			Message:  fmt.Sprintf("file is %s, not %s", machoTypeName(f.Type), expectedType("dynamic library", programs)),
 		}
 	}
 
@@ -328,12 +333,12 @@ func validateFatPath(path string, programs bool) (info *HeaderInfo, err error) {
 
 // validateMachOFile validates a Mach-O file struct (used for fat binary slices).
 func validateMachOFile(path string, f *macho.File, programs bool) (*HeaderInfo, error) {
-	// Check file type - must be dylib or bundle
+	// Check file type - must be dylib or bundle, or a program if those are wanted
 	if !acceptsMachOType(f.Type, programs) {
 		return nil, &ValidationError{
 			Category: ErrNotSharedLib,
 			Path:     path,
-			Message:  fmt.Sprintf("file is %s, not dynamic library", machoTypeName(f.Type)),
+			Message:  fmt.Sprintf("file is %s, not %s", machoTypeName(f.Type), expectedType("dynamic library", programs)),
 		}
 	}
 

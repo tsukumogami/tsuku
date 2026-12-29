@@ -18,6 +18,7 @@ const systemSwiftDir = "/usr/lib/swift"
 type libraryFinder struct {
 	file      string   // the file, with symlinks resolved
 	rpaths    []string // its run path, in order
+	machO     bool
 	tsukuHome string
 }
 
@@ -46,12 +47,12 @@ func (f libraryFinder) find(dep string) string {
 	return ""
 }
 
-// candidates lists the places where dep can be, in order. A name without a slash
-// is looked up along the run path, and so is one that begins with @rpath. Any
-// other name is the place itself.
+// candidates lists the places where dep can be, in order. A name that begins with
+// @rpath is looked up along the run path, and in an ELF file so is one without a
+// slash. Any other name is the place itself.
 func (f libraryFinder) candidates(dep string) []string {
 	name, onRunPath := strings.CutPrefix(dep, "@rpath/")
-	if !onRunPath && strings.Contains(dep, "/") {
+	if !onRunPath && (f.machO || strings.Contains(dep, "/")) {
 		if place := f.expand(dep); filepath.IsAbs(place) {
 			return []string{place}
 		}
@@ -143,7 +144,7 @@ func (f libraryFinder) validateMachOReference(dep string, state *install.State) 
 		result.Category = DepPureSystem
 	case library == "":
 		result.Category, result.Status = DepUnknown, ValidationFail
-		result.Error = "no such library where the program looks for it"
+		result.Error = "no usable library where the program looks for it"
 	default:
 		result.Category, result.Status = DepUnknown, ValidationFail
 		result.ResolvedPath = library

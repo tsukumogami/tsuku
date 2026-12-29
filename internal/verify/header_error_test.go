@@ -255,7 +255,7 @@ func TestValidateELF_ReadFails(t *testing.T) {
 	readErr := errors.New("input/output error")
 	failed := 0
 	for n := 0; ; n++ {
-		info, err := validateELF("lib", &failNthRead{r: bytes.NewReader(content), n: n, err: readErr})
+		info, err := validateELF("lib", &failNthRead{r: bytes.NewReader(content), n: n, err: readErr}, false)
 		if err == nil {
 			if len(info.Dependencies) != 2 {
 				t.Errorf("Dependencies = %q, want two", info.Dependencies)

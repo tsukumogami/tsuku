@@ -114,8 +114,8 @@ func ValidateDependencies(
 	// Compute allowed prefix for path validation
 	allowedPrefix := filepath.Join(tsukuHome, "tools")
 
-	finder := libraryFinder{file: resolvedPath, rpaths: rpaths, tsukuHome: tsukuHome}
-	machOProgram := headerInfo.Format == "Mach-O" && headerInfo.Type == machoTypeName(macho.TypeExec)
+	finder := libraryFinder{file: resolvedPath, rpaths: rpaths, machO: headerInfo.Format == "Mach-O", tsukuHome: tsukuHome}
+	machOProgram := finder.machO && headerInfo.Type == machoTypeName(macho.TypeExec)
 
 	// Process each dependency
 	var results []DepResult
@@ -131,6 +131,8 @@ func ValidateDependencies(
 			})
 			continue
 		}
+		// Only programs: a library's name relative to a run path can depend on the
+		// program that loads it, so libraries keep the looser check below.
 		if machOProgram && IsPathVariable(dep) {
 			results = append(results, finder.validateMachOReference(dep, state))
 			continue

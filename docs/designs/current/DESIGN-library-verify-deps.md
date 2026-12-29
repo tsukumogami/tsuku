@@ -115,6 +115,7 @@ tsuku verify <target>
       - Expand $ORIGIN, @rpath, @loader_path
 
    b. For each DT_NEEDED entry, classify:
+      - Found through the run path in the tool's own folder → OWN LIBRARY → PASS
       - In soname index → TSUKU dep (managed or external)
       - System pattern match → PURE SYSTEM
       - Neither → UNKNOWN → FAIL
@@ -150,9 +151,9 @@ tsuku verify <target>
 Static binaries (common in Go/Rust) are detected and handled specially:
 - Check PT_INTERP segment - if absent, binary is statically linked
 - Steps 4-5 have nothing to validate (no dependencies)
-- Result: "No dynamic dependencies (statically linked)" - PASS
+- Result: "<file>: statically linked" - PASS
 
-The check also has nothing to validate when the header check refuses a file as an unknown format (a script), as something other than a shared library (an executable with a fixed load address, or any executable on macOS) or as built for another architecture. Any other header error, such as a file that is cut off, damaged or can't be read, is the check's own error.
+Executables are checked like shared libraries, also those with a fixed load address and those on macOS. The check has nothing to validate when a file has an unknown format (a script), is neither a shared library nor an executable (an object file), or is built for another architecture. The output then says why it wasn't checked. Any other header error, such as a file that is cut off, damaged or can't be read, is the check's own error.
 
 ## Considered Options
 
@@ -303,16 +304,24 @@ var pathVariablePrefixes = []string{
 ```
 For each DT_NEEDED entry:
 
-1. Is soname in our index?
+1. Does the file's run path lead to it in the tool's own folder?
+   → YES → OWN LIBRARY → PASS (no recurse)
+   → NO  → Continue
+
+2. Is soname in our index?
    → YES → TSUKU dep (validate, maybe recurse)
    → NO  → Continue
 
-2. Matches system pattern?
+3. Matches system pattern?
    → YES → PURE SYSTEM (verify accessible, no recurse)
    → NO  → UNKNOWN → FAIL
 ```
 
-**Order matters:** Check soname index FIRST. A soname like `libssl.so.3` should be identified as TSUKU-managed when we have an installed recipe, not matched against system patterns.
+**The tool's own folder:** The run path is followed in order, as the dynamic linker does, and the first usable file decides. It counts only below `$TSUKU_HOME/tools/<name>-<version>` of the tool being checked. What such a library needs itself isn't checked.
+
+**macOS executables:** A name that begins with a path variable such as `@rpath` has to be found: in the tool's own folder, in the folder of a recorded library, or among macOS's own libraries, which aren't on disk.
+
+**Order matters:** Check the soname index before the system patterns. A soname like `libssl.so.3` should be identified as TSUKU-managed when we have an installed recipe, not matched against system patterns.
 
 ### Component Diagram
 

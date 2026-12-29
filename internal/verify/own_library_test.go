@@ -91,8 +91,8 @@ func testMachOProgram(fileType macho.Type, runPaths []string, needed ...string) 
 	return b.Bytes()
 }
 
-// writeFiles writes the given files below home and returns their folder with
-// symlinks resolved.
+// writeFiles writes the given files to a new folder and returns it with symlinks
+// resolved.
 func writeFiles(t *testing.T, files map[string][]byte) string {
 	t.Helper()
 	home, err := filepath.EvalSymlinks(t.TempDir())
@@ -200,7 +200,7 @@ func TestOwnLibrary_ProgramBehindLink(t *testing.T) {
 	home := writeFiles(t, map[string][]byte{
 		"tools/app-1.0/libexec/bin/app":         testELFProgram(elf.ET_DYN, "/bin/sh", "$ORIGIN/../lib", "libown.so.1"),
 		"tools/app-1.0/libexec/lib/libown.so.1": testELFProgram(elf.ET_DYN, "", ""),
-		"tools/app-1.0/bin/README":              nil,
+		"tools/app-1.0/bin/README":              nil, // creates the folder for the link
 	})
 	if err := os.Symlink("../libexec/bin/app", filepath.Join(home, "tools/app-1.0/bin/app")); err != nil {
 		t.Fatal(err)
@@ -240,6 +240,9 @@ func TestOwnLibrary_MachO(t *testing.T) {
 		{"framework of the system on the run path", "@rpath/Security.framework/Versions/A/Security",
 			[]string{"/System/Library/Frameworks"}, nil, nil, true},
 
+		{"name without a path, which macOS doesn't look up on the run path", "libown.dylib",
+			[]string{"@loader_path/../lib"},
+			map[string][]byte{"tools/app-1.0/lib/libown.dylib": library}, nil, false},
 		{"missing", "@rpath/libown.dylib", []string{"@loader_path/../lib"}, nil, nil, false},
 		{"missing, no run path", "@rpath/libown.dylib", nil, nil, nil, false},
 		{"missing, system folder on the run path", "@rpath/libown.dylib", []string{"/usr/lib"}, nil, nil, false},

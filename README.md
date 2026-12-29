@@ -670,9 +670,10 @@ For libraries, verification includes multiple tiers:
   - System libraries (libc, libm, libSystem.B.dylib, etc.)
   - Tsuku-managed libraries (dependencies installed by tsuku)
   - Externally-managed libraries (from package managers like apt, brew)
-  - Libraries that the tool ships in its own folder
 - **Tier 3: dlopen load testing** - Loads the library with dlopen() to verify it can be dynamically loaded at runtime
 - **Tier 4: Integrity verification** (opt-in via `--integrity`) - Compares current SHA256 checksums against values stored at installation time to detect post-installation tampering
+
+For a tool, `tsuku verify` runs the dependency check on its programs. Libraries that the tool ships in its own folder are accepted there too.
 
 Tier 2 validation also detects ABI mismatches (glibc vs musl) to catch incompatible binary combinations early.
 
