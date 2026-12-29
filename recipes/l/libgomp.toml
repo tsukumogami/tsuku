@@ -1,0 +1,30 @@
+[metadata]
+name = "libgomp"
+description = "GCC's OpenMP runtime library"
+homepage = "https://gcc.gnu.org/onlinedocs/libgomp/"
+type = "library"
+supported_os = ["linux"]
+supported_libc = ["glibc"]
+unsupported_reason = "The library comes from Homebrew's Linux package of GCC, which needs glibc"
+
+# The library needs glibc 2.38.
+[[steps]]
+action = "require_system"
+command = "ldd"
+version_flag = "--version"
+version_regex = 'ldd \(.*\) ([0-9.]+)'
+min_version = "2.38"
+
+[[steps]]
+action = "homebrew"
+formula = "gcc"
+
+# The package holds the whole compiler. Only the runtime library is wanted.
+[[steps]]
+action = "run_command"
+command = "cp -P lib/gcc/current/libgomp.so.1* lib/"
+description = "Move libgomp to lib/"
+
+[[steps]]
+action = "install_libraries"
+patterns = ["lib/libgomp.so.1*"]
