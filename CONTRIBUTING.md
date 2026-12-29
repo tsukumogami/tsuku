@@ -679,6 +679,8 @@ The plans of registry recipes aren't in the repository. They're stored outside i
 - It fails when a download has the same address as in the stored plan but another checksum, even if your change isn't the reason. Somebody may have replaced the file, so find out why before anything else.
 - It fails when a plan can't be made, or when a platform that main's recipe supports has no stored plan.
 
+Both plans are made with the pull request's tsuku, so when a change touches tsuku's code and a registry recipe at once, what the code does to the downloads appears as "not by this change" and passes.
+
 If a changed download, a dropped platform or a new checksum has a reason and is wanted, add the recipe to `testdata/golden/code-validation-exclusions.json` with an open issue. The entry skips the comparison and comes out again once the plans are new.
 
 ### Cross-Platform Generation
