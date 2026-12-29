@@ -660,7 +660,6 @@ note_moved_addresses() {  # note_moved_addresses <stored plan> <plan from the ba
             new) add_moved "an address was new before this pull request (\`$tool\`): \`$old\`" ;;
         esac
     done < <(awk -F'\t' '
-        FILENAME != last || FNR == 1 { file++; last = FILENAME }
         file == 1 { stored[$2]; next }
         file == 2 { base[$2]; next }
         file == 3 && !($2 in base) { gone[$1]++; old[$1] = $2; order[++n] = "gone\t" $0; next }
@@ -672,7 +671,8 @@ note_moved_addresses() {  # note_moved_addresses <stored plan> <plan from the ba
                     if (f[1] == "gone") print "moved\t" f[2] "\t" old[f[2]] "\t" new[f[2]]
                 } else print order[i]
             }
-        }' "$TEMP_DIR/addresses-stored" "$TEMP_DIR/addresses-base" "$TEMP_DIR/addresses-stored" "$TEMP_DIR/addresses-base")
+        }' file=1 "$TEMP_DIR/addresses-stored" file=2 "$TEMP_DIR/addresses-base" \
+           file=3 "$TEMP_DIR/addresses-stored" file=4 "$TEMP_DIR/addresses-base")
 }
 
 # With --base-recipe: write to the log and to the job's summary. GitHub drops a summary

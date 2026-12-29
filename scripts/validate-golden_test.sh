@@ -157,6 +157,10 @@ moved "another dependency in place of one isn't a changed address" \
   "$(with_deps "$STEP" patchelf "$(at p/1)")" "$(with_deps "$STEP" glibc "$(at g/1)")" \
   "was gone before this pull request (\`patchelf\`): \`https://p/1\`" \
   "was new before this pull request (\`glibc\`): \`https://g/1\`"
+moved "the first address of a plan is named" "$(plan "$COPY")" "$(plan "$(at c/1)" "$COPY")" \
+  "was new before this pull request (\`foo\`): \`https://c/1\`"
+moved "the last address of a plan is named" "$(plan "$(at c/1)" "$COPY")" "$(plan "$COPY")" \
+  "was gone before this pull request (\`foo\`): \`https://c/1\`"
 moved "several changed addresses in one tool aren't paired" \
   "$(plan "$(at c/1)" "$(at d/1)")" "$(plan "$(at d/2)" "$(at c/2)")" \
   "was gone before this pull request (\`foo\`): \`https://c/1\`" \
