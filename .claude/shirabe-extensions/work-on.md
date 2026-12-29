@@ -117,6 +117,8 @@ six commands.
 - `coverage-receipt-test` (lint-workflows.yml): asserts on the counts and outcomes each piece
   reports and runs Nightly Registry Validation's steps as written, under `bash -e`. It doesn't
   run a golden comparison with a real `tsuku`.
+- `golden-comparison-test` (validate-recipe-golden-files.yml): runs `validate-golden.sh` with a
+  stand-in `tsuku` to pin which differences between plans pass. It reads no stored plan.
 - `release-required-checks`, `release-required-checks-test` (lint-workflows.yml): the check
   holds each `<file>: <name>` line of release-prepare.yml's required-checks list to exactly
   one job of that workflow, which must have a `workflow_dispatch` trigger and, when the job
