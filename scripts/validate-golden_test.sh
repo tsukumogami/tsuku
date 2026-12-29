@@ -127,6 +127,28 @@ differs "package from a package manager" '{"action":"apk_install","params":{"pac
 differs "address in a command" '{"action":"run_command","params":{"command":"curl https://a/1"}}' \
   '{"action":"run_command","params":{"command":"curl https://a/2"}}'
 
+# Every field that names or pins a download, as a parameter of a step
+for key in url fallback_urls mirror checksum sha256 checksum_url signature_url signature_key_url \
+  signature_key_fingerprint key_url key_sha256 ppa repo tap package packages version distribution \
+  module install_module crate gem go_sum lock_data lock_checksum requirements locked_requirements \
+  cpanfile package_lock flake_ref locks; do
+  differs "$key" "{\"action\":\"get\",\"params\":{\"$key\":\"one\"}}" "{\"action\":\"get\",\"params\":{\"$key\":\"two\"}}"
+done
+differs "way to install the same package" '{"action":"brew_install","params":{"packages":["a"]}}' \
+  '{"action":"brew_cask","params":{"packages":["a"]}}'
+differs "checksum beside an address in a command" \
+  '{"action":"run_command","params":{"command":"curl https://a/1; echo aa | sha256sum -c"}}' \
+  '{"action":"run_command","params":{"command":"curl https://a/1; echo bb | sha256sum -c"}}'
+differs "address in a list" '{"action":"cmake_build","params":{"cmake_args":["-DX=https://a/1"]}}' \
+  '{"action":"cmake_build","params":{"cmake_args":["-DX=https://a/2"]}}'
+
+ODD='{"action":"get","params":"text"}'
+run "$(recipe "$LINUX" "$(plan "$ODD")")" "$(recipe "$LINUX" "$(plan "$ODD" "$COPY")")" "$P"
+check "plans whose downloads can't be read fail" 1 "couldn't tell what the two plans download"
+
+run "$(recipe "$LINUX" "$P")" "$(recipe "$LINUX" "$(plan "$STEP" "$STEP" "$COPY")")" "$P"
+check "the same download twice passes" 0 "downloads stay the same"
+
 DEP="{\"tool\":\"foo\",\"dependencies\":[{\"tool\":\"bar\",\"steps\":[${STEP/a\/1/bar/1}]}],\"steps\":[$STEP,$COPY]}"
 run "$(recipe "$LINUX" "$P")" "$(recipe "$LINUX" "$DEP")" "$P"
 check "a new dependency fails, since it's a new download" 1 "alters what is downloaded"
@@ -138,8 +160,15 @@ run "$(recipe "$BOTH" "$P")" "$(recipe "$LINUX" "$P")" "$(now "$P")" linux-amd64
 check "dropping a platform with a stored plan fails" 1 "drops this platform" "\`v1.0.0-darwin-arm64\`"
 
 run "$(recipe "$LINUX" "$P")" "$(recipe "$LINUX" "$P")" "$(now "$P")" linux-amd64 darwin-arm64
-check "a stored plan of a platform main's recipe doesn't have is only named" 0 "up to date" \
+check "a stored plan of a platform main's recipe doesn't have is only named" 0 "Nothing stops the change" \
   "\`v1.0.0-darwin-arm64\`: not compared"
+
+run "$(recipe "$LINUX" "$P")" "$(recipe "$BOTH" "$P")" "$(now "$P")"
+check "a platform the change adds is only named" 0 "Nothing stops the change" \
+  "\`v1.0.0-darwin-arm64\`: not compared, the change adds this platform"
+
+run "$(recipe "$BOTH" "$P")" "$(recipe "$BOTH" "$P")" "$(now "$P")"
+check "a platform main's recipe has without a stored plan fails" 1 "Missing golden files"
 
 FAMILIES='[{"os":"linux","arch":"amd64","linux_family":"debian"},{"os":"linux","arch":"amd64","linux_family":"suse"}]'
 run "$(recipe "$FAMILIES" "$P")" "$(recipe "${FAMILIES%%,\{\"os*}]" "$P")" "$(now "$P")" linux-debian-amd64 linux-suse-amd64

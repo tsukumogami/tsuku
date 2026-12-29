@@ -11,6 +11,7 @@
 #   - fails when both recipes give the same plan, since the difference isn't the change's
 #   - fails when what is downloaded differs between the two recipes: an address, a
 #     checksum, a lock file, or a package named for a package manager
+#   - fails when a plan can't be made from one of the two recipes
 #   - fails when the change drops a platform that has a golden file
 #   - otherwise passes, and prints the whole difference (also into $GITHUB_STEP_SUMMARY)
 # It is for registry recipes, whose golden files are made anew after the merge.
@@ -28,7 +29,7 @@
 #   ./scripts/validate-golden.sh fzf --golden-dir r2-golden-files/plans
 #
 # Exit codes:
-#   0: All golden files match
+#   0: All golden files match (with --base-recipe: or their differences are accepted)
 #   1: Mismatch detected (with diff output), or a plan could not be generated
 #      (with --base-recipe: one of the failures listed above)
 #   2: Error (missing files, invalid recipe, etc.)
@@ -473,6 +474,20 @@ is_platform_excluded() {
     fi
 }
 
+has_platform() {  # has_platform <golden filename> <supported platforms as JSON lines>
+    jq -se --arg f "$1" 'any(.[];
+        . as $p | $f | endswith("-" + ([$p.os, $p.linux_family // empty, $p.arch] | join("-")) + ".json"))' \
+        <<< "$2" > /dev/null
+}
+
+BASE_PLATFORMS_JSON=""
+if [[ -n "$BASE_RECIPE" ]]; then
+    BASE_PLATFORMS_JSON=$("$TSUKU" info --recipe "$BASE_RECIPE" --metadata-only --json | \
+        jq -c '.supported_platforms[]') || BASE_PLATFORMS_JSON=""
+fi
+BASE_FAILURES=()  # with --base-recipe: why the change can't pass
+BASE_NOTES=()     # with --base-recipe: what is worth knowing but doesn't stop it
+
 # Check that all supported platforms have golden files
 MISSING_PLATFORMS=()
 EXCLUDED_PLATFORMS=()
@@ -501,6 +516,8 @@ for VERSION in $VERSIONS; do
             # Check if platform is excluded
             if is_platform_excluded "$RECIPE" "$os" "$arch" "$family"; then
                 EXCLUDED_PLATFORMS+=("$expected_file")
+            elif [[ -n "$BASE_PLATFORMS_JSON" ]] && ! has_platform "$expected_file" "$BASE_PLATFORMS_JSON"; then
+                BASE_NOTES+=("\`${expected_file%.json}\`: not compared, the change adds this platform and no plan is stored yet")
             else
                 MISSING_PLATFORMS+=("$expected_file")
             fi
@@ -557,19 +574,23 @@ make_plan() {  # make_plan <recipe path> <golden file> <version> <os> <arch> <fa
 }
 
 # What a plan downloads, one line per step: addresses, checksums and lock files, the names
-# given to package managers, and the addresses in a command.
+# given to package managers with the action they're given to, and every text that holds a
+# web address, whole, since a checksum may stand beside it.
 downloads() {  # downloads <plan>
     jq -cS '
         def pinned: with_entries(select(.key | IN(
-            "url", "fallback_urls", "checksum", "checksum_url", "signature_url", "signature_key_url",
-            "key_url", "key_sha256", "repo", "tap", "package", "packages", "distribution", "module",
-            "install_module", "crate", "gem", "go_sum", "lock_data", "lock_checksum",
-            "locked_requirements", "package_lock", "flake_ref", "locks")));
+            "url", "fallback_urls", "mirror", "checksum", "sha256", "checksum_url",
+            "signature_url", "signature_key_url", "signature_key_fingerprint",
+            "key_url", "key_sha256", "ppa", "repo", "tap", "package", "packages", "version",
+            "distribution", "module", "install_module", "crate", "gem", "go_sum", "lock_data",
+            "lock_checksum", "requirements", "locked_requirements", "cpanfile", "package_lock",
+            "flake_ref", "locks")));
         [.. | objects | select(has("action")) |
             {step: pinned,
              params: (.params // {} | pinned),
-             command: [.params.command? // "" | tostring | scan("https?://[^\\s\"\u0027\\\\]+")]} |
-            select(.step != {} or .params != {} or .command != [])] | unique | .[]' "$1"
+             texts: [.params // {} | .. | strings | select(test("https?://"))]} as $d |
+            select($d.step != {} or $d.params != {} or $d.texts != []) |
+            $d + {action}] | unique | .[]' "$1"
 }
 
 # With --base-recipe: write to the log and to the job's summary. GitHub drops a summary
@@ -617,9 +638,6 @@ report_differences() {  # report_differences <kind> <heading>
     done
 }
 
-BASE_FAILURES=()  # with --base-recipe: why the change can't pass
-BASE_NOTES=()     # with --base-recipe: what is worth knowing but doesn't stop it
-
 # Decide about a plan that differs from its golden file by the plan of the base recipe
 compare_with_base() {  # compare_with_base <golden filename> <version> <os> <arch> <family>
     local name="${1%.json}" plan="$TEMP_DIR/base-$1" stored="$TEMP_DIR/golden-$1" new="$TEMP_DIR/$1"
@@ -645,25 +663,18 @@ compare_with_base() {  # compare_with_base <golden filename> <version> <os> <arc
     BASE_NOTES+=("\`$name\`: the plan changes, the downloads stay the same")
 }
 
-has_platform() {  # has_platform <golden filename> <supported platforms as JSON lines>
-    jq -se --arg f "$1" 'any(.[];
-        . as $p | $f | endswith("-" + ([$p.os, $p.linux_family // empty, $p.arch] | join("-")) + ".json"))' \
-        <<< "$2" > /dev/null
-}
-
 # Golden files of a platform the recipe doesn't list are never reached by the loop below.
 # Whether that stops the change depends on whether the change is what dropped it.
 check_dropped_platforms() {
-    local base_platforms file name
-    base_platforms=$("$TSUKU" info --recipe "$BASE_RECIPE" --metadata-only --json | jq -c '.supported_platforms[]') || base_platforms=""
+    local file name
     for file in "$GOLDEN_DIR"/*.json; do
         name=$(basename "$file")
         if [[ -n "$FILTER_OS" && "$name" != *-"$FILTER_OS"-* ]] || has_platform "$name" "$PLATFORMS_JSON"; then
             continue
         fi
-        if [[ -z "$base_platforms" ]]; then
+        if [[ -z "$BASE_PLATFORMS_JSON" ]]; then
             BASE_FAILURES+=("\`${name%.json}\`: the recipe doesn't support this platform, and main's recipe couldn't be read to compare")
-        elif has_platform "$name" "$base_platforms"; then
+        elif has_platform "$name" "$BASE_PLATFORMS_JSON"; then
             BASE_FAILURES+=("\`${name%.json}\`: the change drops this platform, which has a stored plan")
         else
             BASE_NOTES+=("\`${name%.json}\`: not compared, main's recipe doesn't support this platform any more either")
@@ -700,6 +711,11 @@ for VERSION in $VERSIONS; do
 
         GOLDEN="$GOLDEN_DIR/$filename"
         ACTUAL="$TEMP_DIR/$filename"
+
+        # A platform the change adds: named in the notes above, nothing to compare
+        if [[ -n "$BASE_PLATFORMS_JSON" && ! -f "$GOLDEN" ]] && ! has_platform "$filename" "$BASE_PLATFORMS_JSON"; then
+            continue
+        fi
 
         # Generate current plan with constrained evaluation (stripping non-deterministic fields)
         # The --pin-from flag extracts constraints from the golden file (pip versions,
@@ -855,5 +871,9 @@ if [[ "$GOLDEN_SOURCE" == "both" && -n "$R2_GOLDEN_DIR" && -d "$GIT_GOLDEN_DIR" 
     fi
 fi
 
-echo "Golden files for $RECIPE are up to date."
+if [[ ${#BASE_NOTES[@]} -gt 0 ]]; then
+    echo "Nothing stops the change to $RECIPE. See the notes above."
+else
+    echo "Golden files for $RECIPE are up to date."
+fi
 exit 0

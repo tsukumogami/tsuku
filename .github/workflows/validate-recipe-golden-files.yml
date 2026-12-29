@@ -10,6 +10,7 @@ on:
       - '.github/workflows/validate-recipe-golden-files.yml'
       - 'scripts/validate-golden.sh'
       - 'scripts/validate-golden_test.sh'
+      - 'scripts/lib/r2-layout.sh'
   workflow_dispatch:
     inputs:
       batch_size_override:
@@ -349,7 +350,7 @@ jobs:
                 echo "::error::Golden files are out of date for recipe '$RECIPE'."
                 echo "::error::Run './scripts/regenerate-golden.sh $RECIPE --category $CATEGORY' and commit the changes."
               else
-                echo "::error::The plans for recipe '$RECIPE' failed the comparison with the stored ones. The log above and the job's summary say why, and what to do if the change is wanted."
+                echo "::error::The plans for recipe '$RECIPE' didn't pass. The log above says why."
               fi
               echo "$RECIPE" >> "$FAIL_FILE"
             fi
