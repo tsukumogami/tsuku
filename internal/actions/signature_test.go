@@ -299,9 +299,11 @@ func TestPGPKeyCache_FetchKey(t *testing.T) {
 	}
 
 	// Verify armored key was returned
-	if armoredResult != armoredKey {
-		t.Error("Armored key should be returned unchanged")
+	stored, err := crypto.NewKeyFromArmored(armoredResult)
+	if err != nil || stored.IsPrivate() || stored.GetFingerprint() != key.GetFingerprint() {
+		t.Errorf("the key to cache isn't the public part of the fetched one: %v", err)
 	}
+
 }
 
 func TestPGPKeyCache_FetchKeyWrongFingerprint(t *testing.T) {

@@ -3,10 +3,13 @@ package main
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/tsukumogami/tsuku/internal/config"
@@ -748,5 +751,65 @@ func TestReinstall_CachedPlanVersusFresh(t *testing.T) {
 				t.Errorf("marker content = %q, want %q", got, tt.want)
 			}
 		})
+	}
+}
+
+// A stored plan that doesn't show the signature its recipe names isn't
+// replayed: the plan is made anew, which here stops at the signature's address.
+func TestReinstall_ChecksTheSignatureTheRecipeNames(t *testing.T) {
+	h := newReinstallHarness(t)
+	h.writeInstalledTree(reinstallBadContent)
+	// A download needs a real version, so the installed one is recorded as 1.0.0
+	// too. The exact request resolves without asking the source.
+	const version = "1.0.0"
+	server := httptest.NewServer(http.NotFoundHandler())
+	defer server.Close()
+	if err := h.mgr.GetState().UpdateTool(reinstallTool, func(ts *install.ToolState) {
+		installed := ts.Versions[reinstallVersion]
+		installed.Plan.Version = version
+		// The stored plan comes from the same address, so only the signature
+		// tells it from a new one.
+		url := server.URL + "/tool-" + version + ".tar.gz"
+		installed.Plan.Steps = append(installed.Plan.Steps, install.PlanStep{
+			Action:   "download_file",
+			URL:      url,
+			Checksum: strings.Repeat("0", 64),
+			Params:   map[string]any{"url": url, "checksum": strings.Repeat("0", 64)},
+		})
+		ts.Version, ts.ActiveVersion = version, version
+		ts.Versions = map[string]install.VersionState{version: installed}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(h.cfg.ToolDir(reinstallTool, reinstallVersion), h.cfg.ToolDir(reinstallTool, version)); err != nil {
+		t.Fatal(err)
+	}
+	r, err := loader.Get(reinstallTool, recipe.LoaderOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Version = recipe.VersionSection{Source: "http_json", URL: "https://versions.invalid/v.json", VersionPath: "version"}
+	r.Steps = append(r.Steps, recipe.Step{Action: "download", Params: map[string]any{
+		"url":                       server.URL + "/tool-{version}.tar.gz",
+		"signature_url":             server.URL + "/tool-{version}.tar.gz.asc",
+		"signature_key_url":         server.URL + "/key.asc",
+		"signature_key_fingerprint": signingKey,
+	}})
+
+	err = installWithDependencies(lifecycleCtx(), installArgs{
+		Tool:              reinstallTool,
+		ReqVersion:        version,
+		VersionConstraint: version,
+		IsExplicit:        true,
+		Reinstall:         true,
+		MaySwitchSource:   true,
+		Reporter:          &countingReporter{},
+	}, make(map[string]bool))
+	if err == nil || !strings.Contains(err.Error(), "failed to fetch the signature") {
+		t.Errorf("error = %v, want the signature to be asked for", err)
+	}
+	marker, err := os.ReadFile(filepath.Join(h.cfg.ToolDir(reinstallTool, version), "share", "marker.txt"))
+	if err != nil || string(marker) != reinstallBadContent {
+		t.Errorf("marker = %q (%v), want the installed files left alone", marker, err)
 	}
 }
