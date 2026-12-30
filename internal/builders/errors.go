@@ -1,7 +1,9 @@
 package builders
 
 import (
+	"errors"
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -161,6 +163,54 @@ func (e *DeterministicFailedError) Error() string {
 // Unwrap returns the underlying error.
 func (e *DeterministicFailedError) Unwrap() error {
 	return e.Err
+}
+
+// DependencyLookupError indicates that looking up the recipes of a formula's
+// dependencies failed, so nobody knows whether they exist. The formula isn't
+// at fault: the same request can succeed later, and an LLM can't help.
+type DependencyLookupError struct {
+	Formula string   // Homebrew formula name
+	Failed  []error  // One per failed lookup, each naming its dependency
+	Missing []string // Dependencies that were looked up and have no recipe
+}
+
+// Error implements the error interface.
+func (e *DependencyLookupError) Error() string {
+	parts := make([]string, 0, len(e.Failed)+len(e.Missing))
+	for _, err := range e.Failed {
+		parts = append(parts, err.Error())
+	}
+	for _, name := range e.Missing {
+		parts = append(parts, missingRecipeMessage(name))
+	}
+	return fmt.Sprintf("could not check the dependencies of %s: %s", e.Formula, strings.Join(parts, "; "))
+}
+
+// Unwrap returns the errors of the failed lookups.
+func (e *DependencyLookupError) Unwrap() []error {
+	return e.Failed
+}
+
+// Suggestion returns the first suggestion a failed lookup has.
+func (e *DependencyLookupError) Suggestion() string {
+	for _, err := range e.Failed {
+		var suggester interface {
+			error
+			Suggestion() string
+		}
+		if errors.As(err, &suggester) {
+			if suggestion := suggester.Suggestion(); suggestion != "" {
+				return suggestion
+			}
+		}
+	}
+	return ""
+}
+
+// missingRecipeMessage names a dependency without a recipe in the format that
+// the batch orchestrator's extractBlockedByFromOutput() reads.
+func missingRecipeMessage(name string) string {
+	return fmt.Sprintf("recipe %s not found in registry", name)
 }
 
 // SandboxError indicates recipe sandbox testing failed after repair attempts.

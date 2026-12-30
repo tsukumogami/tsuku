@@ -117,6 +117,8 @@ In `create.go`, both call sites for `NewHomebrewBuilder()` (the builder registry
 
 In the Homebrew builder, after collecting dependencies from the Homebrew API and before writing them to `RuntimeDependencies`, the builder iterates each dependency and checks `b.registry.HasRecipe(dep)`. Missing dependencies are collected into a list. If any are missing, the builder returns a `DeterministicFailedError` with `FailureCategoryMissingDep` and a message containing `"recipe <name> not found in registry"` for each missing dependency.
 
+If a lookup fails for any other reason than a missing recipe, such as a timeout or a recipe that can't be parsed, the builder doesn't know whether the recipe exists. It then returns a `DependencyLookupError` that names every such dependency with its cause, and doesn't fall back to the LLM. The CLI exits with the code that `tsuku install` has when the recipe of the tool it's asked for can't be loaded: 5 for a network fault or a server error, 6 for anything else, such as HTTP 429 or an unreadable recipe. With several causes, 5 wins. The orchestrator marks the entry as failed, not as blocked, and tries it again later. If the exit code is 6 and another dependency has no recipe, the entry is blocked by the one without a recipe.
+
 The CLI's error handler already catches `DeterministicFailedError`. For `FailureCategoryMissingDep`, it should exit with code 8 (`ExitDependencyFailed`) instead of code 9 (`ExitDeterministicFailed`). The batch orchestrator already maps exit code 8 to the `missing_dep` category, extracts blocker names from the output, sets the queue entry to `StatusBlocked`, and records `BlockedBy` in the failure record. The dashboard already displays blocked packages, computes top blockers, and the requeue system already promotes blocked entries to pending when their dependencies resolve.
 
 Edge cases to handle: when `RegistryChecker` is nil (the builder should skip validation and behave as today -- this preserves backward compatibility for callers that don't need validation), and when all dependencies resolve via satisfies (the builder should use the canonical recipe name in `RuntimeDependencies`, not the Homebrew alias).
@@ -179,7 +181,7 @@ The `RegistryChecker` interface already exists:
 
 ```go
 type RegistryChecker interface {
-    HasRecipe(name string) bool
+    HasRecipe(name string) (bool, error)
 }
 ```
 
@@ -190,13 +192,18 @@ type loaderRegistryChecker struct {
     loader *recipe.Loader
 }
 
-func (c *loaderRegistryChecker) HasRecipe(name string) bool {
+func (c *loaderRegistryChecker) HasRecipe(name string) (bool, error) {
     _, err := c.loader.Get(name)
     if err == nil {
-        return true
+        return true, nil
     }
-    _, found := c.loader.LookupSatisfies(name)
-    return found
+    if _, found := c.loader.LookupSatisfies(name); found {
+        return true, nil
+    }
+    if !recipe.IsNotFound(err) {
+        return false, newRecipeLoadError(name, err)
+    }
+    return false, nil
 }
 ```
 
@@ -208,7 +215,7 @@ func (c *loaderRegistryChecker) HasRecipe(name string) bool {
 4. Builder collects `info.Dependencies` (existing)
 5. **New**: Builder validates each dependency against `b.registry.HasRecipe(dep)`
 6. If any missing: returns `DeterministicFailedError{Category: FailureCategoryMissingDep, Message: "missing dependencies: recipe X not found in registry; recipe Y not found in registry"}`
-7. CLI catches error, prints to stderr, exits with code 8
+7. CLI catches error, prints to stderr, exits with code 8 (after a failed lookup, the builder returns a `DependencyLookupError` instead, and the CLI exits with code 5 or 6)
 8. Batch orchestrator parses stderr, extracts `["X", "Y"]`, sets entry to blocked
 
 ## Implementation Approach

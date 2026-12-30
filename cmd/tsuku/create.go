@@ -99,7 +99,7 @@ Supported sources:
   go:module           Go modules from proxy.golang.org
   cpan                Perl distributions from metacpan.org
   github:owner/repo      GitHub releases (uses LLM to analyze assets)
-  homebrew:formula       Homebrew formulas (uses LLM to generate recipes)
+  homebrew:formula       Homebrew formulas (uses LLM only as a fallback)
   homebrew:formula:source  Force source build even if bottles available
   cask:name              Homebrew Casks (macOS applications)
 
@@ -461,21 +461,47 @@ func normalizeEcosystem(name string) string {
 
 // loaderRegistryChecker adapts a recipe.Loader to the builders.RegistryChecker
 // interface. HasRecipe checks both direct recipe lookup and satisfies aliases
-// (e.g., "openssl@3" resolves to the "openssl" recipe).
+// (e.g., "openssl@3" resolves to the "openssl" recipe). A name that an alias
+// covers counts as present even if looking up a recipe of that name failed.
 type loaderRegistryChecker struct {
 	loader *recipe.Loader
 }
 
-func (c *loaderRegistryChecker) HasRecipe(name string) bool {
+func (c *loaderRegistryChecker) HasRecipe(name string) (bool, error) {
 	if c.loader == nil {
-		return false
+		return false, nil
 	}
 	_, err := c.loader.GetWithContext(context.Background(), name, recipe.LoaderOptions{})
 	if err == nil {
-		return true
+		return true, nil
 	}
-	_, found := c.loader.LookupSatisfies(name)
-	return found
+	if _, found := c.loader.LookupSatisfies(name); found {
+		return true, nil
+	}
+	if !recipe.IsNotFound(err) {
+		return false, newRecipeLoadError(name, err)
+	}
+	return false, nil
+}
+
+// stopAtDependencyLookup ends the command if err is about a dependency whose
+// recipe couldn't be loaded. The exit code is the one 'tsuku install' has when
+// the recipe of the tool it's asked for can't be loaded for the same cause.
+// With several causes, a network error decides, because repeating the command
+// at once can help then.
+func stopAtDependencyLookup(err error) {
+	var lookupErr *builders.DependencyLookupError
+	if !errors.As(err, &lookupErr) {
+		return
+	}
+	printError(lookupErr)
+	code := ExitInstallFailed
+	for _, cause := range lookupErr.Failed {
+		if causeCode, _ := classifyInstallError(cause); causeCode == ExitNetwork {
+			code = ExitNetwork
+		}
+	}
+	exitWithCode(code)
 }
 
 // checkExistingRecipe checks whether an existing recipe already covers the
@@ -734,6 +760,8 @@ func createRecipe(toolName string) bool {
 	// Generate recipe using orchestrator (handles sandbox validation and repair)
 	orchResult, err := orchestrator.Create(ctx, builder, buildReq, sessionOpts)
 	if err != nil {
+		stopAtDependencyLookup(err)
+
 		// Handle DeterministicFailedError
 		var detErr *builders.DeterministicFailedError
 		if errors.As(err, &detErr) {
@@ -772,6 +800,7 @@ func createRecipe(toolName string) bool {
 				sessionOpts.ForceInit = true
 				orchResult, err = orchestrator.Create(ctx, builder, buildReq, sessionOpts)
 				if err != nil {
+					stopAtDependencyLookup(err)
 					fmt.Fprintf(os.Stderr, "Error: %v\n", explainDependencyFailure(err))
 					exitWithCode(ExitDependencyFailed)
 				}

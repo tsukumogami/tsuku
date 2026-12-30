@@ -1012,13 +1012,11 @@ func TestIsValidHomebrewFormula_TooLong(t *testing.T) {
 // mockRegistryChecker implements RegistryChecker for testing
 type mockRegistryChecker struct {
 	recipes map[string]bool
+	errs    map[string]error // failed lookups by name
 }
 
-func (m *mockRegistryChecker) HasRecipe(name string) bool {
-	if m.recipes == nil {
-		return false
-	}
-	return m.recipes[name]
+func (m *mockRegistryChecker) HasRecipe(name string) (bool, error) {
+	return m.recipes[name], m.errs[name]
 }
 
 func TestDependencyNode_ToGenerationOrder_Empty(t *testing.T) {
@@ -4127,6 +4125,61 @@ func TestHomebrewBuilder_validateDependencies_MissingDeps(t *testing.T) {
 	// openssl is present, should not appear as missing
 	if strings.Contains(detErr.Message, "recipe openssl not found in registry") {
 		t.Errorf("Message should not contain openssl: %s", detErr.Message)
+	}
+}
+
+func TestHomebrewBuilder_validateDependencies_FailedLookups(t *testing.T) {
+	zlibErr, readlineErr := errors.New(`recipe "zlib" timed out`), errors.New(`recipe "readline" is damaged`)
+	b := &HomebrewBuilder{
+		registry: &mockRegistryChecker{
+			recipes: map[string]bool{"openssl": true},
+			errs:    map[string]error{"zlib": zlibErr, "readline": readlineErr},
+		},
+	}
+
+	_, err := b.validateDependencies("test-formula", []string{"openssl", "zlib", "ncurses", "readline"})
+
+	var lookupErr *DependencyLookupError
+	if !errors.As(err, &lookupErr) {
+		t.Fatalf("error type = %T, want *DependencyLookupError", err)
+	}
+	var detErr *DeterministicFailedError
+	if errors.As(err, &detErr) {
+		t.Error("the error also says that generation from the bottle failed")
+	}
+	if !errors.Is(err, zlibErr) || !errors.Is(err, readlineErr) {
+		t.Errorf("error = %v, want it to wrap both causes", err)
+	}
+	want := `could not check the dependencies of test-formula: recipe "zlib" timed out; ` +
+		`recipe "readline" is damaged; recipe ncurses not found in registry`
+	if err.Error() != want {
+		t.Errorf("error = %q, want %q", err, want)
+	}
+}
+
+func TestDependencyLookupError_Suggestion(t *testing.T) {
+	limit := &RateLimitError{ConfigKey: "limit"}
+	err := &DependencyLookupError{Failed: []error{errors.New("damaged"), fmt.Errorf("lookup: %w", limit)}}
+
+	if got := err.Suggestion(); got != limit.Suggestion() {
+		t.Errorf("Suggestion() = %q, want %q", got, limit.Suggestion())
+	}
+}
+
+func TestHomebrewBuilder_DiscoverDependencyTree_FailedLookup(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"name":"simple","versions":{"stable":"1.0.0","bottle":true}}`))
+	}))
+	defer server.Close()
+	lookupErr := errors.New("timed out")
+	b := &HomebrewBuilder{
+		httpClient:     server.Client(),
+		homebrewAPIURL: server.URL,
+		registry:       &mockRegistryChecker{errs: map[string]error{"simple": lookupErr}},
+	}
+
+	if _, err := b.DiscoverDependencyTree(context.Background(), "simple"); !errors.Is(err, lookupErr) {
+		t.Errorf("DiscoverDependencyTree() error = %v, want %v", err, lookupErr)
 	}
 }
 
