@@ -658,6 +658,9 @@ func verifyLibrary(name string, state *install.State, cfg *config.Config, opts L
 
 	// Not in state.Libs - check if it's an externally-managed library
 	r, err := loader.Get(name, recipe.LoaderOptions{})
+	if loadErr := namedRecipeFailure(name, err); loadErr != nil {
+		return loadErr
+	}
 	if err != nil {
 		return fmt.Errorf("library '%s' is not installed (not in state and recipe not found)", name)
 	}
@@ -1133,6 +1136,7 @@ installed before this feature will show "Integrity: SKIPPED".`,
 		// Load recipe using source-directed loading when the tool has a
 		// distributed source recorded, falling back to the normal chain.
 		r, err := loadRecipeForTool(context.Background(), name, state, cfg)
+		stopAtRecipeFailure(name, err)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "Failed to load recipe: %v\n", err)
 			exitWithCode(ExitRecipeNotFound)

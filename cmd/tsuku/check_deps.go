@@ -67,6 +67,7 @@ func runCheckDeps(cmd *cobra.Command, args []string) {
 
 	// Load recipe
 	r, err := loader.Get(toolName, recipe.LoaderOptions{})
+	stopAtRecipeFailure(toolName, err)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Recipe '%s' not found in registry.\n", toolName)
 		exitWithCode(ExitRecipeNotFound)

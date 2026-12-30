@@ -302,6 +302,9 @@ Exit codes for project install:
 
 				// Load recipe using qualified name to route through the distributed provider
 				r, loadErr := loader.GetWithContext(globalCtx, qualifiedName, recipe.LoaderOptions{})
+				if err := namedRecipeFailure(qualifiedName, loadErr); err != nil {
+					failInstall(err)
+				}
 				if loadErr != nil {
 					printError(fmt.Errorf("recipe %q not found in %s: %w", dArgs.RecipeName, dArgs.Source, loadErr))
 					exitWithCode(ExitRecipeNotFound)
@@ -515,6 +518,9 @@ func suggestShellIntegration() {
 func runDryRun(toolName, reqVersion string) error {
 	// Load recipe
 	r, err := loader.Get(toolName, recipe.LoaderOptions{})
+	if loadErr := namedRecipeFailure(toolName, err); loadErr != nil {
+		return loadErr
+	}
 	if err != nil {
 		return fmt.Errorf("recipe not found: %w", err)
 	}

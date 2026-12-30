@@ -23,6 +23,7 @@ var versionsCmd = &cobra.Command{
 
 		// Load recipe
 		r, err := loader.Get(toolName, recipe.LoaderOptions{})
+		stopAtRecipeFailure(toolName, err)
 		if err != nil {
 			printError(err)
 			exitWithCode(ExitRecipeNotFound)
