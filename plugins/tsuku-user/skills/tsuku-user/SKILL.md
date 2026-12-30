@@ -112,10 +112,12 @@ the case where you want the stored plan, since it is what produced the originals
 
 If the recipe of one of the tool's dependencies can't be fetched or read, `--reinstall`
 and `--fresh` can exit 8. The installed version stays as it is, so try
-again later. Plain `tsuku install <tool>` makes no plan and downloads nothing when
-the version is already installed, so it still says so. It does stop when the recipe
-that can't be loaded belongs to a runtime dependency, or to a library or hidden tool
-that the recipe's metadata declares as a dependency.
+again later. Plain `tsuku install <tool>` usually makes no new plan when the version is
+already installed, so it doesn't download the tool for one and still says that it's
+installed. It does stop when the recipe that can't be loaded belongs to a runtime
+dependency, or to a library or hidden tool that the recipe's metadata declares as a
+dependency. A hidden tool, and a recipe that now installs from another source, still
+need a plan.
 
 **When a new version fails its check**: after an install or update, tsuku runs the
 recipe's verification command. If that fails and another version was active before,

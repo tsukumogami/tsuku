@@ -110,7 +110,8 @@ func dependenciesCarrySignatures(ctx context.Context, loader actions.RecipeLoade
 
 // getOrGeneratePlan implements the two-phase plan retrieval flow:
 // Phase 1 (resolution) always runs, then checks cache, then generates if needed.
-// Returns a plan ready for ExecutePlan().
+// Returns a plan ready for ExecutePlan(), or errNothingToInstall without one
+// when cfg.NothingToInstall says that none is needed.
 func getOrGeneratePlan(
 	ctx context.Context,
 	exec *executor.Executor,

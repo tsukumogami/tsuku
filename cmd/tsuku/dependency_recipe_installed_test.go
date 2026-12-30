@@ -119,6 +119,19 @@ func TestInstalledTool_DependencyRecipeLoadFailure(t *testing.T) {
 	}
 }
 
+// The recipe of a runtime dependency is read before the plan, so an installed
+// tool needs it too.
+func TestInstalledTool_RuntimeDependencyRecipeLoadFailure(t *testing.T) {
+	installedWithDep(t, "runtime")
+	for command, exit := range map[string]int{"install": ExitDependencyFailed, "update": ExitInstallFailed} {
+		loader = recipe.NewLoader(localRecipes(), registryAnswering(t, http.StatusServiceUnavailable))
+		out := runOn(t, command, "runtime")
+		if out.exit != exit || !strings.Contains(out.stderr, `"dep"`) {
+			t.Errorf("%s: exit code %d, stderr = %q, want %d and the dependency", command, out.exit, out.stderr, exit)
+		}
+	}
+}
+
 func TestUpdateAll_DependencyRecipeLoadFailure(t *testing.T) {
 	run := installedWithDep(t, "direct", "nested")
 	// A hidden tool isn't updated, so what is left are the two that need dep.
@@ -488,6 +501,15 @@ func TestReinstall_SignatureNamedByTheRecipe(t *testing.T) {
 				}
 				if statErr == nil {
 					t.Error("the tool wasn't installed again")
+				}
+				var named string
+				for _, step := range b.toolState().Versions["1.0.0"].Plan.Steps {
+					if fingerprint, ok := step.Params["signature_key_fingerprint"].(string); ok {
+						named = fingerprint
+					}
+				}
+				if !strings.EqualFold(named, key.GetFingerprint()) {
+					t.Errorf("the stored plan names the key %q, want %q", named, key.GetFingerprint())
 				}
 				return
 			}
