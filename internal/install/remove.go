@@ -194,6 +194,11 @@ func (m *Manager) RemoveVersion(ctx context.Context, name, version string) (err 
 				ts.Binaries = vs.Binaries
 			}
 		}
+		// `tsuku rollback` can't go back to a version that is gone or that is
+		// already active.
+		if ts.PreviousVersion == version || ts.PreviousVersion == ts.ActiveVersion {
+			ts.PreviousVersion = ""
+		}
 	})
 	if err != nil {
 		return fmt.Errorf("failed to update state: %w", err)
