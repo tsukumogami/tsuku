@@ -119,6 +119,39 @@ func TestInstalledTool_DependencyRecipeLoadFailure(t *testing.T) {
 	}
 }
 
+// The stored plan has everything for a dependency whose recipe is gone, so
+// --reinstall uses it again. Only --fresh asks for a new one.
+func TestReinstall_DependencyWithoutRecipe(t *testing.T) {
+	for _, tool := range []string{"direct", "nested", "declared"} {
+		t.Run(tool, func(t *testing.T) {
+			run := installedWithDep(t, tool)
+			before := run.storedPlan(t, tool)
+			program := filepath.Join(run.cfg.ToolDir(tool, "dev"), "bin", tool)
+			original, err := os.ReadFile(program)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, fresh := range []bool{false, true} {
+				if err := os.WriteFile(program, []byte("edited"), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				loader = recipe.NewLoader(localRecipes(), registryAnswering(t, http.StatusNotFound))
+				installReinstall, installFresh = true, fresh
+				if out := runOn(t, "install", tool); out.exit != 0 {
+					t.Errorf("fresh = %v: exit code %d, stderr = %q", fresh, out.exit, out.stderr)
+				}
+				if got, err := os.ReadFile(program); err != nil || !bytes.Equal(got, original) {
+					t.Errorf("fresh = %v: program = %q, error = %v, want it installed again", fresh, got, err)
+				}
+				after := run.storedPlan(t, tool)
+				if replaced := !after.GeneratedAt.Equal(before.GeneratedAt); replaced != fresh {
+					t.Errorf("fresh = %v: stored plan replaced = %v", fresh, replaced)
+				}
+			}
+		})
+	}
+}
+
 // The recipe of a runtime dependency is read before the plan, so an installed
 // tool needs it too.
 func TestInstalledTool_RuntimeDependencyRecipeLoadFailure(t *testing.T) {
