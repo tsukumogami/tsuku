@@ -110,6 +110,11 @@ describes the old steps. Add `--fresh` to regenerate the plan from the current
 recipe: `tsuku install <tool> --fresh --reinstall`. Repairing modified files is
 the case where you want the stored plan, since it is what produced the originals.
 
+If the recipe of one of the tool's dependencies can't be fetched or read, `--reinstall`
+and `--fresh` can exit 8. The installed version stays as it is, so try
+again later. Plain `tsuku install <tool>` needs no plan when the version is
+already installed, and still says so.
+
 **When a new version fails its check**: after an install or update, tsuku runs the
 recipe's verification command. If that fails and another version was active before,
 tsuku makes that one active again and removes the new one: `gh 2.0.0 failed its
