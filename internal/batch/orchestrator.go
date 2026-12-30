@@ -50,6 +50,9 @@ var ecosystemRateLimits = map[string]time.Duration{
 // to control time-dependent behavior (backoff, retry windows).
 var nowFunc = func() time.Time { return time.Now().UTC() }
 
+// waitForRetry is a test seam for the pause before a failed request is repeated.
+var waitForRetry = time.Sleep
+
 // Config holds batch generation settings.
 type Config struct {
 	BatchSize   int
@@ -449,7 +452,7 @@ func (o *Orchestrator) generate(bin string, pkg QueueEntry, recipePath string) g
 	for attempt := 0; attempt <= MaxRetries; attempt++ {
 		if attempt > 0 {
 			delay := time.Duration(1<<uint(attempt-1)) * time.Second
-			time.Sleep(delay)
+			waitForRetry(delay)
 		}
 
 		ctx, cancel := context.WithTimeout(context.Background(), createTimeout)
@@ -482,8 +485,8 @@ func (o *Orchestrator) generate(bin string, pkg QueueEntry, recipePath string) g
 
 		if exitCode != ExitNetwork {
 			// Extract blocked_by from generate output when message indicates
-			// missing dependencies. Uses the same regex as extractMissingRecipes
-			// in cmd/tsuku/install.go.
+			// missing dependencies. `tsuku create` words them that way for
+			// Homebrew formulas.
 			blockedBy := extractBlockedByFromOutput(output)
 			category := categoryFromExitCode(exitCode)
 			if len(blockedBy) > 0 && category == "install_failed" {
@@ -543,7 +546,8 @@ func exitCodeFrom(err error) int {
 // Canonical pipeline category taxonomy:
 //   - recipe_not_found (exit 3): source package doesn't exist
 //   - network_error    (exit 5): transient API/download failure
-//   - install_failed   (exit 6): recipe generated but installation fails
+//   - install_failed   (exit 6): recipe generated but installation fails, or a
+//     dependency's recipe couldn't be loaded for another reason than the network
 //   - verify_failed    (exit 7): installs but binary doesn't work
 //   - missing_dep      (exit 8): blocked on another recipe
 //   - generation_failed (exit 9, default): recipe generation couldn't produce a result

@@ -43,9 +43,10 @@ const (
 	ToolExtractRecipe    = "extract_recipe"
 )
 
-// RegistryChecker checks if a recipe exists in the registry.
+// RegistryChecker checks if a recipe exists in the registry. An error means
+// that the lookup failed and the answer isn't known; it names the recipe.
 type RegistryChecker interface {
-	HasRecipe(name string) bool
+	HasRecipe(name string) (bool, error)
 }
 
 // DependencyNode represents a formula and its dependencies in the tree.
@@ -193,23 +194,33 @@ func WithRegistryChecker(r RegistryChecker) HomebrewBuilderOption {
 // the validated list. If the registry checker is nil, dependencies pass through
 // unchanged (backward compatibility). When dependencies are missing, returns a
 // DeterministicFailedError with FailureCategoryMissingDep listing all missing
-// names in a format compatible with extractBlockedByFromOutput().
+// names in a format compatible with extractBlockedByFromOutput(). When a lookup
+// fails, returns a DependencyLookupError instead.
 func (b *HomebrewBuilder) validateDependencies(formula string, deps []string) ([]string, error) {
 	if b.registry == nil {
 		return deps, nil
 	}
 
 	var missing []string
+	var failed []error
 	for _, dep := range deps {
-		if !b.registry.HasRecipe(dep) {
+		found, err := b.registry.HasRecipe(dep)
+		switch {
+		case err != nil:
+			failed = append(failed, err)
+		case !found:
 			missing = append(missing, dep)
 		}
+	}
+
+	if len(failed) > 0 {
+		return nil, &DependencyLookupError{Formula: formula, Failed: failed, Missing: missing}
 	}
 
 	if len(missing) > 0 {
 		var parts []string
 		for _, name := range missing {
-			parts = append(parts, fmt.Sprintf("recipe %s not found in registry", name))
+			parts = append(parts, missingRecipeMessage(name))
 		}
 		return nil, &DeterministicFailedError{
 			Formula:  formula,
@@ -469,7 +480,7 @@ func (b *HomebrewBuilder) NewSession(ctx context.Context, req BuildRequest, opts
 
 // Generate produces an initial recipe from the build request.
 // It first tries deterministic generation from bottle inspection,
-// falling back to LLM if that fails.
+// falling back to LLM if that fails. A failed dependency lookup ends it at once.
 func (s *HomebrewSession) Generate(ctx context.Context) (*BuildResult, error) {
 	// Try deterministic generation first
 	if s.progress != nil {
@@ -483,6 +494,14 @@ func (s *HomebrewSession) Generate(ctx context.Context) (*BuildResult, error) {
 			s.progress.OnStageDone("deterministic")
 		}
 		return result, nil
+	}
+
+	var lookupErr *DependencyLookupError
+	if errors.As(err, &lookupErr) {
+		if s.progress != nil {
+			s.progress.OnStageFailed()
+		}
+		return nil, err
 	}
 
 	// Deterministic failed
@@ -771,7 +790,11 @@ func (b *HomebrewBuilder) discoverDependencyTreeRecursive(
 	// Check if recipe exists in registry
 	hasRecipe := false
 	if b.registry != nil {
-		hasRecipe = b.registry.HasRecipe(formula)
+		hasRecipe, err = b.registry.HasRecipe(formula)
+		if err != nil {
+			b.reportFailed()
+			return nil, err
+		}
 	}
 
 	node := &DependencyNode{

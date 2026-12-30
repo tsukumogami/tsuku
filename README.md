@@ -232,7 +232,9 @@ Some recipe builders use LLM analysis to generate recipes from complex sources:
 
 **Builders requiring LLM**:
 - `--from github:owner/repo` - Analyzes GitHub releases
-- `--from homebrew:formula` - Analyzes Homebrew formulas
+
+**Builders using LLM only as a fallback**:
+- `--from homebrew:formula` - Reads the formula's bottle, and asks the LLM only if that gives no working recipe
 
 **Builders NOT requiring LLM** (deterministic):
 - `--from crates.io` - Uses crates.io API
