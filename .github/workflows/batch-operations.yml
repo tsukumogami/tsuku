@@ -40,7 +40,7 @@ jobs:
         if: steps.switch.outputs.paused == 'false'
         run: |
           disabled=$(jq -r '.disabled_ecosystems // [] | join(",")' batch-control.json)
-          echo "disabled_ecosystems=$disabled" >> $GITHUB_OUTPUT
+          echo "disabled_ecosystems=$disabled" >> "$GITHUB_OUTPUT"
 
   process:
     name: Batch Processing

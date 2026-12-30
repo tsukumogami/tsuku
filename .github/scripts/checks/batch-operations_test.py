@@ -5,7 +5,7 @@ The steps of "Pre-flight Checks" run as the file has them, in a local clone. Wha
 write then decides, by the conditions in the file, which other jobs would start. No
 workflow is started, no other job's steps run, and nothing here reaches the network.
 """
-import os, re, shutil, subprocess, sys, tempfile
+import json, os, re, shutil, subprocess, sys, tempfile
 from pathlib import Path
 
 import yaml
@@ -114,6 +114,9 @@ report(others and all(JOBS[name].get("needs") in (FIRST, [FIRST]) and JOBS[name]
        "every other job waits for Pre-flight Checks and has a condition", others)
 
 ON, OFF = '{"enabled": true}', '{"enabled": false, "reason": "a reason"}'
+# The repository's own file, switched on, so that its real shape is tried too.
+OWN = json.loads((ROOT / "batch-control.json").read_text())
+OWN["enabled"] = True
 WORK = ["Batch Processing"]
 
 for event, how in (("schedule", "scheduled"), ("workflow_dispatch", "by hand")):
@@ -126,7 +129,7 @@ for event, how in (("schedule", "scheduled"), ("workflow_dispatch", "by hand")):
         report(len(shown) == 1, f"{desc}: the run shows the reason", printed)
 
     for desc, args, disabled in (
-        ("on", (ON,), ""),
+        ("on, in the repository's own file", (json.dumps(OWN, indent=2),), ",".join(OWN["disabled_ecosystems"])),
         ("on, with ecosystems disabled", ('{"enabled": true, "disabled_ecosystems": ["npm", "pypi"]}',), "npm,pypi"),
         ("switched on after the run's commit", (OFF, ON), ""),
     ):
