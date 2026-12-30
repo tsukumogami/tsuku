@@ -4,7 +4,6 @@ set -uo pipefail
 # Runs the "Install protobuf compiler" step of the workflows in WORKFLOWS, as each file has
 # it, for every kind of runner (#2878). On an Intel Mac the step must not use Homebrew,
 # which has no Intel bottles for new versions and compiles protobuf and cmake instead.
-# release.yml joins the list once it calls the same script.
 #
 # Nothing here reaches the network. curl, brew, sudo, sleep, uname and cmake are stubs, and the
 # step's PATH holds only those and links to the few tools it needs, so a missing stub can't
@@ -13,7 +12,7 @@ set -uo pipefail
 
 REPO_ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
 SCRIPT="$REPO_ROOT/tsuku-llm/ci/install-protoc.sh"
-WORKFLOWS="llm-build"
+WORKFLOWS="llm-build release"
 STUBS="curl brew sudo sleep uname cmake"
 
 pass=0; fail=0
@@ -84,6 +83,11 @@ cat > "$T/stubs/cmake" <<'STUB'
 echo "cmake version 0.0"
 STUB
 for stub in $STUBS; do chmod +x "$T/stubs/$stub"; done
+# The same stubs but for cmake, as on a runner image that no longer brings it.
+mkdir "$T/stubs-without-cmake"
+for stub in $STUBS; do
+  [ "$stub" = "cmake" ] || cp "$T/stubs/$stub" "$T/stubs-without-cmake/"
+done
 
 # A package laid out like protobuf's. Its protoc leaves a mark when it is run.
 python3 -I - "$T/package.zip" <<'PY'
@@ -122,24 +126,26 @@ PY
 done
 
 # run_step <workflow> <checkout> <system> <answer>...: runs the step as Actions does, with
-# `bash -e`. Sets CASE (its folder), GOT (exit status) and OUT (output).
+# `bash -e`. Sets CASE (its folder), GOT (exit status) and OUT (output). With WITHOUT=cmake
+# in front, the runner has no cmake; every other stub must still be there.
 cases=0
 run_step() {
-  local wf="$1" checkout="$2" system="$3" ostype="linux-gnu" stub; shift 3
+  local wf="$1" checkout="$2" system="$3" stubs="$T/stubs${WITHOUT:+-without-$WITHOUT}" stub wanted; shift 3
   for stub in $STUBS; do
-    if [ "$(PATH="$T/stubs:$T/tools" command -v "$stub")" != "$T/stubs/$stub" ]; then
+    wanted="$stubs/$stub"
+    [ "$stub" = "${WITHOUT:-}" ] && wanted=""
+    if [ "$(PATH="$stubs:$T/tools" command -v "$stub")" != "$wanted" ]; then
       echo "the stub for $stub is missing; not running the step" >&2
       exit 2
     fi
   done
-  case "$system" in Darwin-*) ostype="darwin24" ;; esac
   cases=$((cases + 1))
   CASE="$T/case-$cases"
   mkdir -p "$CASE/tmp"
   : > "$CASE/installs"; : > "$CASE/pauses"; : > "$CASE/github_path"; : > "$CASE/curl.calls"
   printf '%s\n' "$@" > "$CASE/answers"
   GOT=0
-  OUT=$(cd "$T/$checkout" && env -i PATH="$T/stubs:$T/tools" OSTYPE="$ostype" SYSTEM="$system" \
+  OUT=$(cd "$T/$checkout" && env -i PATH="$stubs:$T/tools" SYSTEM="$system" \
     CASE="$CASE" RUNNER_TEMP="$CASE/tmp" GITHUB_PATH="$CASE/github_path" \
     bash -e "$T/$wf.sh" 2>&1) || GOT=$?
 }
@@ -221,10 +227,18 @@ untouched "another package: nothing from it is run"
 run_step llm-build fitted Darwin-x86_64 "ok $T/wrong.zip" "ok $T/package.zip"
 same "wrong file once, then the right one: passes" "0 2" "$GOT $(calls)"
 
+echo "No cmake on the runner:"
+WITHOUT=cmake run_step llm-build fitted Darwin-x86_64 "ok $T/package.zip"
+same "Intel Mac without cmake: ends the job" 1 "$GOT"
+has "Intel Mac without cmake: says so" "$OUT" "::error::cmake is missing from the runner image, and llama.cpp needs it"
+same "Intel Mac without cmake: nothing is added to the job's PATH" "" "$(cat "$CASE/github_path")"
+
 echo "The guard:"
-rm "$T/stubs/curl"
+rm "$T/stubs/curl" "$T/stubs-without-cmake/curl"
 guard=$( (run_step llm-build real Darwin-x86_64 503; echo "the step ran") 2>&1 )
 same "without the curl stub the step isn't run" "the stub for curl is missing; not running the step" "$guard"
+guard=$( (WITHOUT=cmake run_step llm-build real Darwin-x86_64 503; echo "the step ran") 2>&1 )
+same "without cmake, the curl stub is still required" "the stub for curl is missing; not running the step" "$guard"
 
 echo
 echo "$pass passed, $fail failed"
