@@ -145,6 +145,8 @@ git push
 
 While `enabled` is `false` on main, the scheduled runs of `batch-generate.yml` end right after they start, also those that were already waiting. A run that has already begun isn't stopped, so cancel it, and close the pull request it may have opened. A run started by hand goes on, whatever the field says. The scheduled runs continue once the field is `true` again. If the field is missing or can't be read, they fail.
 
+The field also holds for `batch-operations.yml`, there for runs started by hand as well: while it is `false`, "Batch Processing" is skipped and the run shows the reason.
+
 ```bash
 jq '.enabled = false |
     .reason = "Emergency stop: <description>" |
