@@ -2,9 +2,8 @@
 set -euo pipefail
 
 # Installs protoc, the protobuf compiler that tsuku-llm's build.rs runs, on a CI runner.
-# llm-build.yml's build-llm job calls it. release.yml's build-llm job still has its own
-# install step and is to call it too (#2878). It lives under tsuku-llm/ because that folder
-# is in both jobs' sparse checkout and in llm-build.yml's paths.
+# The build-llm jobs of llm-build.yml and release.yml both call it. It lives under tsuku-llm/
+# because that folder is in both jobs' sparse checkout and in llm-build.yml's paths.
 #
 # Intel Macs get the ready-made binary from protobuf's own release. Homebrew has no Intel
 # bottles for new versions any more, so `brew install protobuf` compiled protobuf, abseil and
@@ -15,7 +14,8 @@ set -euo pipefail
 
 # 37.0 is the version Homebrew was compiling here. The build needs nothing newer.
 # To change the version, download the new zip, measure it with `shasum -a 256`, and compare
-# the sum with the digest GitHub shows for that release file.
+# the sum with the digest GitHub shows for that release file. No pull request builds
+# darwin-amd64, so also start llm-build.yml by hand on the branch that changes the version.
 VERSION="37.0"
 SHA256="2ae4e1a0ca71e5739b744671869cce9fde774191d49da2fe88a945c2f8429cea"
 FILE="protoc-${VERSION}-osx-x86_64.zip"
@@ -82,7 +82,10 @@ install_release_binary() {
   unzip -q "$work/$FILE" -d "$dir"
   "$dir/bin/protoc" --version
   # llama.cpp is built with the image's cmake. Show which one, and stop here if it's gone.
-  command -v cmake
+  if ! command -v cmake; then
+    echo "::error::cmake is missing from the runner image, and llama.cpp needs it to build." >&2
+    exit 1
+  fi
   cmake --version
   echo "$dir/bin" >> "${GITHUB_PATH:?}"
 }
