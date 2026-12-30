@@ -772,14 +772,14 @@ func createRecipe(toolName string) bool {
 				sessionOpts.ForceInit = true
 				orchResult, err = orchestrator.Create(ctx, builder, buildReq, sessionOpts)
 				if err != nil {
-					fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+					fmt.Fprintf(os.Stderr, "Error: %v\n", explainDependencyFailure(err))
 					exitWithCode(ExitDependencyFailed)
 				}
 			} else {
 				exitWithCode(ExitGeneral)
 			}
 		} else {
-			fmt.Fprintf(os.Stderr, "Error building recipe: %v\n", err)
+			fmt.Fprintf(os.Stderr, "Error building recipe: %v\n", explainDependencyFailure(err))
 			exitWithCode(ExitGeneral)
 		}
 	}

@@ -228,9 +228,18 @@ Subcategories provide the specific "why" within each category. For the validate 
 |-------------|--------|---------|
 | `pattern_mismatch` | heuristic | Version output doesn't match pattern |
 
-**Under `missing_dep` and `recipe_not_found`:**
+**Under `missing_dep`:**
 
-No subcategories needed. `missing_dep` has the `blocked_by` field for detail. `recipe_not_found` is already specific.
+Set when a dependency's recipe couldn't be loaded. `timeout`, `dns_error`, `tls_error` and `connection_error` mean the same as under `network_error`; the table has the other two values. The batch tries such an entry again instead of blocking it, because no missing recipe is named that could unblock it. The value is empty when the cause isn't known, and for any other failed dependency. `blocked_by` holds only the recipes that the error's text calls "not found in registry". A dependency without a recipe is often reported in other words, such as an HTTP 404, and then isn't named there.
+
+| Subcategory | Source | Meaning |
+|-------------|--------|---------|
+| `http_error` | CLI typed error | The recipe's source answered with an error status |
+| `recipe_unreadable` | CLI typed error | The recipe is there but couldn't be read or parsed |
+
+**Under `recipe_not_found`:**
+
+No subcategories needed. It's already specific.
 
 ### Data Flow
 

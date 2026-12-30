@@ -12,6 +12,7 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/tsukumogami/tsuku/internal/actions"
 	"github.com/tsukumogami/tsuku/internal/distributed"
 	"github.com/tsukumogami/tsuku/internal/recipe"
 	"github.com/tsukumogami/tsuku/internal/registry"
@@ -55,17 +56,74 @@ func newRecipeLoadError(name string, err error) error {
 	}
 	message := fmt.Sprintf("recipe %q could not be %s: %v", name, verb, err)
 
-	// Part of the message rather than a Suggestion, which --json leaves out
-	var noDir *distributed.ErrNoRecipeDir
-	if errors.As(err, &noDir) {
-		message += fmt.Sprintf(". Try again, or run 'tsuku registry remove %s/%s' if you no longer need this source",
-			noDir.Owner, noDir.Repo)
-	}
+	message += missingSourceHint(err)
 
 	if regErr := fetchFailure(name, err); regErr != nil {
 		err = regErr
 	}
 	return &recipeLoadError{message: message, err: err}
+}
+
+// missingSourceHint says what to do about a source without recipes, or returns
+// "" when err isn't about one. It's part of the message rather than a
+// Suggestion, which --json leaves out.
+func missingSourceHint(err error) string {
+	var noDir *distributed.ErrNoRecipeDir
+	if !errors.As(err, &noDir) {
+		return ""
+	}
+	return fmt.Sprintf(". Try again, or run 'tsuku registry remove %s/%s' if you no longer need this source",
+		noDir.Owner, noDir.Repo)
+}
+
+// explainDependencyFailure adds missingSourceHint to an error from plan
+// generation or dependency resolution, and returns any other error as it is.
+func explainDependencyFailure(err error) error {
+	var depErr *actions.DependencyRecipeError
+	if !errors.As(err, &depErr) {
+		return err
+	}
+	hint := missingSourceHint(depErr)
+	if hint == "" || strings.Contains(err.Error(), hint) {
+		return err
+	}
+	return &recipeLoadError{message: err.Error() + hint, err: err}
+}
+
+// dependencyRecipeFailure returns the error that kept a dependency's recipe
+// from being loaded, or nil when err is about something else.
+func dependencyRecipeFailure(err error) error {
+	var depErr *actions.DependencyRecipeError
+	if errors.As(err, &depErr) {
+		return depErr
+	}
+	// installWithDependencies loads a dependency's recipe the way it loads the
+	// named tool's; only the text around the error tells the two apart.
+	var loadErr *recipeLoadError
+	if errors.As(err, &loadErr) && (strings.Contains(err.Error(), "failed to install dependency") ||
+		strings.Contains(err.Error(), "failed to install runtime dependency")) {
+		return loadErr
+	}
+	return nil
+}
+
+// recipeFailureSubcategory says in one word why a recipe couldn't be loaded,
+// or returns "" when the cause isn't known.
+func recipeFailureSubcategory(err error) string {
+	if isUnreadableRecipe(err) {
+		return "recipe_unreadable"
+	}
+	var rateLimited *distributed.ErrRateLimited
+	if _, ok := httpStatus(err); ok || errors.As(err, &rateLimited) {
+		return "http_error"
+	}
+	if regErr := fetchFailure("", err); regErr != nil {
+		if _, subcategory := classifyRegistryError(regErr); subcategory != "" {
+			return subcategory
+		}
+		return "connection_error" // lost before the answer was complete
+	}
+	return ""
 }
 
 // isUnreadableRecipe reports whether the recipe is there but could not be

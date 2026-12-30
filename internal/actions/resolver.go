@@ -26,6 +26,19 @@ type RecipeLoader interface {
 	GetWithContext(ctx context.Context, name string, opts recipe.LoaderOptions) (*recipe.Recipe, error)
 }
 
+// DependencyRecipeError reports that a dependency's recipe couldn't be loaded
+// for another reason than that there is none.
+type DependencyRecipeError struct {
+	Name string // the dependency
+	Err  error  // what the loader returned
+}
+
+func (e *DependencyRecipeError) Error() string {
+	return fmt.Sprintf("recipe of dependency %q could not be loaded: %v", e.Name, e.Err)
+}
+
+func (e *DependencyRecipeError) Unwrap() error { return e.Err }
+
 // ResolvedDeps contains the resolved dependencies for a recipe.
 // Keys are dependency names, values are version constraints ("latest" for implicit).
 type ResolvedDeps struct {
@@ -347,8 +360,8 @@ func aggregatePrimitiveDeps(action string, params map[string]interface{}) Action
 //   - Enforces MaxTransitiveDepth to prevent excessive recursion
 //   - Preserves version constraints (first encountered wins)
 //
-// Returns the fully expanded dependencies or an error if a cycle is detected
-// or max depth is exceeded.
+// Returns the fully expanded dependencies or an error, as
+// ResolveTransitiveForPlatform does.
 func ResolveTransitive(
 	ctx context.Context,
 	loader RecipeLoader,
@@ -370,8 +383,9 @@ func ResolveTransitive(
 //   - targetOS: Target operating system for platform-specific dependency filtering
 //   - requireEmbedded: If true, dependencies must resolve from embedded recipes only
 //
-// Returns the fully expanded dependencies or an error if a cycle is detected
-// or max depth is exceeded.
+// Returns the fully expanded dependencies or an error if a cycle is detected,
+// max depth is exceeded, or a dependency's recipe couldn't be loaded
+// (DependencyRecipeError). A dependency without a recipe is kept as it is.
 func ResolveTransitiveForPlatform(
 	ctx context.Context,
 	loader RecipeLoader,
@@ -462,9 +476,12 @@ func resolveTransitiveSet(
 
 		// Load the dependency's recipe with RequireEmbedded flag
 		depRecipe, err := loader.GetWithContext(ctx, depName, recipe.LoaderOptions{RequireEmbedded: requireEmbedded})
-		if err != nil {
-			// Dependency recipe not found - skip (may be a system dep or not in registry)
+		if recipe.IsNotFound(err) {
+			// No such recipe - skip (may be a system dep or not in registry)
 			continue
+		}
+		if err != nil {
+			return &DependencyRecipeError{Name: depName, Err: err}
 		}
 
 		// Resolve the dependency's own dependencies using the target OS

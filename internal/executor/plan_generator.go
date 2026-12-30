@@ -912,10 +912,13 @@ func generateSingleDependencyPlan(
 	depRecipe, err := cfg.RecipeLoader.GetWithContext(ctx, depName, recipe.LoaderOptions{
 		RequireEmbedded: cfg.RequireEmbedded,
 	})
-	if err != nil {
-		// Dependency recipe not found - skip
+	if recipe.IsNotFound(err) {
+		// No such recipe - skip
 		// This could be a system dependency or something not in the registry
 		return nil, nil
+	}
+	if err != nil {
+		return nil, &actions.DependencyRecipeError{Name: depName, Err: err}
 	}
 
 	// Recursively generate plans for this dependency's own dependencies
