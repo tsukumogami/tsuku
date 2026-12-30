@@ -69,7 +69,7 @@ From `build-essentials.yml` (test-sandbox-cmake):
 - name: Test sandbox across Linux families
   env:
     GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-    TSUKU_REGISTRY_URL: https://raw.githubusercontent.com/${{ github.repository }}/${{ github.head_ref || github.ref_name }}
+    TSUKU_REGISTRY_URL: https://raw.githubusercontent.com/${{ env.RECIPES_REPO }}/${{ github.head_ref || github.ref_name }}
   run: |
     FAMILIES=(debian rhel arch alpine suse)
     FAILED=()
@@ -164,7 +164,7 @@ From `build-essentials.yml` (test-homebrew-linux):
 - name: Test all homebrew tools
   env:
     GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-    TSUKU_REGISTRY_URL: https://raw.githubusercontent.com/${{ github.repository }}/${{ github.head_ref || github.ref_name }}
+    TSUKU_REGISTRY_URL: https://raw.githubusercontent.com/${{ env.RECIPES_REPO }}/${{ github.head_ref || github.ref_name }}
   run: |
     # make excluded - see #1581
     # pngcrush tests dependency chain: pngcrush -> libpng -> zlib
@@ -270,6 +270,10 @@ For jobs that use `strategy.matrix` (like `build-essentials.yml`'s `test-linux`)
 ```
 
 No other changes are needed.
+
+### A new job that installs from the registry
+
+Set `TSUKU_REGISTRY_URL` as in the examples above, so that the job reads the recipes of the pull request it runs on. `RECIPES_REPO` is the repository the pull request comes from, which may be a fork. Copy its line in the `env` at the top of `build-essentials.yml` into the workflow, and the step "Check that the pull request's fork still exists" to the start of the job. `ci-patterns-lint.sh` reports a job that lacks either.
 
 ### New family variant for an existing test
 
