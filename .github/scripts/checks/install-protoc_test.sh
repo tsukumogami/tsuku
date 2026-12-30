@@ -8,7 +8,7 @@ set -uo pipefail
 # Nothing here reaches the network. curl, brew, sudo, sleep, uname and cmake are stubs, and the
 # step's PATH holds only those and links to the few tools it needs, so a missing stub can't
 # fall through to the real command. sleep's stub records the pauses instead of taking them.
-# The real download, and the real binary on macOS, are shown only by a run of llm-build.yml.
+# The real download, and the real binary on macOS, are shown only by a run of the workflows.
 
 REPO_ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
 SCRIPT="$REPO_ROOT/tsuku-llm/ci/install-protoc.sh"
@@ -161,6 +161,10 @@ untouched() {
 
 echo "Each platform's compiler:"
 for wf in $WORKFLOWS; do
+  # A step that picks the platform itself, by $OSTYPE say, wouldn't see the uname stub.
+  same "$wf.yml: the step is the shared script and nothing else" \
+    "tsuku-llm/ci/install-protoc.sh" "$(cat "$T/$wf.sh")"
+
   run_step "$wf" fitted Darwin-x86_64 "ok $T/package.zip"
   if grep -q '^brew' "$CASE/installs"; then
     report FAIL "$wf.yml, Intel Mac: no Homebrew" \

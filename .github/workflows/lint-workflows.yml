@@ -158,7 +158,7 @@ jobs:
         run: .github/scripts/checks/release-required-checks_test.sh
       # How llm-build.yml and release.yml install protoc (#2878): which compiler each
       # platform gets, and what a failed download, a wrong checksum or a missing cmake
-      # does. Hermetic: curl, brew and sudo are stubs.
+      # does. Hermetic: curl, brew, sudo and cmake are stubs.
       - name: Check how the tsuku-llm builds get protoc
         run: .github/scripts/checks/install-protoc_test.sh
 
