@@ -230,7 +230,7 @@ Subcategories provide the specific "why" within each category. For the validate 
 
 **Under `missing_dep`:**
 
-Set when a dependency's recipe couldn't be loaded. `timeout`, `dns_error`, `tls_error` and `connection_error` mean the same as under `network_error`; the table has the other two values. The batch tries such an entry again instead of blocking it, because no missing recipe is named that could unblock it. The value is empty when the cause isn't known, and for any other failed dependency. `blocked_by` holds only the recipes that the error's text calls "not found in registry". A dependency without a recipe is often reported in other words, such as an HTTP 404, and then isn't named there.
+Set when a dependency's recipe couldn't be loaded. `timeout`, `dns_error`, `tls_error` and `connection_error` mean the same as under `network_error`; the table has the other two values. The batch tries such an entry again instead of blocking it, because no missing recipe is named that could unblock it. The value is empty when the cause isn't known, and for any other failed dependency. If that one has no recipe and was declared in a recipe's metadata, `missing_recipes` names it. The batch's `blocked_by` doesn't always have the name: its Linux jobs install from a plan, which leaves such a dependency out.
 
 | Subcategory | Source | Meaning |
 |-------------|--------|---------|

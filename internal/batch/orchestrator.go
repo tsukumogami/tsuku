@@ -485,8 +485,8 @@ func (o *Orchestrator) generate(bin string, pkg QueueEntry, recipePath string) g
 
 		if exitCode != ExitNetwork {
 			// Extract blocked_by from generate output when message indicates
-			// missing dependencies. Uses the same regex as extractMissingRecipes
-			// in cmd/tsuku/install.go.
+			// missing dependencies. `tsuku create` words them that way for
+			// Homebrew formulas.
 			blockedBy := extractBlockedByFromOutput(output)
 			category := categoryFromExitCode(exitCode)
 			if len(blockedBy) > 0 && category == "install_failed" {
