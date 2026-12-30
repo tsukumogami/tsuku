@@ -132,6 +132,10 @@ jobs:
       # leave it as it is on main. Hermetic: local repositories, and a stand-in for `gh`.
       - name: Check the switch for the scheduled batch runs
         run: .github/scripts/checks/batch-schedule_test.py
+      # That Batch Operations keeps to the same switch, also when it's started by hand.
+      # Hermetic: local repositories.
+      - name: Check the switch for Batch Operations
+        run: .github/scripts/checks/batch-operations_test.py
       # When the batch's pull request is merged without a person, and that the lists of
       # workflows and skipped jobs still fit the workflows. Hermetic: made-up answers from
       # GitHub.
