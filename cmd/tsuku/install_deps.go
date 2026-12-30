@@ -42,9 +42,20 @@ type planRetrievalConfig struct {
 	ChecksSignatures func(*install.Plan) bool
 
 	// Resolved, if set, receives the version that was looked up, also when no
-	// plan can be made for it.
+	// plan is returned for it.
 	Resolved *string
+
+	// NothingToInstall reports whether the version that was looked up needs no
+	// plan. Without a usable stored plan the result is then errNothingToInstall
+	// instead of a new plan, whose making can download. Nil always makes one.
+	NothingToInstall func(version string) bool
 }
+
+// errNothingToInstall says that no plan was made because none is needed.
+var errNothingToInstall = errors.New("nothing to install")
+
+// newPreDownloader makes the downloader a plan is made with. Tests replace it.
+var newPreDownloader = validate.NewPreDownloader
 
 // versionResolver abstracts version resolution for testing.
 type versionResolver interface {
@@ -186,6 +197,14 @@ func getOrGeneratePlanWith(
 		}
 	}
 
+	// Ctrl-C can be why no stored plan was usable: it isn't a success.
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if cfg.NothingToInstall != nil && cfg.NothingToInstall(resolvedVersion) {
+		return nil, errNothingToInstall
+	}
+
 	// Generate fresh plan
 	reporter.Status(fmt.Sprintf("Generating plan for %s@%s", cfg.Tool, resolvedVersion))
 
@@ -196,8 +215,7 @@ func getOrGeneratePlanWith(
 	var downloader actions.Downloader
 	if cfg.DownloadCacheDir != "" {
 		downloadCache = actions.NewDownloadCache(cfg.DownloadCacheDir)
-		predownloader := validate.NewPreDownloader()
-		downloader = validate.NewPreDownloaderAdapter(predownloader)
+		downloader = validate.NewPreDownloaderAdapter(newPreDownloader())
 	}
 
 	plan, err := generator.GeneratePlan(ctx, executor.PlanConfig{
@@ -734,41 +752,42 @@ func installWithDependencies(ctx context.Context, args installArgs, visited map[
 		},
 	}
 	planCfg.ChecksSignatures = signaturesIn(globalCtx, r, loader, hostTarget())
+	// A version that is already installed ends at the short-circuit below, so it
+	// gets no new plan. What goes past the short-circuit still gets one, and so
+	// does a recipe whose source has changed or can be told only from a plan. A
+	// source that can't be compared matters for another version than the active
+	// one, as in switchSource.
+	planCfg.NothingToInstall = func(version string) bool {
+		devGivesWay := recorded != nil && recorded.ActiveVersion == executor.DevVersion && version != executor.DevVersion
+		if reinstall || installFresh || devGivesWay || isHiddenTool(mgr, toolName) || !mgr.IsVersionInstalled(toolName, version) {
+			return false
+		}
+		switch change.Verdict {
+		case toolsource.Changed, toolsource.Deferred:
+			return false
+		case toolsource.Unknown:
+			return version == change.Installed
+		}
+		return true
+	}
 	var planVersion string // stays empty if the version lookup fails
 	planCfg.Resolved = &planVersion
 	plan, err := getOrGeneratePlan(globalCtx, exec, mgr.GetState(), planCfg, reporter)
-	if err == nil {
+	nothingToInstall := errors.Is(err, errNothingToInstall) // there is no plan then
+	if err != nil && !nothingToInstall {
+		fmt.Fprintf(os.Stderr, "Failed to generate plan: %v\n", err)
+		var depErr *actions.DependencyRecipeError
+		if errors.As(err, &depErr) && mgr.IsVersionInstalled(toolName, planVersion) {
+			fmt.Fprintf(os.Stderr, "%s@%s stays as it is. Try again once the recipe of %q can be loaded.\n",
+				toolName, planVersion, depErr.Name)
+		}
+		return err
+	}
+	if plan != nil {
 		planVersion = plan.Version
 	}
-
-	// An active "dev" goes past the short-circuit below. It took the place of a
-	// version that couldn't be looked up, so the version found now has to become
-	// active, even when it's still on disk from before.
-	if recorded != nil && recorded.ActiveVersion == executor.DevVersion && planVersion != executor.DevVersion {
-		reinstall = true
-	}
-
-	// Without a dependency's recipe there is no plan, but a version that is
-	// already installed needs none: the short-circuit below ends the install.
-	// The error stays if the recipe's source has changed, or if only a plan
-	// could tell. A source that can't be compared matters for another version
-	// than the active one, as in switchSource.
-	if err != nil {
-		var depErr *actions.DependencyRecipeError
-		inPlace := errors.As(err, &depErr) && planVersion != "" && mgr.IsVersionInstalled(toolName, planVersion)
-		sourceFits := change.Verdict != toolsource.Deferred && !change.Stops() ||
-			change.Verdict == toolsource.Unknown && planVersion == change.Installed
-		if !inPlace || reinstall || installFresh || !sourceFits || isHiddenTool(mgr, toolName) {
-			fmt.Fprintf(os.Stderr, "Failed to generate plan: %v\n", err)
-			if inPlace {
-				fmt.Fprintf(os.Stderr, "%s@%s stays as it is. Try again once the recipe of %q can be loaded.\n",
-					toolName, planVersion, depErr.Name)
-			}
-			return err
-		}
-		if change.Verdict == toolsource.Unknown {
-			reporter.Warn("couldn't check whether the recipe for %s still installs from the same source", toolName)
-		}
+	if nothingToInstall && change.Verdict == toolsource.Unknown {
+		reporter.Warn("couldn't check whether the recipe for %s still installs from the same source", toolName)
 	}
 
 	// A recipe that learns its address from the version lookup can be compared
@@ -801,9 +820,16 @@ func installWithDependencies(ctx context.Context, args installArgs, visited map[
 	// --reinstall is the other way past this. It is what makes an existing
 	// install able to pick up a fix: the plan runs again and the manager
 	// replaces the tool directory, so files written by older code are rewritten
-	// by the current code. Nothing else reaches that path -- `--force` only
-	// suppresses security prompts, and `--fresh` only regenerates the plan.
-	if mgr.IsVersionInstalled(toolName, planVersion) && !isHiddenTool(mgr, toolName) && !reinstall {
+	// by the current code. `--force` doesn't reach that path, it only suppresses
+	// security prompts, and `--fresh` only regenerates the plan.
+	//
+	// An active "dev" goes past it as well. It took the place of a version that
+	// couldn't be looked up, so the version found now has to become active,
+	// even when it's still on disk from before.
+	if recorded != nil && recorded.ActiveVersion == executor.DevVersion && planVersion != executor.DevVersion {
+		reinstall = true
+	}
+	if nothingToInstall || mgr.IsVersionInstalled(toolName, planVersion) && !isHiddenTool(mgr, toolName) && !reinstall {
 		reporter.Status(fmt.Sprintf("%s@%s is already installed", toolName, planVersion))
 		// Not for a project, which uses its own version whichever is active, nor
 		// for a dependency. A background update does say it, in a notice: it is
