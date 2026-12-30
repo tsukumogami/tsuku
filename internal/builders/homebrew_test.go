@@ -291,7 +291,7 @@ func TestHomebrewBuilder_generateRecipe(t *testing.T) {
 		VerifyCommand: "rg --version",
 	}
 
-	recipe, err := b.generateRecipe("ripgrep", formulaInfo, recipeData)
+	recipe, err := b.generateRecipe("ripgrep", formulaInfo, recipeData, nil)
 	if err != nil {
 		t.Fatalf("generateRecipe() error = %v", err)
 	}
@@ -338,7 +338,7 @@ func TestHomebrewBuilder_generateRecipe_NoExecutables(t *testing.T) {
 		VerifyCommand: "test --version",
 	}
 
-	_, err := b.generateRecipe("test", formulaInfo, recipeData)
+	_, err := b.generateRecipe("test", formulaInfo, recipeData, nil)
 	if err == nil {
 		t.Error("generateRecipe() expected error for empty executables")
 	}
@@ -966,7 +966,7 @@ func TestHomebrewBuilder_generateRecipe_NoDependencies(t *testing.T) {
 		VerifyCommand: "simple --version",
 	}
 
-	recipe, err := b.generateRecipe("simple", formulaInfo, recipeData)
+	recipe, err := b.generateRecipe("simple", formulaInfo, recipeData, nil)
 	if err != nil {
 		t.Fatalf("generateRecipe() error = %v", err)
 	}
