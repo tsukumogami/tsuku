@@ -129,7 +129,7 @@ for event, how in (("schedule", "scheduled"), ("workflow_dispatch", "by hand")):
         report(len(shown) == 1, f"{desc}: the run shows the reason", printed)
 
     for desc, args, disabled in (
-        ("on, in the repository's own file", (json.dumps(OWN, indent=2),), ",".join(OWN["disabled_ecosystems"])),
+        ("on, in the repository's own file", (json.dumps(OWN, indent=2),), ",".join(OWN.get("disabled_ecosystems") or [])),
         ("on, with ecosystems disabled", ('{"enabled": true, "disabled_ecosystems": ["npm", "pypi"]}',), "npm,pypi"),
         ("switched on after the run's commit", (OFF, ON), ""),
     ):
