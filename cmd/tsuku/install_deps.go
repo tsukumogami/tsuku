@@ -96,12 +96,17 @@ func signaturesIn(ctx context.Context, r *recipe.Recipe, loader actions.RecipeLo
 
 // dependenciesCarrySignatures is executor.CarriesSignatures for the
 // dependencies in a stored plan and theirs. A recipe that can't be loaded
-// counts as one whose signature is missing, since nothing says otherwise.
+// counts as one whose signature is missing, since nothing says otherwise. A
+// dependency that has no recipe doesn't count. With --require-embedded a recipe
+// that isn't found may still exist elsewhere.
 func dependenciesCarrySignatures(ctx context.Context, loader actions.RecipeLoader, target recipe.Matchable, deps []install.PlanDependency) bool {
 	for _, dep := range deps {
 		r, err := loader.GetWithContext(ctx, dep.Tool, recipe.LoaderOptions{RequireEmbedded: installRequireEmbedded})
-		if err != nil || !executor.CarriesSignatures(r, target, dep.Steps) ||
-			!dependenciesCarrySignatures(ctx, loader, target, dep.Dependencies) {
+		hasNoRecipe := recipe.IsNotFound(err) && !installRequireEmbedded
+		if !hasNoRecipe && (err != nil || !executor.CarriesSignatures(r, target, dep.Steps)) {
+			return false
+		}
+		if !dependenciesCarrySignatures(ctx, loader, target, dep.Dependencies) {
 			return false
 		}
 	}

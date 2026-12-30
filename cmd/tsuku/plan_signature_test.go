@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"net/http"
 	"testing"
 
 	"github.com/tsukumogami/tsuku/internal/executor"
@@ -11,13 +12,18 @@ import (
 	"github.com/tsukumogami/tsuku/internal/recipe"
 )
 
+// recipesByName loads recipes from a map. One that is nil can't be fetched.
 type recipesByName map[string]*recipe.Recipe
 
 func (l recipesByName) GetWithContext(_ context.Context, name string, _ recipe.LoaderOptions) (*recipe.Recipe, error) {
-	if r, ok := l[name]; ok {
-		return r, nil
+	r, ok := l[name]
+	switch {
+	case !ok:
+		return nil, errors.New("recipe not found")
+	case r == nil:
+		return nil, &recipe.HTTPError{StatusCode: http.StatusServiceUnavailable}
 	}
-	return nil, errors.New("recipe not found")
+	return r, nil
 }
 
 const signingKey = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
@@ -34,7 +40,7 @@ func signedRecipe() *recipe.Recipe {
 
 func TestGetOrGeneratePlanWith_StoredPlanOfSignedRecipe(t *testing.T) {
 	unsigned := &recipe.Recipe{Steps: []recipe.Step{{Action: "download"}}}
-	loader := recipesByName{"signed": signedRecipe(), "unsigned": unsigned}
+	loader := recipesByName{"signed": signedRecipe(), "unsigned": unsigned, "unreachable": nil}
 	withKey := []install.PlanStep{{Action: "download_file", Params: map[string]interface{}{"signature_key_fingerprint": signingKey}}}
 	withoutKey := []install.PlanStep{{Action: "download_file"}}
 	dep := func(name string, steps []install.PlanStep, nested ...install.PlanDependency) []install.PlanDependency {
@@ -54,7 +60,11 @@ func TestGetOrGeneratePlanWith_StoredPlanOfSignedRecipe(t *testing.T) {
 		{"dependency's plan without its key", unsigned, withoutKey, dep("signed", withoutKey), true},
 		{"dependency's plan with its key", unsigned, withoutKey, dep("signed", withKey), false},
 		{"dependency's dependency without its key", unsigned, withoutKey, dep("unsigned", withoutKey, dep("signed", withoutKey)...), true},
-		{"dependency's recipe is missing", unsigned, withoutKey, dep("gone", withoutKey), true},
+		{"dependency has no recipe", unsigned, withoutKey, dep("gone", withoutKey), false},
+		{"dependency has no recipe, nested one needs a new plan", unsigned, withoutKey, dep("gone", withoutKey, dep("signed", withoutKey)...), true},
+		{"dependency has no recipe, nested one doesn't", unsigned, withoutKey, dep("gone", withoutKey, dep("signed", withKey)...), false},
+		{"dependency has no recipe, next one needs a new plan", unsigned, withoutKey, append(dep("gone", withoutKey), dep("signed", withoutKey)...), true},
+		{"dependency's recipe can't be fetched", unsigned, withoutKey, dep("unreachable", withoutKey), true},
 	}
 	target := recipe.NewMatchTarget("linux", "amd64", "debian", "glibc", "")
 	for _, tt := range tests {
@@ -83,5 +93,20 @@ func TestGetOrGeneratePlanWith_StoredPlanOfSignedRecipe(t *testing.T) {
 				t.Errorf("remade = %v, want %v", remade, tt.remade)
 			}
 		})
+	}
+}
+
+// With --require-embedded, a dependency's recipe that isn't built in counts as
+// one that can't be loaded: the registry may have it.
+func TestStoredPlan_OnlyEmbeddedRecipes(t *testing.T) {
+	orig := installRequireEmbedded
+	t.Cleanup(func() { installRequireEmbedded = orig })
+	deps := []install.PlanDependency{{Tool: "dep"}}
+	target := recipe.NewMatchTarget("linux", "amd64", "debian", "glibc", "")
+	for _, only := range []bool{false, true} {
+		installRequireEmbedded = only
+		if got := dependenciesCarrySignatures(context.Background(), recipe.NewLoader(registryWithDep()), target, deps); got == only {
+			t.Errorf("--require-embedded = %v: got %v, want %v", only, got, !only)
+		}
 	}
 }
