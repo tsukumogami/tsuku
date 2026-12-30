@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "updated_at": "2026-12-29T17:28:51Z",
+  "updated_at": "2026-12-30T20:03:06Z",
   "entries": [
     {
       "name": "node",
@@ -66,11 +66,11 @@
       "name": "hub",
       "source": "github:github/hub",
       "priority": 1,
-      "status": "pending",
+      "status": "failed",
       "confidence": "curated",
       "disambiguated_at": null,
-      "failure_count": 531,
-      "next_retry_at": "2026-10-04T01:24:32.993947254Z"
+      "failure_count": 532,
+      "next_retry_at": "2027-01-06T20:03:06.353540858Z"
     },
     {
       "name": "jq",
