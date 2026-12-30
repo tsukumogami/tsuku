@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -321,7 +322,11 @@ func loadRecipeForTool(ctx context.Context, toolName string, state *install.Stat
 	}
 
 	// Parse the raw bytes into a Recipe
-	return loader.ParseAndCache(ctx, toolName, data)
+	r, err := loader.ParseAndCache(ctx, toolName, data)
+	if err != nil {
+		return nil, &recipe.ParseError{Recipe: toolName, Source: recipe.RecipeSource(source), Err: errors.Unwrap(err)}
+	}
+	return r, nil
 }
 
 func init() {

@@ -100,6 +100,7 @@ Examples:
 		} else {
 			toolName = args[0]
 			r, err = loader.Get(toolName, recipe.LoaderOptions{})
+			stopAtRecipeFailure(toolName, err)
 			if err != nil {
 				fmt.Printf("Tool '%s' not found in registry.\n", toolName)
 				exitWithCode(ExitRecipeNotFound)

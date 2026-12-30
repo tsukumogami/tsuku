@@ -459,8 +459,8 @@ When a command fails, the exit code tells you what went wrong:
 | 2 | Invalid arguments or usage |
 | 3 | Recipe not found |
 | 4 | Version not found |
-| 5 | Network error |
-| 6 | Installation failed (or all tools failed in batch install) |
+| 5 | Network error, also while fetching the recipe |
+| 6 | Installation failed (or all tools failed in batch install), or the recipe couldn't be loaded for a reason other than a network error, such as a damaged recipe file or HTTP 429 |
 | 7 | Verification failed |
 | 8 | Dependency resolution failed |
 | 10 | The project declares more than one recipe providing the command (`tsuku run`), or a name that can't be narrowed to one recipe |
@@ -472,6 +472,13 @@ When a command fails, the exit code tells you what went wrong:
 | 16 | A project-named recipe source needs your approval; its tools were skipped and nothing was written |
 | 17 | `tsuku update <tool>` left the tool as it is: its recipe installs from another source now, or the source can't be told. From `tsuku run`: the installed version doesn't fit the project either, or lacks the command, so nothing was run |
 | 130 | Cancelled (Ctrl+C) |
+
+For a tool you name, `install`, `info`, `versions`, `eval`, `check-deps`,
+`verify-deps` and `verify` return 3 only when there's no such recipe. If the
+recipe couldn't be loaded, they name the tool and the cause and return 5 or 6.
+After 5, try again. `install --from` also returns 3 when the source doesn't
+have the package. `install --dry-run` and `install --sandbox` return 6 in
+all these cases, also when there's no such recipe.
 
 Codes 10 through 14 come from `tsuku run` and so from the command-not-found
 hook and from shims — see the section above for what each one means in

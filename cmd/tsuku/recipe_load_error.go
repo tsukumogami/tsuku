@@ -51,7 +51,7 @@ func newRecipeLoadError(name string, err error) error {
 	switch {
 	case isUnreadableRecipe(err):
 		verb = "read"
-	case !canNameRecipe(name): // an alias can stand for such a name
+	case !canNameRecipe(withoutSource(name)): // an alias can stand for such a name
 		verb = "loaded"
 	}
 	message := fmt.Sprintf("recipe %q could not be %s: %v", name, verb, err)
@@ -62,6 +62,40 @@ func newRecipeLoadError(name string, err error) error {
 		err = regErr
 	}
 	return &recipeLoadError{message: message, err: err}
+}
+
+// namedRecipeFailure returns the error for a tool that was asked for by name
+// and whose recipe couldn't be loaded. It returns nil when there's no such
+// recipe, which includes a name that no recipe can have; each command has its
+// own words for that.
+func namedRecipeFailure(name string, err error) error {
+	if err == nil || recipe.IsNotFound(err) || !canNameRecipe(withoutSource(name)) {
+		return nil
+	}
+	return newRecipeLoadError(name, err)
+}
+
+// stopAtRecipeFailure ends the command if namedRecipeFailure has an error. The
+// exit code is the one 'tsuku install' has for the same cause.
+func stopAtRecipeFailure(name string, err error) {
+	loadErr := namedRecipeFailure(name, err)
+	if loadErr == nil {
+		return
+	}
+	printError(loadErr)
+	code, _ := classifyInstallError(loadErr)
+	exitWithCode(code)
+}
+
+// withoutSource returns the recipe's name in owner/repo:name, and any other
+// name as it is. The loader tells the two apart by the same rule.
+func withoutSource(name string) string {
+	source, recipeName, _ := strings.Cut(name, ":")
+	owner, repo, _ := strings.Cut(source, "/")
+	if recipeName == "" || owner == "" || repo == "" || strings.Contains(repo, "/") {
+		return name
+	}
+	return recipeName
 }
 
 // missingSourceHint says what to do about a source without recipes, or returns

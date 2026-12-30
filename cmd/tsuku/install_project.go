@@ -295,11 +295,11 @@ func runProjectInstall(cmd *cobra.Command) {
 			// Load recipe via qualified name to route through distributed provider
 			r, loadErr := loader.GetWithContext(globalCtx, qualifiedName, recipe.LoaderOptions{})
 			if loadErr != nil {
-				results = append(results, projectToolResult{
-					Name:   t.Name,
-					Status: "failed",
-					Error:  fmt.Errorf("recipe %q not found in %s: %w", dArgs.RecipeName, dArgs.Source, loadErr),
-				})
+				toolErr := namedRecipeFailure(qualifiedName, loadErr)
+				if toolErr == nil {
+					toolErr = fmt.Errorf("recipe %q not found in %s: %w", dArgs.RecipeName, dArgs.Source, loadErr)
+				}
+				results = append(results, projectToolResult{Name: t.Name, Status: "failed", Error: toolErr})
 				continue
 			}
 
