@@ -586,7 +586,8 @@ func classifyInstallError(err error) (int, string) {
 	if cause := dependencyRecipeFailure(err); cause != nil {
 		return ExitDependencyFailed, recipeFailureSubcategory(cause) // 8
 	}
-	if strings.Contains(err.Error(), "failed to install dependency") {
+	var missing *missingDependencyError
+	if errors.As(err, &missing) || strings.Contains(err.Error(), "failed to install dependency") {
 		return ExitDependencyFailed, "" // 8
 	}
 	var regErr *registry.RegistryError
@@ -717,9 +718,14 @@ func handleAmbiguousInstallError(err *discover.AmbiguousMatchError) {
 	exitWithCode(ExitAmbiguous)
 }
 
-// extractMissingRecipes extracts recipe names from "recipe X not found in registry"
-// patterns in the error chain. Results are deduplicated and capped at 100 items.
+// extractMissingRecipes returns the name of the dependency that has no recipe,
+// or else the names in "recipe X not found in registry" patterns in the error's
+// text. Results are deduplicated and capped at 100 items.
 func extractMissingRecipes(err error) []string {
+	var missing *missingDependencyError
+	if errors.As(err, &missing) {
+		return []string{missing.name}
+	}
 	matches := reNotFoundInRegistry.FindAllStringSubmatch(err.Error(), -1)
 	if len(matches) == 0 {
 		return []string{}

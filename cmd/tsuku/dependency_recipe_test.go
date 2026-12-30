@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 
@@ -178,6 +179,44 @@ func runWithRecipes(t *testing.T, cmd *cobra.Command, flags map[string]string, a
 		cmd.Run(cmd, args)
 		return nil
 	})
+}
+
+// A dependency without a recipe is named, whatever words a source has for it.
+func TestInstall_MissingDependencyRecipeIsNamed(t *testing.T) {
+	origJSON := installJSON
+	t.Cleanup(func() { installJSON = origJSON })
+	installJSON = true
+
+	sources := map[string]func(*testing.T) recipe.RecipeProvider{
+		"http 404": func(t *testing.T) recipe.RecipeProvider { return registryAnswering(t, http.StatusNotFound) },
+		"third-party source": func(*testing.T) recipe.RecipeProvider {
+			return &failingProvider{source: "owner/repo", err: errors.New(`recipe "dep" not found in owner/repo`)}
+		},
+	}
+	for name, source := range sources {
+		for _, tool := range []string{"declared", "runtime", "outer"} {
+			t.Run(name+"/"+tool, func(t *testing.T) {
+				local := localRecipes().(*mockProvider)
+				local.recipes["outer"] = bytes.ReplaceAll(bytes.ReplaceAll(local.recipes["declared"],
+					[]byte("declared"), []byte("outer")), []byte(`["dep"]`), []byte(`["declared"]`))
+				run := runInstallCommand(t, []string{tool}, local, source(t))
+				run.assertStopped(t, ExitDependencyFailed)
+				var got installError
+				if err := json.Unmarshal([]byte(run.stdout), &got); err != nil {
+					t.Fatalf("stdout = %q: %v", run.stdout, err)
+				}
+				if !slices.Equal(got.MissingRecipes, []string{"dep"}) {
+					t.Errorf("missing recipes = %q, want dep", got.MissingRecipes)
+				}
+				if got.Category != "missing_dep" || got.Subcategory != "" || got.ExitCode != ExitDependencyFailed {
+					t.Errorf("got category %q, subcategory %q, exit code %d", got.Category, got.Subcategory, got.ExitCode)
+				}
+				if run.installed(t, tool) {
+					t.Errorf("%s is recorded as installed", tool)
+				}
+			})
+		}
+	}
 }
 
 // No source can be asked for such a name, so nobody knows that the dependency

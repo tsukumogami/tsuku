@@ -29,6 +29,17 @@ func (e *recipeLoadError) Error() string { return e.message }
 
 func (e *recipeLoadError) Unwrap() error { return e.err }
 
+// missingDependencyError is the loader's "not found" for a dependency's
+// recipe. It has the loader's text and adds the name.
+type missingDependencyError struct {
+	name string
+	err  error
+}
+
+func (e *missingDependencyError) Error() string { return e.err.Error() }
+
+func (e *missingDependencyError) Unwrap() error { return e.err }
+
 // maxRecipeNameLength is what a file system leaves for a name before ".toml".
 const maxRecipeNameLength = 255 - len(".toml")
 
