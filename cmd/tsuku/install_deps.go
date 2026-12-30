@@ -470,6 +470,9 @@ func installWithDependencies(ctx context.Context, args installArgs, visited map[
 		fmt.Fprintf(os.Stderr, "\nTo create a recipe from a package ecosystem:\n")
 		fmt.Fprintf(os.Stderr, "  tsuku create %s --from <ecosystem>\n", toolName)
 		fmt.Fprintf(os.Stderr, "\nAvailable ecosystems: crates.io, rubygems, pypi, npm\n")
+		if args.AsDependency {
+			return &missingDependencyError{name: toolName, err: err}
+		}
 		return err
 	}
 
