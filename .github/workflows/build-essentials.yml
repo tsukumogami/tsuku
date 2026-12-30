@@ -66,6 +66,11 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+env:
+  # The repository a pull request comes from, so that one from a fork is tested with the
+  # recipes in its own branch. Empty when that fork was deleted; the jobs then stop.
+  RECIPES_REPO: ${{ github.event_name != 'pull_request' && github.repository || github.event.pull_request.head.repo.full_name }}
+
 jobs:
   # Each tool runs as a separate parallel matrix job so a single failure
   # does not delay feedback on the others and each tool's pass/fail state
@@ -99,6 +104,12 @@ jobs:
           # TLS test (host-level, multi-recipe orchestration; no arg used)
           - { name: tls-cacerts,     arg: "" }
     steps:
+      - name: Check that the pull request's fork still exists
+        if: env.RECIPES_REPO == ''
+        run: |
+          echo "::error::The fork behind this pull request was deleted, so its recipes can't be read."
+          exit 1
+
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
 
       - name: Set up Go
@@ -113,7 +124,7 @@ jobs:
       - name: "Test ${{ matrix.tool.name }}"
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TSUKU_REGISTRY_URL: https://raw.githubusercontent.com/${{ github.repository }}/${{ github.head_ref || github.ref_name }}
+          TSUKU_REGISTRY_URL: https://raw.githubusercontent.com/${{ env.RECIPES_REPO }}/${{ github.head_ref || github.ref_name }}
         run: |
           if [ "${{ matrix.tool.name }}" = "tls-cacerts" ]; then
             export TSUKU_HOME="${{ runner.temp }}/tsuku-tls"
@@ -150,10 +161,10 @@ jobs:
                 # reading it out of the raw JSON below is impractical.
                 #
                 # Printing build output verbatim lets a "::" line in it act as
-                # a workflow command. That is acceptable here because the
-                # recipes this job builds live in the repo. Do not copy this
-                # into a workflow that builds recipes from a pull request
-                # without filtering those sequences first.
+                # a workflow command. That is acceptable here because this job
+                # runs the pull request's own code anyway. Do not copy this
+                # into a workflow that doesn't without filtering those
+                # sequences first.
                 if [ -n "$(jq -r '.install_output // ""' "$RESULT_FILE")" ]; then
                   echo "Container output:"
                   jq -r '.install_output' "$RESULT_FILE"
@@ -189,6 +200,12 @@ jobs:
       options: --user root
 
     steps:
+      - name: Check that the pull request's fork still exists
+        if: env.RECIPES_REPO == ''
+        run: |
+          echo "::error::The fork behind this pull request was deleted, so its recipes can't be read."
+          exit 1
+
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
 
       # Install minimal deps: NO gcc, but YES make (from apt, not Homebrew)
@@ -230,13 +247,13 @@ jobs:
       - name: Install zig (provides compiler)
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TSUKU_REGISTRY_URL: https://raw.githubusercontent.com/${{ github.repository }}/${{ github.head_ref || github.ref_name }}
+          TSUKU_REGISTRY_URL: https://raw.githubusercontent.com/${{ env.RECIPES_REPO }}/${{ github.head_ref || github.ref_name }}
         run: ./tsuku install --force zig
 
       - name: Build gdbm from source (uses zig cc)
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TSUKU_REGISTRY_URL: https://raw.githubusercontent.com/${{ github.repository }}/${{ github.head_ref || github.ref_name }}
+          TSUKU_REGISTRY_URL: https://raw.githubusercontent.com/${{ env.RECIPES_REPO }}/${{ github.head_ref || github.ref_name }}
         run: |
           # Don't add tsuku tools to PATH - the Go code handles zig setup internally
           # and we want configure to detect system make, not the Homebrew make
@@ -262,6 +279,12 @@ jobs:
     # and the other four about 12, so a slow family is still named in the log.
     timeout-minutes: 75
     steps:
+      - name: Check that the pull request's fork still exists
+        if: env.RECIPES_REPO == ''
+        run: |
+          echo "::error::The fork behind this pull request was deleted, so its recipes can't be read."
+          exit 1
+
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
 
       - name: Set up Go
@@ -276,7 +299,7 @@ jobs:
       - name: Test sandbox across Linux families
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TSUKU_REGISTRY_URL: https://raw.githubusercontent.com/${{ github.repository }}/${{ github.head_ref || github.ref_name }}
+          TSUKU_REGISTRY_URL: https://raw.githubusercontent.com/${{ env.RECIPES_REPO }}/${{ github.head_ref || github.ref_name }}
         # The script gives each family's image builds and its test a limit of their own.
         run: ./scripts/test-sandbox-families.sh cmake
 
@@ -287,6 +310,12 @@ jobs:
     # and the other four about 12, so a slow family is still named in the log.
     timeout-minutes: 75
     steps:
+      - name: Check that the pull request's fork still exists
+        if: env.RECIPES_REPO == ''
+        run: |
+          echo "::error::The fork behind this pull request was deleted, so its recipes can't be read."
+          exit 1
+
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
 
       - name: Set up Go
@@ -301,7 +330,7 @@ jobs:
       - name: Test sandbox across Linux families
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TSUKU_REGISTRY_URL: https://raw.githubusercontent.com/${{ github.repository }}/${{ github.head_ref || github.ref_name }}
+          TSUKU_REGISTRY_URL: https://raw.githubusercontent.com/${{ env.RECIPES_REPO }}/${{ github.head_ref || github.ref_name }}
         # The script gives each family's image builds and its test a limit of their own.
         run: ./scripts/test-sandbox-families.sh ninja
 
@@ -314,6 +343,12 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 90
     steps:
+      - name: Check that the pull request's fork still exists
+        if: env.RECIPES_REPO == ''
+        run: |
+          echo "::error::The fork behind this pull request was deleted, so its recipes can't be read."
+          exit 1
+
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
 
       - name: Set up Go
@@ -328,7 +363,7 @@ jobs:
       - name: Run all macOS tests
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TSUKU_REGISTRY_URL: https://raw.githubusercontent.com/${{ github.repository }}/${{ github.head_ref || github.ref_name }}
+          TSUKU_REGISTRY_URL: https://raw.githubusercontent.com/${{ env.RECIPES_REPO }}/${{ github.head_ref || github.ref_name }}
         run: |
           FAILED=()
           CACHE_DIR="${{ runner.temp }}/tsuku-cache/downloads"

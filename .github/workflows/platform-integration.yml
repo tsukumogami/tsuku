@@ -9,6 +9,11 @@ on:
       - 'internal/recipe/**'
       - '.github/workflows/platform-integration.yml'
 
+env:
+  # The repository a pull request comes from, so that one from a fork is tested with the
+  # recipes in its own branch. Empty when that fork was deleted; the jobs then stop.
+  RECIPES_REPO: ${{ github.event_name != 'pull_request' && github.repository || github.event.pull_request.head.repo.full_name }}
+
 jobs:
   # Build binaries once with consistent Go version
   build:
@@ -149,6 +154,12 @@ jobs:
     container: ${{ matrix.container || null }}
 
     steps:
+      - name: Check that the pull request's fork still exists
+        if: env.RECIPES_REPO == ''
+        run: |
+          echo "::error::The fork behind this pull request was deleted, so its recipes can't be read."
+          exit 1
+
       - name: Download pre-built binary
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c  # v8.0.1
         with:
@@ -225,7 +236,7 @@ jobs:
         if: matrix.libc == 'glibc'
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TSUKU_REGISTRY_URL: https://raw.githubusercontent.com/${{ github.repository }}/${{ github.head_ref || github.ref_name }}
+          TSUKU_REGISTRY_URL: https://raw.githubusercontent.com/${{ env.RECIPES_REPO }}/${{ github.head_ref || github.ref_name }}
         run: |
           TSUKU=./tsuku-linux-${{ matrix.arch }}
           $TSUKU install zlib --force
@@ -237,7 +248,7 @@ jobs:
       - name: Verify dlopen - zlib
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TSUKU_REGISTRY_URL: https://raw.githubusercontent.com/${{ github.repository }}/${{ github.head_ref || github.ref_name }}
+          TSUKU_REGISTRY_URL: https://raw.githubusercontent.com/${{ env.RECIPES_REPO }}/${{ github.head_ref || github.ref_name }}
         run: |
           TSUKU=./tsuku-linux-${{ matrix.arch }}
           $TSUKU verify zlib
@@ -245,7 +256,7 @@ jobs:
       - name: Verify dlopen - libyaml
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TSUKU_REGISTRY_URL: https://raw.githubusercontent.com/${{ github.repository }}/${{ github.head_ref || github.ref_name }}
+          TSUKU_REGISTRY_URL: https://raw.githubusercontent.com/${{ env.RECIPES_REPO }}/${{ github.head_ref || github.ref_name }}
         run: |
           TSUKU=./tsuku-linux-${{ matrix.arch }}
           $TSUKU verify libyaml
@@ -253,7 +264,7 @@ jobs:
       - name: Test tool installation (just)
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TSUKU_REGISTRY_URL: https://raw.githubusercontent.com/${{ github.repository }}/${{ github.head_ref || github.ref_name }}
+          TSUKU_REGISTRY_URL: https://raw.githubusercontent.com/${{ env.RECIPES_REPO }}/${{ github.head_ref || github.ref_name }}
         run: |
           TSUKU=./tsuku-linux-${{ matrix.arch }}
           $TSUKU install just --force
@@ -286,7 +297,7 @@ jobs:
   #     - name: Run tests in Alpine container
   #       env:
   #         GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-  #         TSUKU_REGISTRY_URL: https://raw.githubusercontent.com/${{ github.repository }}/${{ github.head_ref || github.ref_name }}
+  #         TSUKU_REGISTRY_URL: https://raw.githubusercontent.com/${{ env.RECIPES_REPO }}/${{ github.head_ref || github.ref_name }}
   #       run: |
   #         docker run --rm \
   #           -v "$PWD:/workspace" \
