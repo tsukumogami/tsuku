@@ -153,6 +153,24 @@
       "reason": "stored 0.6.0 plans predate macOS support and can't be regenerated from the Homebrew recipe"
     },
     {
+      "recipe": "pcre2",
+      "platform": {"os": "linux", "arch": "amd64"},
+      "issue": "https://github.com/tsukumogami/tsuku/issues/3076",
+      "reason": "old versions 10.47 and 10.49 are stored incompletely, and regenerate-golden.sh no longer makes them"
+    },
+    {
+      "recipe": "pcre2",
+      "platform": {"os": "darwin", "arch": "amd64"},
+      "issue": "https://github.com/tsukumogami/tsuku/issues/2739",
+      "reason": "Homebrew has no Intel macOS bottle for 10.49 and 10.50, so no plan can be made"
+    },
+    {
+      "recipe": "pcre2",
+      "platform": {"os": "darwin", "arch": "arm64"},
+      "issue": "https://github.com/tsukumogami/tsuku/issues/3076",
+      "reason": "old versions 10.47 and 10.49 are stored incompletely, and regenerate-golden.sh no longer makes them"
+    },
+    {
       "recipe": "zlib",
       "platform": {"os": "linux", "arch": "amd64"},
       "issue": "https://github.com/tsukumogami/tsuku/issues/518",

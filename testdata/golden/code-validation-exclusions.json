@@ -38,6 +38,11 @@
       "reason": "stale golden file (missing dependencies, needs regeneration)"
     },
     {
+      "recipe": "pcre2",
+      "issue": "https://github.com/tsukumogami/tsuku/issues/3076",
+      "reason": "old versions 10.47 and 10.49 are stored incompletely, and regenerate-golden.sh no longer makes them"
+    },
+    {
       "recipe": "readline",
       "issue": "https://github.com/tsukumogami/tsuku/issues/988",
       "reason": "stale golden file (needs regeneration)"
