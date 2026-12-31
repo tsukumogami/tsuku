@@ -1082,8 +1082,10 @@ func copyDir(src, dst string) error {
 // This ensures we use actual installed versions (e.g., "3.6.0") rather than
 // version constraints (e.g., "latest") from recipe parsing.
 //
-// The names in runtimeOnly go to Runtime and not to InstallTime, which is what
-// a source build is configured with.
+// The names in runtimeOnly are left out, since a source build is configured with
+// what InstallTime holds. They don't go to Runtime either: a version there gets
+// a run path into libs/ without a look at the disk, also for a tool, which isn't
+// in libs/.
 func buildResolvedDepsFromPlan(deps []DependencyPlan, runtimeOnly ...string) actions.ResolvedDeps {
 	result := actions.ResolvedDeps{
 		InstallTime: make(map[string]string),
@@ -1095,9 +1097,7 @@ func buildResolvedDepsFromPlan(deps []DependencyPlan, runtimeOnly ...string) act
 	collectDeps = func(deps []DependencyPlan) {
 		for _, dep := range deps {
 			// Use actual resolved version from plan
-			if slices.Contains(runtimeOnly, dep.Tool) {
-				result.Runtime[dep.Tool] = dep.Version
-			} else {
+			if !slices.Contains(runtimeOnly, dep.Tool) {
 				result.InstallTime[dep.Tool] = dep.Version
 			}
 			// Recursively collect nested dependencies

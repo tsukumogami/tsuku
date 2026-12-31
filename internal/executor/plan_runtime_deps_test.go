@@ -133,8 +133,8 @@ func TestGeneratePlan_RuntimeDepsStayOutOfTheBuild(t *testing.T) {
 	if got, want := names(resolved.InstallTime), "shared tool zlib"; got != want {
 		t.Errorf("root is built against %q, want %q", got, want)
 	}
-	if got, want := names(resolved.Runtime), "alpha below helper zeta"; got != want {
-		t.Errorf("root's runtime only = %q, want %q", got, want)
+	if got := names(resolved.Runtime); got != "" {
+		t.Errorf("run paths are added unseen for %q, want none", got)
 	}
 	tool := plan.Dependencies[0]
 	resolved = buildResolvedDepsFromPlan(tool.Dependencies, tool.RuntimeOnlyDependencies...)
