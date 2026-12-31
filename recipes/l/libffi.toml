@@ -1,0 +1,50 @@
+[metadata]
+name = "libffi"
+description = "Portable foreign function interface library"
+homepage = "https://sourceware.org/libffi/"
+type = "library"
+
+[metadata.satisfies]
+homebrew = ["libffi"]
+
+# glibc Linux: Homebrew bottle
+[[steps]]
+action = "homebrew"
+formula = "libffi"
+when = { os = ["linux"], libc = ["glibc"] }
+
+[[steps]]
+action = "install_binaries"
+install_mode = "directory"
+outputs = [
+    "lib/libffi.so",
+    "lib/libffi.a",
+    "lib/pkgconfig/libffi.pc",
+    "include/ffi.h",
+    "include/ffitarget.h",
+]
+when = { os = ["linux"], libc = ["glibc"] }
+
+# musl Linux: Alpine package
+[[steps]]
+action = "apk_install"
+packages = ["libffi-dev"]
+when = { os = ["linux"], libc = ["musl"] }
+
+# macOS: Homebrew
+[[steps]]
+action = "homebrew"
+formula = "libffi"
+when = { os = ["darwin"] }
+
+[[steps]]
+action = "install_binaries"
+install_mode = "directory"
+outputs = [
+    "lib/libffi.dylib",
+    "lib/libffi.a",
+    "lib/pkgconfig/libffi.pc",
+    "include/ffi.h",
+    "include/ffitarget.h",
+]
+when = { os = ["darwin"] }

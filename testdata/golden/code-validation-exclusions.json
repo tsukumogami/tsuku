@@ -46,11 +46,6 @@
       "recipe": "sqlite",
       "issue": "https://github.com/tsukumogami/tsuku/issues/988",
       "reason": "stale golden file (missing dependencies, needs regeneration)"
-    },
-    {
-      "recipe": "xz",
-      "issue": "https://github.com/tsukumogami/tsuku/issues/3033",
-      "reason": "the recipe now installs the whole package (install_mode: directory); the stored plans are made anew after the merge"
     }
   ]
 }
