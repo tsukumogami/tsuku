@@ -38,6 +38,7 @@ var evalRecipePath string
 var evalVersion string
 var evalPinFrom string
 var evalRequireEmbedded bool
+var evalNoRuntimeDeps bool
 
 var evalCmd = &cobra.Command{
 	Use:   "eval <tool>[@version]",
@@ -57,6 +58,10 @@ Some tools require dependencies at eval time (e.g., npm packages need nodejs
 to generate package-lock.json). If these dependencies are missing, you will
 be prompted to install them. Use --install-deps to auto-install.
 
+The plan also holds what the tool needs when it runs, so that a program
+installed from it with 'tsuku install --plan' starts. Use --no-runtime-deps to
+leave that out. Golden files are made that way.
+
 Use --recipe to evaluate a local recipe file:
   tsuku eval --recipe ./my-recipe.toml
   tsuku eval --recipe /path/to/recipe.toml --os darwin --arch arm64
@@ -66,7 +71,7 @@ Use --version with --recipe to evaluate at a specific version:
   tsuku eval --recipe /path/to/recipe.toml --version v1.2.0 --os darwin --arch arm64
 
 Use --pin-from to enable constrained evaluation for golden file validation:
-  tsuku eval httpie@3.2.4 --pin-from testdata/golden/plans/h/httpie/v3.2.4-darwin-arm64.json
+  tsuku eval httpie@3.2.4 --no-runtime-deps --pin-from testdata/golden/plans/h/httpie/v3.2.4-darwin-arm64.json
   This extracts version constraints from the golden file and uses them during
   evaluation to produce deterministic output matching the golden file.
 
@@ -78,7 +83,7 @@ Examples:
   tsuku eval netlify-cli --install-deps
   tsuku eval --recipe ./my-recipe.toml --os darwin --arch arm64
   tsuku eval --recipe ./my-recipe.toml --version v1.2.0
-  tsuku eval black@26.1a1 --pin-from testdata/golden/plans/b/black/v26.1a1-darwin-amd64.json`,
+  tsuku eval black@26.1a1 --no-runtime-deps --pin-from testdata/golden/plans/b/black/v26.1a1-darwin-amd64.json`,
 	Args: cobra.MaximumNArgs(1),
 	Run:  runEval,
 }
@@ -92,6 +97,7 @@ func init() {
 	evalCmd.Flags().StringVar(&evalVersion, "version", "", "Version to use (only with --recipe)")
 	evalCmd.Flags().StringVar(&evalPinFrom, "pin-from", "", "Path to golden file for constrained evaluation")
 	evalCmd.Flags().BoolVar(&evalRequireEmbedded, "require-embedded", false, "Require action dependencies to resolve from embedded registry")
+	evalCmd.Flags().BoolVar(&evalNoRuntimeDeps, "no-runtime-deps", false, "Leave runtime dependencies out of the plan, as in golden files")
 }
 
 // ValidateOS validates an OS value against the whitelist.
@@ -290,6 +296,7 @@ func runEval(cmd *cobra.Command, args []string) {
 		Constraints:        constraints,
 		PinnedVersion:      pinnedVersion,
 		RequireEmbedded:    evalRequireEmbedded,
+		IncludeRuntimeDeps: !evalNoRuntimeDeps,
 		OnWarning: func(action, message string) {
 			// Output warnings to stderr so they don't mix with JSON
 			fmt.Fprintf(os.Stderr, "Warning: %s\n", message)

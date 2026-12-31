@@ -265,6 +265,12 @@ tsuku wrote it, so `tsuku eval` output is unaffected. Seeing the warning means
 the file genuinely declares nothing -- either because the tool has nothing to
 declare, or because an old export dropped it, and the file cannot say which.
 
+If a tool installed from a plan doesn't start because a program or library it
+runs with is missing, the plan may hold no runtime dependencies. That's so for
+one that `tsuku plan export` writes after an ordinary install, one from an older
+`tsuku eval`, and one made with `--no-runtime-deps`. Make it anew with
+`tsuku eval <tool>`: the plan then holds them.
+
 ## Shell Integration
 
 tsuku needs two directories on your PATH: `$TSUKU_HOME/bin` (wrapper scripts) and `$TSUKU_HOME/tools/current` (active tool symlinks). The `shellenv` command sets this up.

@@ -97,9 +97,9 @@ for family in debian rhel alpine arch suse; do
 done
 ```
 
-If the recipe or a library it depends on has `runtime_dependencies`, run
-`tsuku install --recipe recipe.toml --sandbox --force --target-family "$family"` in the
-loop instead, since the plan from `tsuku eval` leaves them out.
+The plan includes the tool's `runtime_dependencies`, unless you pass
+`--no-runtime-deps`, as the golden files need. Those of a library are only
+named: the library is linked to the ones that are there.
 
 The tsuku-recipe-test skill (skills/recipe-test/SKILL.md) is where to go once
 the recipe exists and you need to prove it installs, or find out why it doesn't:

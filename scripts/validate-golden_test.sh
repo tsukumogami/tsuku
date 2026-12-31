@@ -24,7 +24,7 @@ cp "$SCRIPTS/lib/r2-layout.sh" "$T/scripts/lib/"
 echo '{"exclusions":[]}' > "$T/testdata/golden/exclusions.json"
 cat > "$T/tsuku" <<'STUB'
 #!/usr/bin/env bash
-cmd=$1
+cmd=$1 args=" $* "
 while [ $# -gt 0 ]; do
   [ "$1" = --recipe ] && recipe=$2
   [ "$1" = --os ] && os=$2
@@ -34,6 +34,8 @@ done
 case "$cmd" in
   info) jq -e '{supported_platforms: .platforms | values}' "$recipe" ;;
   eval)
+    # Without this the plan would name runtime dependencies, which no stored one has
+    case "$args" in *" --no-runtime-deps "*) ;; *) echo "no --no-runtime-deps" >&2; exit 1 ;; esac
     # What this tsuku writes into every plan now, whatever the recipe
     jq -e --arg os "$os" --arg v "${version:-}" 'select(.without != $os and .without != $os + " " + $v) | .plan | values | . + {generated_at: "now", patchelf: "new address"}' "$recipe" ;;
 esac

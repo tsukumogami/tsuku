@@ -1082,15 +1082,23 @@ func verifyInstalled(r *recipe.Recipe, toolName string, cfg *config.Config, mgr 
 // Returns a map of dep name -> version for use in wrapper scripts.
 func resolveRuntimeDeps(r *recipe.Recipe, mgr *install.Manager, reporter progress.Reporter) map[string]string {
 	// Use the new dependency resolution algorithm
-	deps := actions.ResolveDependencies(r)
+	return runtimeDepVersions(actions.ResolveDependencies(r).Runtime, nil, mgr, reporter.Warn)
+}
 
-	if len(deps.Runtime) == 0 {
+// runtimeDepVersions returns the version of each runtime dependency in deps:
+// the one in planned, or else the installed one. A dependency with neither is
+// left out with a warning.
+func runtimeDepVersions(deps, planned map[string]string, mgr *install.Manager, warnf warnFunc) map[string]string {
+	if len(deps) == 0 {
 		return nil
 	}
 
-	// Look up installed versions for each runtime dep
 	result := make(map[string]string)
-	for depName := range deps.Runtime {
+	for depName := range deps {
+		if version := planned[depName]; version != "" {
+			result[depName] = version
+			continue
+		}
 		// Check library state first (libraries are installed to $TSUKU_HOME/libs/)
 		if libVersion := mgr.GetInstalledLibraryVersion(depName); libVersion != "" {
 			result[depName] = libVersion
@@ -1100,7 +1108,7 @@ func resolveRuntimeDeps(r *recipe.Recipe, mgr *install.Manager, reporter progres
 		toolState, err := mgr.GetState().GetToolState(depName)
 		if err != nil || toolState == nil {
 			// Dependency not installed - skip (shouldn't happen if install order is correct)
-			reporter.Warn("runtime dependency %s not found in state", depName)
+			warnf("runtime dependency %s not found in state", depName)
 			continue
 		}
 		result[depName] = toolState.Version

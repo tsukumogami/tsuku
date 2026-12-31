@@ -100,6 +100,7 @@ check "succeeds" [ "$rc" -eq 0 ]
 check "makes the plan for the version an install picks" plans_are v1.2.0-linux-amd64.json
 check "stores the plan without its date" [ "$(jq -c . "$plans/v1.2.0-linux-amd64.json")" = '{"tool":"foo","version":"1.2.0"}' ]
 check "makes the plan only once" [ "$(grep -c '^eval ' "$CALLS")" -eq 1 ]
+check "leaves the runtime dependencies out" [ "$(grep -c '^eval .*--no-runtime-deps' "$CALLS.args")" -eq 1 ]
 check "reads recipes only from the checkout" only_the_checkout
 check "keeps the background updater off" updater_off
 
@@ -115,7 +116,7 @@ check "succeeds" [ "$rc" -eq 0 ]
 check "keeps the stored version" plans_are v1.0.0-linux-amd64.json
 check "makes its plan again" [ "$(jq -r .version "$plans/v1.0.0-linux-amd64.json")" = 1.0.0 ]
 check "asks for the platform and keeps the dependencies' versions" \
-  grep -qF -- "--os linux --arch amd64 --install-deps --version 1.0.0 --pin-from $plans/v1.0.0-linux-amd64.json" "$CALLS.args"
+  grep -qF -- "--os linux --arch amd64 --install-deps --no-runtime-deps --version 1.0.0 --pin-from $plans/v1.0.0-linux-amd64.json" "$CALLS.args"
 
 OUTSIDE=(TSUKU_REGISTRY_URL=https://elsewhere.example.com CI=false TSUKU_AUTO_UPDATE=1)
 run given --version 1.1.0

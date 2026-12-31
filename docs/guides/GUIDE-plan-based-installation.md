@@ -43,6 +43,14 @@ tsuku eval rg | tsuku install --plan -
 
 The `-` tells tsuku to read the plan from stdin.
 
+### Runtime Dependencies
+
+The plan also holds the tools the program needs when it runs, such as `openjdk` for `maven`. `tsuku install --plan` installs them and puts them on the program's PATH, as an ordinary install does.
+
+A library's runtime dependencies are only named, not installed. The library is linked to the ones that are there.
+
+Use `--no-runtime-deps` to leave runtime dependencies out. Golden files are made that way, so pass it when you compare a plan with one.
+
 ### Tool Name Validation
 
 You can optionally specify the tool name for validation:
@@ -435,7 +443,7 @@ Use the `--pin-from` flag to pass version constraints from an existing plan:
 
 ```bash
 # Regenerate a plan using constraints from an existing golden file
-tsuku eval httpie@3.2.4 --pin-from testdata/golden/plans/h/httpie/v3.2.4-darwin-arm64.json
+tsuku eval httpie@3.2.4 --no-runtime-deps --pin-from testdata/golden/plans/h/httpie/v3.2.4-darwin-arm64.json
 ```
 
 This extracts constraint data from the existing plan:
@@ -454,7 +462,7 @@ The constrained eval produces deterministic output matching the original plan, e
 
 ```bash
 # In CI: validate that regenerated plans match stored golden files
-tsuku eval httpie@3.2.4 --pin-from golden/httpie.json | diff - golden/httpie.json
+tsuku eval httpie@3.2.4 --no-runtime-deps --pin-from golden/httpie.json | diff - golden/httpie.json
 ```
 
 **Debugging plan differences:** Compare what changed between two eval runs by constraining one to match the other.

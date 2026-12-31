@@ -53,7 +53,7 @@ There are two plan generation entry points, both of which pass `RecipeLoader`:
 
 1. **`getOrGeneratePlanWith()`** in `install_deps.go` - Used by `tsuku install`. Includes plan caching: it checks for a cached plan before generating a fresh one. Passes `RecipeLoader` via the `planRetrievalConfig` struct (`cfg.RecipeLoader` at line 127).
 
-2. **`generateInstallPlan()`** in `helpers.go` - Used by `tsuku install --sandbox`. No caching. Passes `RecipeLoader` directly and sets `IncludeRuntimeDeps`. `tsuku eval` builds its own `PlanConfig` and leaves that setting off. This replaced the duplicate `generatePlanFromRecipe()` that previously existed in `install_sandbox.go`.
+2. **`generateInstallPlan()`** in `helpers.go` - Used by `tsuku install --sandbox`. No caching. Passes `RecipeLoader` directly and sets `IncludeRuntimeDeps`. `tsuku eval` builds its own `PlanConfig` and sets it too, unless `--no-runtime-deps` is given, as for golden files. This replaced the duplicate `generatePlanFromRecipe()` that previously existed in `install_sandbox.go`.
 
 Both paths call `Executor.GeneratePlan()` with a `PlanConfig` that includes `RecipeLoader`, `AutoAcceptEvalDeps: true`, and an `OnEvalDepsNeeded` callback for installing eval-time dependencies.
 

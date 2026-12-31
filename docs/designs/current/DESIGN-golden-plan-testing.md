@@ -53,7 +53,7 @@ File naming follows the pattern `{version}-{os}-{arch}.json` for family-agnostic
 
 ### Tooling
 
-Plan generation uses `tsuku eval --recipe <path> --os <os> --arch <arch> --version <ver>` (`cmd/tsuku/eval.go`). This command generates a deterministic plan for any target platform regardless of the host OS. For family-aware recipes, `--linux-family <family>` simulates a specific distribution. The `tsuku info --recipe <path> --metadata-only --json` command (`cmd/tsuku/info.go`) exposes the `supported_platforms` array that drives generation and validation scripts.
+Plan generation uses `tsuku eval --recipe <path> --os <os> --arch <arch> --version <ver> --no-runtime-deps` (`cmd/tsuku/eval.go`). Golden files don't name runtime dependencies, and leave out those needed only at run time. This command generates a deterministic plan for any target platform regardless of the host OS. For family-aware recipes, `--linux-family <family>` simulates a specific distribution. The `tsuku info --recipe <path> --metadata-only --json` command (`cmd/tsuku/info.go`) exposes the `supported_platforms` array that drives generation and validation scripts.
 
 Five shell scripts manage golden files:
 
