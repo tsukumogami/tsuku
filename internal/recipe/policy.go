@@ -164,14 +164,14 @@ func AnalyzeRecipe(recipe *Recipe) *RecipeAnalysis {
 // This is the list that should be used for golden file generation/validation.
 //
 // Platform support is determined by both:
-// 1. Metadata constraints (supported_os, supported_arch, unsupported_platforms)
+// 1. Metadata constraints (supported_os, supported_arch, supported_libc, unsupported_platforms)
 // 2. Step analysis (whether steps exist for each platform)
 //
 // A platform is only included if it passes BOTH checks.
 func SupportedPlatforms(recipe *Recipe) []Platform {
 	analysis := AnalyzeRecipe(recipe)
 
-	var platforms []Platform
+	platforms := []Platform{}
 
 	// Add darwin platforms only if:
 	// 1. Recipe's metadata allows it (supported_os, unsupported_platforms)
@@ -199,25 +199,16 @@ func SupportedPlatforms(recipe *Recipe) []Platform {
 			platforms = append(platforms, Platform{OS: "linux", Arch: "arm64"})
 		}
 
-	case FamilyVarying, FamilyMixed:
-		// All families needed
+	case FamilyVarying, FamilyMixed, FamilySpecific:
 		for _, family := range AllLinuxFamilies {
-			if recipe.SupportsPlatform("linux", "amd64") {
-				platforms = append(platforms, Platform{OS: "linux", Arch: "amd64", LinuxFamily: family})
+			if analysis.Policy == FamilySpecific && !analysis.FamiliesUsed[family] {
+				continue
 			}
-			if recipe.SupportsPlatform("linux", "arm64") {
-				platforms = append(platforms, Platform{OS: "linux", Arch: "arm64", LinuxFamily: family})
-			}
-		}
-
-	case FamilySpecific:
-		// Only specific families
-		for family := range analysis.FamiliesUsed {
-			if recipe.SupportsPlatform("linux", "amd64") {
-				platforms = append(platforms, Platform{OS: "linux", Arch: "amd64", LinuxFamily: family})
-			}
-			if recipe.SupportsPlatform("linux", "arm64") {
-				platforms = append(platforms, Platform{OS: "linux", Arch: "arm64", LinuxFamily: family})
+			libc := platform.LibcForFamily(family)
+			for _, arch := range TsukuSupportedArch() {
+				if recipe.SupportsPlatformWithLibc("linux", arch, libc) {
+					platforms = append(platforms, Platform{OS: "linux", Arch: arch, LinuxFamily: family})
+				}
 			}
 		}
 	}
