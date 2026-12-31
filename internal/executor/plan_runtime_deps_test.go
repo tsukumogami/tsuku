@@ -211,6 +211,60 @@ func TestPlanHash_RuntimeDependencies(t *testing.T) {
 		ComputePlanContentHash(plan(nil, []string{"inner"})) == none {
 		t.Error("the plan's hash doesn't depend on its runtime dependencies")
 	}
+	top, nested := plan(nil, nil), plan(nil, nil)
+	top.RuntimeOnlyDependencies = []string{"extra"}
+	nested.Dependencies[0].RuntimeOnlyDependencies = []string{"extra"}
+	if ComputePlanContentHash(top) == none || ComputePlanContentHash(nested) == none {
+		t.Error("the plan's hash doesn't depend on what is there for run time only")
+	}
+}
+
+// seenDepsAction records the install-time dependencies its step gets.
+type seenDepsAction struct {
+	actions.BaseAction
+	seen map[string]string
+}
+
+func (a *seenDepsAction) Name() string { return "test_seen_deps" }
+
+func (a *seenDepsAction) Execute(ctx *actions.ExecutionContext, _ map[string]any) error {
+	a.seen[ctx.Recipe.Metadata.Name] = strings.Join(slices.Sorted(maps.Keys(ctx.Dependencies.InstallTime)), " ")
+	return nil
+}
+
+// The steps of the tool and of its dependency see only what each is built
+// against, not what the plan installs for run time.
+func TestExecutePlan_RuntimeOnlyDepsStayOutOfTheBuild(t *testing.T) {
+	action := &seenDepsAction{seen: map[string]string{}}
+	actions.Register(action)
+	steps := []ResolvedStep{{Action: action.Name()}}
+	leaf := func(name string) DependencyPlan {
+		return DependencyPlan{Tool: name, Version: "1.0.0", RecipeType: "library", Steps: steps}
+	}
+	dep := leaf("dep")
+	dep.Dependencies = []DependencyPlan{leaf("build"), leaf("run")}
+	dep.RuntimeOnlyDependencies = []string{"run"}
+	plan := &InstallationPlan{
+		FormatVersion: PlanFormatVersion, Tool: "root", Version: "1.0.0", RecipeType: "tool",
+		Platform: Platform{OS: runtime.GOOS, Arch: runtime.GOARCH}, Steps: steps,
+		Dependencies:            []DependencyPlan{dep, leaf("extra")},
+		RuntimeOnlyDependencies: []string{"extra", "run"},
+	}
+	home := t.TempDir()
+	e, err := NewWithVersion(&recipe.Recipe{Metadata: recipe.MetadataSection{Name: "root"}}, "1.0.0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(e.Cleanup)
+	e.SetToolsDir(filepath.Join(home, "tools"))
+	e.SetLibsDir(filepath.Join(home, "libs"))
+	if err := e.ExecutePlan(context.Background(), plan); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{"root": "build dep", "dep": "build", "build": "", "run": "", "extra": ""}
+	if !maps.Equal(action.seen, want) {
+		t.Errorf("install-time dependencies seen = %v, want %v", action.seen, want)
+	}
 }
 
 // TestExecutePlan_LinksDependencyToItsRuntimeDependency installs a program

@@ -84,8 +84,9 @@ type Plan struct {
 	// for recipes whose actions leave no install_binaries step to infer from.
 	Binaries []string `json:"binaries,omitempty"`
 
-	// RuntimeDependencies names the runtime dependencies the plan installs
-	// and links the tool to. RuntimeOnlyDependencies names those installed
+	// RuntimeDependencies names the runtime dependencies the plan links the
+	// tool to; a library's may be named without being installed.
+	// RuntimeOnlyDependencies names those installed
 	// tools that its steps aren't built against. Most plans carry neither.
 	RuntimeDependencies     []string `json:"runtime_dependencies,omitempty"`
 	RuntimeOnlyDependencies []string `json:"runtime_only_dependencies,omitempty"`
