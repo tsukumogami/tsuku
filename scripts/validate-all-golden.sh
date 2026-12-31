@@ -246,7 +246,7 @@ fi
 
 if [[ ${#NOT_COMPARED[@]} -gt 0 ]]; then
     echo ""
-    echo "Not compared (no golden-checked platform${FILTER_OS:+ for --os $FILTER_OS}): ${NOT_COMPARED[*]}"
+    echo "Not compared (no golden-checked platform${FILTER_OS:+ for --os $FILTER_OS}, or only excluded ones): ${NOT_COMPARED[*]}"
 fi
 
 if [[ $MATCHED -eq 0 ]]; then

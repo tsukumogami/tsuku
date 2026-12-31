@@ -36,7 +36,8 @@
 #   1: Mismatch detected (with diff output), or a plan could not be generated
 #      (with --base-recipe: one of the failures listed above)
 #   2: Error (missing files, invalid recipe, etc.)
-#   3: Nothing compared: no supported platform applies (e.g. --os filters them all out)
+#   3: Nothing compared: no supported platform applies (e.g. --os filters them all out),
+#      or those that do are excluded and have no golden file
 
 set -euo pipefail
 
@@ -214,7 +215,7 @@ download_r2_golden_files() {
         # Download file
         aws s3 cp "s3://${bucket_name}/${key}" "$target_dir/$git_filename" --quiet 2>/dev/null || {
             echo "Warning: Failed to download $key" >&2
-            continue
+            return 1  # without it, the comparison could pass with this plan left out
         }
         ((count++))
     done
@@ -838,6 +839,11 @@ for VERSION in $VERSIONS; do
             continue
         fi
 
+        # An excluded platform: for any other, the check for missing files has ended the run
+        if [[ ! -f "$GOLDEN" ]]; then
+            continue
+        fi
+
         # Generate current plan with constrained evaluation (stripping non-deterministic fields)
         # The --pin-from flag extracts constraints from the golden file (pip versions,
         # go.sum, cargo.lock, etc.) to produce deterministic output.
@@ -846,7 +852,6 @@ for VERSION in $VERSIONS; do
         # files on disk predate it and regenerated ones carry it, and both must
         # compare equal -- stripping from both sides is what makes a future
         # PlanStorageVersion bump cost no regeneration.
-        # Note: missing platforms already caught by pre-check above
         if ! make_plan "$RECIPE_PATH" "$GOLDEN" "$VERSION_NO_V" "$os" "$arch" "$family" > "$ACTUAL"; then
             # A plan that cannot be generated is not a plan that matched. Counting it as
             # neither would let a recipe whose every eval fails pass having compared nothing.
@@ -928,10 +933,10 @@ if [[ $GENERATION_FAILED -eq 1 && $MISMATCH -eq 0 ]]; then
 fi
 
 # Nothing generated and nothing failed: no supported platform applies (for example a
-# linux-only recipe under --os darwin). That is not a pass, so it gets its own exit code
+# linux-only recipe under --os darwin) or all are excluded. That is not a pass, so it gets its own exit code
 # and callers count it separately from recipes that were actually compared.
 if [[ $MISMATCH -eq 0 && $COMPARED -eq 0 ]]; then
-    echo "NOT COMPARED: $RECIPE has no golden-checked platform${FILTER_OS:+ for --os $FILTER_OS}"
+    echo "NOT COMPARED: $RECIPE has no golden-checked platform${FILTER_OS:+ for --os $FILTER_OS}, or only excluded ones"
     exit 3
 fi
 
