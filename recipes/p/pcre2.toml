@@ -35,8 +35,8 @@ homebrew = ["pcre2"]
 # the .so under runtime_dependencies.
 #
 # PCRE2 publishes signatures, no checksum files. The fingerprint is the one
-# its SECURITY.md names for releases from 10.45 on. The signing subkeys are on
-# the keyserver only, so the key can't come from the signer's GitHub account.
+# its SECURITY.md names for releases from 10.45 on. The copy of the key on the
+# signer's GitHub account lacks the signing subkeys, so it comes from a keyserver.
 [[steps]]
 action = "download"
 when = { os = ["linux"], libc = ["glibc", "musl"] }
