@@ -106,9 +106,11 @@ type PlanConfig struct {
 	// uses bottletag.CrossMachineMacOSVersion, as `tsuku eval` and golden
 	// files need.
 	MacOSVersion int
-	// IncludeRuntimeDeps puts the runtime dependencies of the tool and of its
-	// dependencies into the plan, as an ordinary install brings them. Without
-	// it, a plan holds only what a recipe needs at install time. The sandbox
+	// IncludeRuntimeDeps names the runtime dependencies of the tool and of its
+	// dependencies in the plan, and puts those of tools into it. Those of a
+	// library are only named, since an ordinary install doesn't bring them
+	// either: it links the library to the ones that are there. Without the
+	// setting, a plan holds only what a recipe needs at install time. The sandbox
 	// sets it, since it installs from nothing but the plan. `tsuku eval` does
 	// not, so golden files stay as they are. Needs RecipeLoader.
 	IncludeRuntimeDeps bool
@@ -867,8 +869,8 @@ func planTarget(cfg PlanConfig) platform.Target {
 	return platform.NewTarget(targetOS+"/"+targetArch, cfg.LinuxFamily, libc, cfg.GPU)
 }
 
-// runtimeDepsForPlan returns the runtime dependencies of r that belong in the
-// plan: none without cfg.IncludeRuntimeDeps, and otherwise those the recipe
+// runtimeDepsForPlan returns the runtime dependencies of r that the plan
+// names: none without cfg.IncludeRuntimeDeps, and otherwise those the recipe
 // declares and the target platform supports. Like an ordinary install, it
 // leaves out the others without a word.
 func runtimeDepsForPlan(ctx context.Context, r *recipe.Recipe, cfg PlanConfig) []string {
@@ -890,7 +892,7 @@ func runtimeDepsForPlan(ctx context.Context, r *recipe.Recipe, cfg PlanConfig) [
 }
 
 // generateDependencyPlans generates nested dependency plans for all install-time dependencies,
-// and for the runtime dependencies when cfg.IncludeRuntimeDeps is set.
+// and for a tool's runtime dependencies when cfg.IncludeRuntimeDeps is set.
 // Each dependency is represented as a DependencyPlan with its own nested dependencies,
 // forming a tree structure. This allows the executor to skip already-installed dependencies.
 func generateDependencyPlans(
@@ -904,7 +906,10 @@ func generateDependencyPlans(
 	// platform-incompatible steps.
 	target := planTarget(cfg)
 	deps := actions.ResolveDependenciesForTarget(r, target.OS(), target)
-	runtimeDeps := runtimeDepsForPlan(ctx, r, cfg)
+	var runtimeDeps []string
+	if !r.IsLibrary() { // like installLibrary in cmd/tsuku
+		runtimeDeps = runtimeDepsForPlan(ctx, r, cfg)
+	}
 
 	if len(deps.InstallTime) == 0 && len(runtimeDeps) == 0 {
 		return nil, nil

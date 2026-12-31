@@ -43,7 +43,7 @@ The result is that `tsuku install curl --sandbox` now produces a plan containing
 
 ### How Plans Become Self-Contained
 
-When `RecipeLoader` is provided to `GeneratePlan()`, the plan generator recursively resolves all dependencies declared in the recipe's `dependencies` field, plus implicit dependencies from actions (e.g., `cmake_build` implies a cmake dependency). For each dependency, it loads the dependency recipe via `RecipeLoader`, generates a sub-plan, and embeds it in the parent plan's `Dependencies` field.
+When `RecipeLoader` is provided to `GeneratePlan()`, the plan generator recursively resolves all dependencies declared in the recipe's `dependencies` field, plus implicit dependencies from actions (e.g., `cmake_build` implies a cmake dependency). For each dependency, it loads the dependency recipe via `RecipeLoader`, generates a sub-plan, and embeds it in the parent plan's `Dependencies` field. With `IncludeRuntimeDeps`, which the sandbox sets, a tool's `runtime_dependencies` are embedded the same way, and each entry names its own in `RuntimeDependencies`.
 
 The plan format (v3) stores dependencies as a recursive tree of `DependencyPlan` entries. Each entry contains the tool name, version, its own nested dependencies, and the resolved installation steps. The `Platform` field on `InstallationPlan` records the OS, architecture, and Linux family the plan was generated for.
 
@@ -53,7 +53,7 @@ There are two plan generation entry points, both of which pass `RecipeLoader`:
 
 1. **`getOrGeneratePlanWith()`** in `install_deps.go` - Used by `tsuku install`. Includes plan caching: it checks for a cached plan before generating a fresh one. Passes `RecipeLoader` via the `planRetrievalConfig` struct (`cfg.RecipeLoader` at line 127).
 
-2. **`generateInstallPlan()`** in `helpers.go` - Used by `tsuku install --sandbox` and `tsuku eval`. No caching. Passes `RecipeLoader` directly (line 124). This replaced the duplicate `generatePlanFromRecipe()` that previously existed in `install_sandbox.go`.
+2. **`generateInstallPlan()`** in `helpers.go` - Used by `tsuku install --sandbox`. No caching. Passes `RecipeLoader` directly and sets `IncludeRuntimeDeps`. `tsuku eval` builds its own `PlanConfig` and leaves that setting off. This replaced the duplicate `generatePlanFromRecipe()` that previously existed in `install_sandbox.go`.
 
 Both paths call `Executor.GeneratePlan()` with a `PlanConfig` that includes `RecipeLoader`, `AutoAcceptEvalDeps: true`, and an `OnEvalDepsNeeded` callback for installing eval-time dependencies.
 

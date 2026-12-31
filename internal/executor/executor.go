@@ -1124,7 +1124,7 @@ func validatePlatform(plan *InstallationPlan) error {
 // validateResourceLimits checks that a plan's dependency tree doesn't exceed resource limits.
 // This prevents pathological cases like circular dependencies or dependency bombs.
 func validateResourceLimits(plan *InstallationPlan) error {
-	const maxDepth = actions.MaxTransitiveDepth // plans with runtime dependencies reach 6
+	const maxDepth = 5
 	const maxTotalDeps = 100
 
 	// Check depth

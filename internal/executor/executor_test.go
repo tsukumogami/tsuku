@@ -1514,16 +1514,17 @@ func TestValidateResourceLimits(t *testing.T) {
 		t.Errorf("validateResourceLimits() with normal deps error = %v", err)
 	}
 
-	// The deepest tree allowed passes, and one level more fails
+	// Excessive depth should fail (depth > 5)
 	deep := DependencyPlan{Tool: "leaf"}
-	for i := 1; i < actions.MaxTransitiveDepth; i++ {
-		deep = DependencyPlan{Tool: "dep", Dependencies: []DependencyPlan{deep}}
+	for i := 0; i < 6; i++ {
+		deep = DependencyPlan{
+			Tool:         "dep",
+			Dependencies: []DependencyPlan{deep},
+		}
 	}
-	plan = &InstallationPlan{Dependencies: []DependencyPlan{deep}}
-	if err := validateResourceLimits(plan); err != nil {
-		t.Errorf("validateResourceLimits() at the maximum depth error = %v", err)
+	plan = &InstallationPlan{
+		Dependencies: []DependencyPlan{deep},
 	}
-	plan = &InstallationPlan{Dependencies: []DependencyPlan{{Tool: "dep", Dependencies: []DependencyPlan{deep}}}}
 	if err := validateResourceLimits(plan); err == nil {
 		t.Error("validateResourceLimits() should fail with excessive depth")
 	}

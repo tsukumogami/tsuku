@@ -429,7 +429,7 @@ func TestFlattenDependencies_SetsFormatVersion(t *testing.T) {
 	}
 }
 
-func TestFlattenDependencies_PreservesVerifyAndRecipeType(t *testing.T) {
+func TestFlattenDependencies_PreservesVerifyRecipeTypeAndRuntimeDeps(t *testing.T) {
 	t.Parallel()
 
 	exitCode := 0
@@ -447,6 +447,8 @@ func TestFlattenDependencies_PreservesVerifyAndRecipeType(t *testing.T) {
 					ExitCode: &exitCode,
 				},
 				RecipeType: "tool",
+				// Without the names, the image's rust isn't linked to gcc-libs.
+				RuntimeDependencies: []string{"gcc-libs"},
 			},
 		},
 	}
@@ -461,6 +463,9 @@ func TestFlattenDependencies_PreservesVerifyAndRecipeType(t *testing.T) {
 	}
 	if result[0].Plan.RecipeType != "tool" {
 		t.Errorf("RecipeType = %q, want 'tool'", result[0].Plan.RecipeType)
+	}
+	if got := result[0].Plan.RuntimeDependencies; len(got) != 1 || got[0] != "gcc-libs" {
+		t.Errorf("RuntimeDependencies = %v, want [gcc-libs]", got)
 	}
 }
 

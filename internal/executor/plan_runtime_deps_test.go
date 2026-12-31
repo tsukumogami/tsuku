@@ -17,18 +17,19 @@ import (
 )
 
 // runtimeDepRecipes is a tool that needs a library at install time, which
-// needs another at run time only.
+// needs one library at install time and run time and another at run time only.
 func runtimeDepRecipes() (*recipe.Recipe, map[string]*recipe.Recipe) {
 	root := recipeWithStepDep("root", "outer")
 	root.Metadata.RuntimeDependencies = []string{"extra", "elsewhere"}
-	outer := recipeWithStepDep("outer")
+	outer := recipeWithStepDep("outer", "inner")
 	outer.Metadata.Type = recipe.RecipeTypeLibrary
-	outer.Metadata.RuntimeDependencies = []string{"inner"}
+	outer.Metadata.RuntimeDependencies = []string{"inner", "unlisted"}
 	elsewhere := recipeWithStepDep("elsewhere")
 	elsewhere.Metadata.SupportedOS = []string{"darwin"}
 	return root, map[string]*recipe.Recipe{
 		"outer": outer, "inner": recipeWithStepDep("inner"),
 		"extra": recipeWithStepDep("extra"), "elsewhere": elsewhere,
+		"unlisted": recipeWithStepDep("unlisted"),
 	}
 }
 
@@ -75,7 +76,9 @@ func TestGeneratePlan_IncludeRuntimeDeps(t *testing.T) {
 	if want := []string{"extra"}; !reflect.DeepEqual(plan.RuntimeDependencies, want) {
 		t.Errorf("runtime dependencies = %v, want %v", plan.RuntimeDependencies, want)
 	}
-	if got, want := depTree(plan.Dependencies), "extra outer[inner](inner)"; got != want {
+	// "unlisted" is only named: an ordinary install doesn't bring what a
+	// library needs at run time only.
+	if got, want := depTree(plan.Dependencies), "extra outer[inner,unlisted](inner)"; got != want {
 		t.Errorf("dependencies = %q, want %q", got, want)
 	}
 
@@ -84,7 +87,7 @@ func TestGeneratePlan_IncludeRuntimeDeps(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, want := depTree(plan.Dependencies), "outer"; got != want {
+	if got, want := depTree(plan.Dependencies), "outer(inner)"; got != want {
 		t.Errorf("dependencies without the setting = %q, want %q", got, want)
 	}
 	data, err := json.Marshal(plan)
@@ -101,12 +104,51 @@ func TestGeneratePlan_RuntimeDepRecipeLoadFailure(t *testing.T) {
 	cause := &recipe.HTTPError{StatusCode: 503}
 	loader := &failingRecipeLoader{
 		mockRecipeLoader: mockRecipeLoader{recipes: recipes},
-		errs:             map[string]error{"inner": cause},
+		errs:             map[string]error{"extra": cause},
 	}
 	_, err := generateWithRuntimeDeps(t, root, loader, true)
 	var depErr *actions.DependencyRecipeError
-	if !errors.As(err, &depErr) || depErr.Name != "inner" {
-		t.Fatalf("error = %v, want a DependencyRecipeError for inner", err)
+	if !errors.As(err, &depErr) || depErr.Name != "extra" {
+		t.Fatalf("error = %v, want a DependencyRecipeError for extra", err)
+	}
+}
+
+// Runtime dependencies in a circle end the walk instead of making the plan
+// endless, and a chain that is too long is refused before anything installs.
+func TestGeneratePlan_RuntimeDepsCircleAndDepth(t *testing.T) {
+	needs := func(name string, deps ...string) *recipe.Recipe {
+		r := recipeWithStepDep(name)
+		r.Metadata.RuntimeDependencies = deps
+		return r
+	}
+	circle := &mockRecipeLoader{recipes: map[string]*recipe.Recipe{
+		"a": needs("a", "b"), "b": needs("b", "a", "root"),
+	}}
+	plan, err := generateWithRuntimeDeps(t, needs("root", "a"), circle, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := depTree(plan.Dependencies), "a[b](b[a,root])"; got != want {
+		t.Errorf("dependencies = %q, want %q", got, want)
+	}
+
+	chain := &mockRecipeLoader{recipes: map[string]*recipe.Recipe{}}
+	for i := 0; i < 6; i++ { // one level more than validateResourceLimits allows
+		name := string(rune('a' + i))
+		chain.recipes[name] = needs(name, string(rune('a'+i+1)))
+	}
+	root := needs("root", "a")
+	plan, err = generateWithRuntimeDeps(t, root, chain, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e, err := New(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(e.Cleanup)
+	if err := e.ExecutePlan(context.Background(), plan); err == nil || !strings.Contains(err.Error(), "exceeds maximum") {
+		t.Errorf("error = %v, want a refusal of a plan this deep", err)
 	}
 }
 
