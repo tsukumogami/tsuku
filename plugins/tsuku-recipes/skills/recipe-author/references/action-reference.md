@@ -480,6 +480,10 @@ creates PATH symlinks in `$TSUKU_HOME/bin/`.
 Use `install_mode = "directory"` for tools that need their full directory tree
 (libraries, data files). Use `"directory_wrapped"` to generate wrapper scripts.
 
+Directory mode copies the whole work directory, except the archives that an
+`extract` step (or an action that extracts, like `homebrew`) unpacked. Name an
+archive in `outputs` to install it as well.
+
 ### chmod
 
 | Parameter | Type | Required | Description |

@@ -2,6 +2,7 @@ package actions
 
 import (
 	"context"
+	"os"
 	"sync"
 
 	"github.com/tsukumogami/tsuku/internal/log"
@@ -50,6 +51,11 @@ type ExecutionContext struct {
 	// Populated at plan-generation time by callers that have a recipe
 	// registry handle. Tests construct a synthetic Index directly.
 	SonameIndex *sonameindex.Index
+
+	// extractedArchives holds the archives that were extracted during this
+	// install, by path, as they were before the extraction. A directory
+	// install leaves them out (see copyWorkDir).
+	extractedArchives map[string]os.FileInfo
 }
 
 // CleanupAction describes a file-system cleanup operation to perform when

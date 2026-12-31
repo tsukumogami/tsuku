@@ -277,7 +277,13 @@ func (a *DownloadArchiveAction) Execute(ctx *ExecutionContext, params map[string
 	// Step 3: Copy entire extracted directory to install directory
 	// For archives like Node.js, we need the whole directory structure (lib/, bin/, etc.)
 	// not just individual binaries
-	if err := CopyDirectory(ctx.WorkDir, ctx.InstallDir); err != nil {
+	var named []string
+	for _, src := range extractSourceFiles(binariesRaw) {
+		if name, ok := src.(string); ok {
+			named = append(named, name)
+		}
+	}
+	if err := copyWorkDir(ctx, named); err != nil {
 		return fmt.Errorf("failed to copy extracted content: %w", err)
 	}
 

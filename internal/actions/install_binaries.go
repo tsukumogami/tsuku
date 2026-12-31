@@ -347,9 +347,14 @@ func (a *InstallBinariesAction) installDirectoryWithSymlinks(ctx *ExecutionConte
 	reporter.Status(fmt.Sprintf("   Copying directory tree to: %s", ctx.InstallDir))
 
 	// Copy entire WorkDir to InstallDir (.install/), excluding the .install subdirectory
-	// to prevent recursive copy (since InstallDir is workDir/.install)
+	// to prevent recursive copy (since InstallDir is workDir/.install), and the
+	// archives the tree was extracted from.
 	// The install manager expects to find the full tree in workDir/.install
-	if err := CopyDirectoryExcluding(ctx.WorkDir, ctx.InstallDir, ".install"); err != nil {
+	sources := make([]string, 0, len(outputs))
+	for _, output := range outputs {
+		sources = append(sources, output.Src)
+	}
+	if err := copyWorkDir(ctx, sources); err != nil {
 		return fmt.Errorf("failed to copy directory tree: %w", err)
 	}
 
