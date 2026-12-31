@@ -66,6 +66,9 @@ func fullyPopulatedPlan() *InstallationPlan {
 					},
 				},
 				RecipeType: "library",
+
+				RuntimeDependencies:     []string{"ca-certificates"},
+				RuntimeOnlyDependencies: []string{"ca-certificates"},
 				Steps: []ResolvedStep{
 					{
 						Action:        "extract",
@@ -112,6 +115,9 @@ func fullyPopulatedPlan() *InstallationPlan {
 		},
 		RecipeType: "tool",
 		Binaries:   []string{"bin/kubectl"},
+
+		RuntimeDependencies:     []string{"openssl"},
+		RuntimeOnlyDependencies: []string{"openssl"},
 	}
 }
 

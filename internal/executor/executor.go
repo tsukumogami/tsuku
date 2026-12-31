@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 
 	"github.com/tsukumogami/tsuku/internal/actions"
@@ -526,16 +527,20 @@ func (e *Executor) ExecutePlan(ctx context.Context, plan *InstallationPlan) erro
 	resolvedDeps := e.resolvedDeps
 	if len(resolvedDeps.InstallTime) == 0 && len(resolvedDeps.Runtime) == 0 && len(resolvedDeps.RuntimeDependencies) == 0 {
 		// Fall back to building from plan if no pre-resolved deps
-		resolvedDeps = buildResolvedDepsFromPlan(plan.Dependencies)
+		resolvedDeps = buildResolvedDepsFromPlan(plan.Dependencies, plan.RuntimeOnlyDependencies...)
 	}
 
 	// Always carry the recipe's metadata-level runtime_dependencies into
-	// the execution context. The plan JSON does not encode this list, so
+	// the execution context. Most plans don't encode this list, so
 	// the resolver-driven path (e.resolvedDeps) and the plan-fallback path
 	// both need to layer it back on from the recipe before downstream
-	// consumers (wrapper PATH, RPATH chain) read it.
+	// consumers (wrapper PATH, RPATH chain) read it. An install from a plan
+	// file has no recipe, only a stand-in, and takes the plan's list.
 	if recipeForContext != nil && len(recipeForContext.Metadata.RuntimeDependencies) > 0 && len(resolvedDeps.RuntimeDependencies) == 0 {
 		resolvedDeps.RuntimeDependencies = append([]string{}, recipeForContext.Metadata.RuntimeDependencies...)
+	}
+	if len(resolvedDeps.RuntimeDependencies) == 0 {
+		resolvedDeps.RuntimeDependencies = plan.RuntimeDependencies
 	}
 
 	// Create execution context from plan
@@ -874,7 +879,8 @@ func (e *Executor) installSingleDependency(ctx context.Context, dep *DependencyP
 	// Build resolved deps from the plan's nested dependencies
 	// This uses actual resolved versions (e.g., "3.6.0") rather than
 	// constraints from recipe parsing (e.g., "latest")
-	depResolvedDeps := buildResolvedDepsFromPlan(dep.Dependencies)
+	depResolvedDeps := buildResolvedDepsFromPlan(dep.Dependencies, dep.RuntimeOnlyDependencies...)
+	depResolvedDeps.RuntimeDependencies = dep.RuntimeDependencies
 
 	// Create execution context for this dependency.
 	//
@@ -1075,7 +1081,12 @@ func copyDir(src, dst string) error {
 // buildResolvedDepsFromPlan creates a ResolvedDeps from the plan's dependency list.
 // This ensures we use actual installed versions (e.g., "3.6.0") rather than
 // version constraints (e.g., "latest") from recipe parsing.
-func buildResolvedDepsFromPlan(deps []DependencyPlan) actions.ResolvedDeps {
+//
+// The names in runtimeOnly are left out, since a source build is configured with
+// what InstallTime holds. They don't go to Runtime either: a version there gets
+// a run path into libs/ without a look at the disk, also for a tool, which isn't
+// in libs/.
+func buildResolvedDepsFromPlan(deps []DependencyPlan, runtimeOnly ...string) actions.ResolvedDeps {
 	result := actions.ResolvedDeps{
 		InstallTime: make(map[string]string),
 		Runtime:     make(map[string]string),
@@ -1086,7 +1097,9 @@ func buildResolvedDepsFromPlan(deps []DependencyPlan) actions.ResolvedDeps {
 	collectDeps = func(deps []DependencyPlan) {
 		for _, dep := range deps {
 			// Use actual resolved version from plan
-			result.InstallTime[dep.Tool] = dep.Version
+			if !slices.Contains(runtimeOnly, dep.Tool) {
+				result.InstallTime[dep.Tool] = dep.Version
+			}
 			// Recursively collect nested dependencies
 			if len(dep.Dependencies) > 0 {
 				collectDeps(dep.Dependencies)

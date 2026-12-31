@@ -43,7 +43,7 @@ The result is that `tsuku install curl --sandbox` now produces a plan containing
 
 ### How Plans Become Self-Contained
 
-When `RecipeLoader` is provided to `GeneratePlan()`, the plan generator recursively resolves all dependencies declared in the recipe's `dependencies` field, plus implicit dependencies from actions (e.g., `cmake_build` implies a cmake dependency). For each dependency, it loads the dependency recipe via `RecipeLoader`, generates a sub-plan, and embeds it in the parent plan's `Dependencies` field.
+When `RecipeLoader` is provided to `GeneratePlan()`, the plan generator recursively resolves all dependencies declared in the recipe's `dependencies` field, plus implicit dependencies from actions (e.g., `cmake_build` implies a cmake dependency). For each dependency, it loads the dependency recipe via `RecipeLoader`, generates a sub-plan, and embeds it in the parent plan's `Dependencies` field. With `IncludeRuntimeDeps`, which the sandbox sets, a tool's `runtime_dependencies` are embedded the same way, and each entry names its own in `RuntimeDependencies`. `RuntimeOnlyDependencies` names the embedded tools that an entry isn't built against, so they stay out of a source build's environment.
 
 The plan format (v3) stores dependencies as a recursive tree of `DependencyPlan` entries. Each entry contains the tool name, version, its own nested dependencies, and the resolved installation steps. The `Platform` field on `InstallationPlan` records the OS, architecture, and Linux family the plan was generated for.
 
@@ -53,7 +53,7 @@ There are two plan generation entry points, both of which pass `RecipeLoader`:
 
 1. **`getOrGeneratePlanWith()`** in `install_deps.go` - Used by `tsuku install`. Includes plan caching: it checks for a cached plan before generating a fresh one. Passes `RecipeLoader` via the `planRetrievalConfig` struct (`cfg.RecipeLoader` at line 127).
 
-2. **`generateInstallPlan()`** in `helpers.go` - Used by `tsuku install --sandbox` and `tsuku eval`. No caching. Passes `RecipeLoader` directly (line 124). This replaced the duplicate `generatePlanFromRecipe()` that previously existed in `install_sandbox.go`.
+2. **`generateInstallPlan()`** in `helpers.go` - Used by `tsuku install --sandbox`. No caching. Passes `RecipeLoader` directly and sets `IncludeRuntimeDeps`. `tsuku eval` builds its own `PlanConfig` and leaves that setting off. This replaced the duplicate `generatePlanFromRecipe()` that previously existed in `install_sandbox.go`.
 
 Both paths call `Executor.GeneratePlan()` with a `PlanConfig` that includes `RecipeLoader`, `AutoAcceptEvalDeps: true`, and an `OnEvalDepsNeeded` callback for installing eval-time dependencies.
 
@@ -78,7 +78,7 @@ When `tsuku install curl --sandbox` runs:
 
 **Deduplication at execution time**: During plan execution, the executor checks whether each dependency's installation directory already exists before running its steps (`internal/executor/executor.go`, line 595). If the directory exists, the dependency is skipped. This makes it safe for the same dependency to appear in multiple subtrees of the plan - it's only installed once.
 
-**Resource limits**: The executor validates dependency tree depth (max 5 levels) and total dependency count (max 100) before beginning installation (`validateResourceLimits()` in `internal/executor/executor.go`, line 813). Plans exceeding these limits are rejected immediately. This prevents pathological cases from recipes with runaway transitive dependencies.
+**Resource limits**: The executor validates dependency tree depth (max 10 levels) and total dependency count (max 100) before beginning installation (`validateResourceLimits()` in `internal/executor/executor.go`, line 813). Plans exceeding these limits are rejected immediately. This prevents pathological cases from recipes with runaway transitive dependencies.
 
 **Missing dependency recipes**: When a dependency has no recipe in the registry, plan generation skips it silently. The executor assumes the dependency is available in the execution environment (e.g., a system-installed tool). If it's actually missing, the build fails at the step that invokes it.
 

@@ -83,6 +83,13 @@ type Plan struct {
 	// Binaries mirrors the recipe's declared binary names. It is the fallback
 	// for recipes whose actions leave no install_binaries step to infer from.
 	Binaries []string `json:"binaries,omitempty"`
+
+	// RuntimeDependencies names the runtime dependencies the plan links the
+	// tool to; a library's may be named without being installed.
+	// RuntimeOnlyDependencies names those installed
+	// tools that its steps aren't built against. Most plans carry neither.
+	RuntimeDependencies     []string `json:"runtime_dependencies,omitempty"`
+	RuntimeOnlyDependencies []string `json:"runtime_only_dependencies,omitempty"`
 }
 
 // PlanPlatform identifies the target platform for a plan.
@@ -119,6 +126,9 @@ type PlanDependency struct {
 	Steps        []PlanStep       `json:"steps"`
 	Verify       *PlanVerify      `json:"verify,omitempty"`
 	RecipeType   string           `json:"recipe_type,omitempty"`
+
+	RuntimeDependencies     []string `json:"runtime_dependencies,omitempty"`
+	RuntimeOnlyDependencies []string `json:"runtime_only_dependencies,omitempty"`
 }
 
 // PlanVerify captures verification information from the recipe. Mirrors

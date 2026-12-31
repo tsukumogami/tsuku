@@ -105,6 +105,9 @@ func dependencyToPlan(dep *executor.DependencyPlan, platform executor.Platform) 
 		Steps:          dep.Steps,
 		Verify:         dep.Verify,
 		RecipeType:     dep.RecipeType,
+
+		RuntimeDependencies:     dep.RuntimeDependencies,
+		RuntimeOnlyDependencies: dep.RuntimeOnlyDependencies,
 	}
 }
 
@@ -131,16 +134,23 @@ func GenerateFoundationDockerfile(packageImage string, deps []FlatDep) string {
 	return sb.String()
 }
 
-// FoundationImageName returns the image tag for a foundation image based on
-// the Dockerfile content hash. The tag format is:
+// FoundationImageName returns the image tag for a foundation image. The tag
+// format is:
 //
 //	tsuku/sandbox-foundation:{family}-{hash16}
 //
-// where hash16 is the first 16 hex characters of the SHA-256 hash of the
-// Dockerfile content. Deterministic: same inputs always produce the same tag.
-func FoundationImageName(family string, dockerfile string) string {
-	h := sha256.Sum256([]byte(dockerfile))
-	hash16 := fmt.Sprintf("%x", h[:8]) // 8 bytes = 16 hex chars
+// where hash16 is the first 16 hex characters of a SHA-256 hash of the
+// Dockerfile and the plan files. The Dockerfile only names the plan files, so
+// without their content an image would be reused after a dependency's version
+// or steps changed. Deterministic: same inputs always produce the same tag.
+func FoundationImageName(family string, dockerfile string, plans ...[]byte) string {
+	h := sha256.New()
+	h.Write([]byte(dockerfile))
+	for _, plan := range plans {
+		h.Write([]byte{0})
+		h.Write(plan)
+	}
+	hash16 := fmt.Sprintf("%x", h.Sum(nil)[:8]) // 8 bytes = 16 hex chars
 	return fmt.Sprintf("tsuku/sandbox-foundation:%s-%s", family, hash16)
 }
 
@@ -157,9 +167,19 @@ func (e *Executor) BuildFoundationImage(
 	family string,
 	deps []FlatDep,
 ) (string, error) {
-	// Generate the Dockerfile and derive the image name from its content hash
+	// Serialize one plan per dependency
+	plans := make([][]byte, len(deps))
+	for i, dep := range deps {
+		planData, err := json.MarshalIndent(dep.Plan, "", "  ")
+		if err != nil {
+			return "", fmt.Errorf("failed to serialize plan for %s: %w", dep.Tool, err)
+		}
+		plans[i] = planData
+	}
+
+	// Generate the Dockerfile and derive the image name from it and the plans
 	dockerfile := GenerateFoundationDockerfile(packageImage, deps)
-	imageName := FoundationImageName(family, dockerfile)
+	imageName := FoundationImageName(family, dockerfile, plans...)
 
 	// Check if the image already exists in the local cache
 	exists, err := runtime.ImageExists(ctx, imageName)
@@ -201,12 +221,8 @@ func (e *Executor) BuildFoundationImage(
 	}
 
 	for i, dep := range deps {
-		planData, err := json.MarshalIndent(dep.Plan, "", "  ")
-		if err != nil {
-			return "", fmt.Errorf("failed to serialize plan for %s: %w", dep.Tool, err)
-		}
 		filename := fmt.Sprintf("dep-%02d-%s.json", i, dep.Tool)
-		if err := os.WriteFile(filepath.Join(plansDir, filename), planData, 0644); err != nil {
+		if err := os.WriteFile(filepath.Join(plansDir, filename), plans[i], 0644); err != nil {
 			return "", fmt.Errorf("failed to write plan file %s: %w", filename, err)
 		}
 	}

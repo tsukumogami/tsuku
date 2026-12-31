@@ -106,6 +106,16 @@ type PlanConfig struct {
 	// uses bottletag.CrossMachineMacOSVersion, as `tsuku eval` and golden
 	// files need.
 	MacOSVersion int
+	// IncludeRuntimeDeps names the runtime dependencies of the tool and of its
+	// dependencies in the plan, and puts those of tools into it. Those of a
+	// library are only named, since an ordinary install doesn't bring them
+	// either: it links the library to the ones that are there. For a tool that
+	// a step's `dependencies` bring, the plan has more than an ordinary install,
+	// which leaves that tool's runtime dependencies out (#3066). Without the
+	// setting, a plan holds only what a recipe needs at install time. The sandbox
+	// sets it, since it installs from nothing but the plan. `tsuku eval` does
+	// not, so golden files stay as they are. Needs RecipeLoader.
+	IncludeRuntimeDeps bool
 	// KeyCacheDir is where the PGP keys for signature checks are cached. If
 	// empty, the executor's own directory is used (see SetKeyCacheDir), and
 	// without either a key is fetched anew for each check.
@@ -368,6 +378,7 @@ func (e *Executor) GeneratePlan(ctx context.Context, cfg PlanConfig) (*Installat
 	// This makes plans self-contained - they include all steps needed to install
 	// the tool and its dependencies. Dependencies form a tree structure.
 	var dependencies []DependencyPlan
+	var runtimeDependencies, runtimeOnlyDependencies []string
 	if cfg.RecipeLoader != nil {
 		processed := make(map[string]bool)
 		processed[e.recipe.Metadata.Name] = true // Avoid cycles back to root
@@ -376,6 +387,8 @@ func (e *Executor) GeneratePlan(ctx context.Context, cfg PlanConfig) (*Installat
 			return nil, fmt.Errorf("failed to generate dependency plans: %w", err)
 		}
 		dependencies = deps
+		runtimeDependencies = runtimeDepsForPlan(ctx, e.recipe, cfg)
+		runtimeOnlyDependencies = runtimeOnlyForPlan(ctx, e.recipe, deps, cfg)
 	}
 
 	// Compute plan-level deterministic flag: true only if ALL steps are deterministic
@@ -437,6 +450,9 @@ func (e *Executor) GeneratePlan(ctx context.Context, cfg PlanConfig) (*Installat
 		Verify:         verify,
 		RecipeType:     string(e.recipe.Metadata.Type),
 		Binaries:       planBinaries,
+
+		RuntimeDependencies:     runtimeDependencies,
+		RuntimeOnlyDependencies: runtimeOnlyDependencies,
 	}, nil
 }
 
@@ -837,23 +853,13 @@ func insertPatchSteps(steps []ResolvedStep, patches []recipe.Patch) []ResolvedSt
 	return result
 }
 
-// generateDependencyPlans generates nested dependency plans for all install-time dependencies.
-// Each dependency is represented as a DependencyPlan with its own nested dependencies,
-// forming a tree structure. This allows the executor to skip already-installed dependencies.
-func generateDependencyPlans(
-	ctx context.Context,
-	r *recipe.Recipe,
-	cfg PlanConfig,
-	processed map[string]bool,
-) ([]DependencyPlan, error) {
-	// Resolve direct dependencies from recipe using target OS from config
+// planTarget returns the platform a plan is made for, with this machine's
+// values where cfg names none.
+func planTarget(cfg PlanConfig) platform.Target {
 	targetOS := cfg.OS
 	if targetOS == "" {
 		targetOS = runtime.GOOS
 	}
-
-	// Construct a target for filtering step-level dependencies
-	// This prevents phantom dependencies from platform-incompatible steps
 	targetArch := cfg.Arch
 	if targetArch == "" {
 		targetArch = runtime.GOARCH
@@ -864,20 +870,105 @@ func generateDependencyPlans(
 	} else if targetOS == "linux" {
 		libc = platform.DetectLibc()
 	}
-	target := platform.NewTarget(targetOS+"/"+targetArch, cfg.LinuxFamily, libc, cfg.GPU)
+	return platform.NewTarget(targetOS+"/"+targetArch, cfg.LinuxFamily, libc, cfg.GPU)
+}
 
-	deps := actions.ResolveDependenciesForTarget(r, targetOS, target)
+// runtimeDepsForPlan returns the runtime dependencies of r that the plan
+// names: none without cfg.IncludeRuntimeDeps, and otherwise those the recipe
+// declares and the target platform supports. Like an ordinary install, it
+// leaves out the others without a word.
+func runtimeDepsForPlan(ctx context.Context, r *recipe.Recipe, cfg PlanConfig) []string {
+	if !cfg.IncludeRuntimeDeps || cfg.RecipeLoader == nil {
+		return nil
+	}
+	target := planTarget(cfg)
+	var names []string
+	for _, name := range actions.ResolveDependenciesForTarget(r, target.OS(), target).RuntimeDependencies {
+		depRecipe, err := cfg.RecipeLoader.GetWithContext(ctx, name, recipe.LoaderOptions{
+			RequireEmbedded: cfg.RequireEmbedded,
+		})
+		if err == nil && !depRecipe.SupportsPlatformWithLibc(target.OS(), target.Arch(), target.Libc()) {
+			continue
+		}
+		names = append(names, name)
+	}
+	return names
+}
 
-	if len(deps.InstallTime) == 0 {
+// runtimeOnlyForPlan returns the tools in deps, the dependency plans of r, that
+// r doesn't reach through install-time dependencies alone.
+func runtimeOnlyForPlan(ctx context.Context, r *recipe.Recipe, deps []DependencyPlan, cfg PlanConfig) []string {
+	if !cfg.IncludeRuntimeDeps || cfg.RecipeLoader == nil {
+		return nil
+	}
+	target := planTarget(cfg)
+	installTime := make(map[string]bool)
+	var reach func(r *recipe.Recipe)
+	reach = func(r *recipe.Recipe) {
+		for name := range actions.ResolveDependenciesForTarget(r, target.OS(), target).InstallTime {
+			if installTime[name] {
+				continue
+			}
+			installTime[name] = true
+			// One that doesn't load isn't in deps, or has failed the plan.
+			if depRecipe, err := cfg.RecipeLoader.GetWithContext(ctx, name, recipe.LoaderOptions{
+				RequireEmbedded: cfg.RequireEmbedded,
+			}); err == nil {
+				reach(depRecipe)
+			}
+		}
+	}
+	reach(r)
+
+	var names []string
+	var collect func(deps []DependencyPlan)
+	collect = func(deps []DependencyPlan) {
+		for _, dep := range deps {
+			if !installTime[dep.Tool] {
+				names = append(names, dep.Tool)
+			}
+			collect(dep.Dependencies)
+		}
+	}
+	collect(deps)
+	return names
+}
+
+// generateDependencyPlans generates nested dependency plans for all install-time dependencies,
+// and for a tool's runtime dependencies when cfg.IncludeRuntimeDeps is set.
+// Each dependency is represented as a DependencyPlan with its own nested dependencies,
+// forming a tree structure. This allows the executor to skip already-installed dependencies.
+func generateDependencyPlans(
+	ctx context.Context,
+	r *recipe.Recipe,
+	cfg PlanConfig,
+	processed map[string]bool,
+) ([]DependencyPlan, error) {
+	// Resolve direct dependencies from the recipe. The target filters
+	// step-level dependencies, which prevents phantom dependencies from
+	// platform-incompatible steps.
+	target := planTarget(cfg)
+	deps := actions.ResolveDependenciesForTarget(r, target.OS(), target)
+	var runtimeDeps []string
+	if !r.IsLibrary() { // like installLibrary in cmd/tsuku
+		runtimeDeps = runtimeDepsForPlan(ctx, r, cfg)
+	}
+
+	if len(deps.InstallTime) == 0 && len(runtimeDeps) == 0 {
 		return nil, nil
 	}
 
 	var plans []DependencyPlan
 
 	// Process dependencies in deterministic order
-	depNames := make([]string, 0, len(deps.InstallTime))
+	depNames := make([]string, 0, len(deps.InstallTime)+len(runtimeDeps))
 	for name := range deps.InstallTime {
 		depNames = append(depNames, name)
+	}
+	for _, name := range runtimeDeps {
+		if _, ok := deps.InstallTime[name]; !ok {
+			depNames = append(depNames, name)
+		}
 	}
 	sortStrings(depNames)
 
@@ -985,6 +1076,9 @@ func generateSingleDependencyPlan(
 		Steps:        plan.Steps,
 		Verify:       verify,
 		RecipeType:   plan.RecipeType,
+
+		RuntimeDependencies:     runtimeDepsForPlan(ctx, depRecipe, cfg),
+		RuntimeOnlyDependencies: runtimeOnlyForPlan(ctx, depRecipe, nestedDeps, cfg),
 	}, nil
 }
 

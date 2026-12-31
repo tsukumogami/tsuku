@@ -89,6 +89,16 @@ from it proves less than it appears to. It does not fire on `tsuku eval` output 
 on golden plans, whatever tsuku version wrote them, so a run that prints it is
 worth repeating from a fresh `tsuku eval` before you trust the result.
 
+For a recipe with `runtime_dependencies`, or one that depends on a library that has
+them, use `--sandbox` with the recipe or the tool's name instead. The plan `--sandbox`
+makes itself installs a tool's runtime dependencies and links a library to the ones
+that are there. A library's runtime dependencies are installed only if they're in its
+`dependencies` too. If a step's `dependencies` name a tool with `runtime_dependencies`,
+an ordinary install leaves those out and the sandbox doesn't, so check that case with an
+ordinary install as well. The plan from
+`tsuku eval` leaves all of this out, so the program can fail to start on an image that
+lacks the library.
+
 ### Cross-Family Testing
 
 Run the loop only for families the recipe supports. For example, leave out
@@ -101,6 +111,10 @@ for family in debian rhel arch alpine suse; do
     tsuku install --plan - --sandbox --force --json || echo "FAILED: $family"
 done
 ```
+
+For a recipe with `runtime_dependencies` (see above), replace the two commands in the
+loop with
+`tsuku install --recipe <recipe.toml> --sandbox --force --target-family "$family" --json`.
 
 Requires Docker or Podman. JSON output (`--json`) returns `passed`, exit codes, stdout, stderr, and duration.
 

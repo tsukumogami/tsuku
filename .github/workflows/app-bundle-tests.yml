@@ -47,7 +47,7 @@ jobs:
           cache-dependency-path: go.sum
 
       - name: Run app_bundle unit and plan tests
-        run: go test -count=1 -run 'AppBundle|ChecksumAsset' ./internal/actions/ ./internal/executor/
+        run: go test -count=1 -v -run 'AppBundle|ChecksumAsset|LinksDependency' ./internal/actions/ ./internal/executor/
 
       - name: Build tsuku
         run: CGO_ENABLED=0 go build -o tsuku ./cmd/tsuku

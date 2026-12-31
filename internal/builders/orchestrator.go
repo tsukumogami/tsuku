@@ -328,6 +328,7 @@ func (o *Orchestrator) generatePlan(ctx context.Context, r *recipe.Recipe) (*exe
 		OnEvalDepsNeeded:   o.config.OnEvalDepsNeeded,
 		AutoAcceptEvalDeps: o.config.AutoAcceptEvalDeps,
 		RecipeLoader:       o.config.RecipeLoader,
+		IncludeRuntimeDeps: true, // The sandbox installs from the plan alone
 	})
 	if err != nil {
 		return nil, fmt.Errorf("failed to generate plan: %w", err)

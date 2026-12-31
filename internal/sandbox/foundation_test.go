@@ -429,7 +429,7 @@ func TestFlattenDependencies_SetsFormatVersion(t *testing.T) {
 	}
 }
 
-func TestFlattenDependencies_PreservesVerifyAndRecipeType(t *testing.T) {
+func TestFlattenDependencies_PreservesVerifyRecipeTypeAndRuntimeDeps(t *testing.T) {
 	t.Parallel()
 
 	exitCode := 0
@@ -447,6 +447,9 @@ func TestFlattenDependencies_PreservesVerifyAndRecipeType(t *testing.T) {
 					ExitCode: &exitCode,
 				},
 				RecipeType: "tool",
+				// Without the names, the image's rust isn't linked to gcc-libs.
+				RuntimeDependencies:     []string{"gcc-libs"},
+				RuntimeOnlyDependencies: []string{"gcc-libs"},
 			},
 		},
 	}
@@ -461,6 +464,12 @@ func TestFlattenDependencies_PreservesVerifyAndRecipeType(t *testing.T) {
 	}
 	if result[0].Plan.RecipeType != "tool" {
 		t.Errorf("RecipeType = %q, want 'tool'", result[0].Plan.RecipeType)
+	}
+	if got := result[0].Plan.RuntimeDependencies; len(got) != 1 || got[0] != "gcc-libs" {
+		t.Errorf("RuntimeDependencies = %v, want [gcc-libs]", got)
+	}
+	if got := result[0].Plan.RuntimeOnlyDependencies; len(got) != 1 || got[0] != "gcc-libs" {
+		t.Errorf("RuntimeOnlyDependencies = %v, want [gcc-libs]", got)
 	}
 }
 
@@ -914,6 +923,39 @@ func TestBuildFoundationImage_Cached(t *testing.T) {
 	if mock.buildFromDockerfileCalls != 0 {
 		t.Errorf("BuildFromDockerfile called %d times, want 0 (image was cached)",
 			mock.buildFromDockerfileCalls)
+	}
+}
+
+// An image must not be reused for the same dependencies once their plans
+// change, for example after a version bump or with other run paths.
+func TestBuildFoundationImage_NameFollowsPlanContent(t *testing.T) {
+	t.Parallel()
+
+	mock := &mockRuntime{
+		name: "docker", rootless: true,
+		imageExistsFunc: func(ctx context.Context, name string) (bool, error) { return true, nil },
+	}
+	exec := &Executor{logger: log.NewNoop(), tsukuBinary: createTempTsukuBinary(t)}
+	name := func(plan *executor.InstallationPlan) string {
+		t.Helper()
+		got, err := exec.BuildFoundationImage(context.Background(), mock, "tsuku/sandbox-cache:debian-abc", "debian",
+			[]FlatDep{{Tool: "ggml", Version: plan.Version, Plan: plan}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+
+	base := name(&executor.InstallationPlan{Tool: "ggml", Version: "1.0.0"})
+	if again := name(&executor.InstallationPlan{Tool: "ggml", Version: "1.0.0"}); again != base {
+		t.Errorf("same plan, different image: %q != %q", again, base)
+	}
+	if other := name(&executor.InstallationPlan{Tool: "ggml", Version: "1.0.1"}); other == base {
+		t.Error("another version of the dependency reuses the image")
+	}
+	linked := &executor.InstallationPlan{Tool: "ggml", Version: "1.0.0", RuntimeDependencies: []string{"libgomp"}}
+	if other := name(linked); other == base {
+		t.Error("a plan that names a runtime dependency reuses the image made without it")
 	}
 }
 
