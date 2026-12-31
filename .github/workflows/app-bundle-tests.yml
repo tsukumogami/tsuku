@@ -6,7 +6,10 @@ on:
     paths:
       - 'internal/actions/app_bundle*.go'
       - 'internal/actions/download_file.go'
+      - 'internal/actions/homebrew_relocate.go'
+      - 'internal/executor/executor.go'
       - 'internal/executor/plan_generator.go'
+      - 'internal/executor/plan_runtime_deps_test.go'
       - 'test/scripts/test-app-bundle-checksum-asset.sh'
       - '.github/workflows/app-bundle-tests.yml'
   # ready_for_review starts the macOS job when a draft is marked ready.
@@ -16,7 +19,10 @@ on:
     paths:
       - 'internal/actions/app_bundle*.go'
       - 'internal/actions/download_file.go'
+      - 'internal/actions/homebrew_relocate.go'
+      - 'internal/executor/executor.go'
       - 'internal/executor/plan_generator.go'
+      - 'internal/executor/plan_runtime_deps_test.go'
       - 'test/scripts/test-app-bundle-checksum-asset.sh'
       - '.github/workflows/app-bundle-tests.yml'
 
