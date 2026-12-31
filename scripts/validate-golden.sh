@@ -36,7 +36,8 @@
 #   1: Mismatch detected (with diff output), or a plan could not be generated
 #      (with --base-recipe: one of the failures listed above)
 #   2: Error (missing files, invalid recipe, etc.)
-#   3: Nothing compared: no supported platform applies (e.g. --os filters them all out)
+#   3: Nothing compared: no supported platform applies (e.g. --os filters them all out),
+#      or those that do are excluded and have no golden file
 
 set -euo pipefail
 
@@ -214,7 +215,7 @@ download_r2_golden_files() {
         # Download file
         aws s3 cp "s3://${bucket_name}/${key}" "$target_dir/$git_filename" --quiet 2>/dev/null || {
             echo "Warning: Failed to download $key" >&2
-            continue
+            return 1  # without it, the comparison could pass with this plan left out
         }
         ((count++))
     done
@@ -838,7 +839,7 @@ for VERSION in $VERSIONS; do
             continue
         fi
 
-        # No stored plan here means the platform is excluded, or the check above had ended the run
+        # An excluded platform: for any other, the check for missing files has ended the run
         if [[ ! -f "$GOLDEN" ]]; then
             continue
         fi
@@ -932,10 +933,10 @@ if [[ $GENERATION_FAILED -eq 1 && $MISMATCH -eq 0 ]]; then
 fi
 
 # Nothing generated and nothing failed: no supported platform applies (for example a
-# linux-only recipe under --os darwin). That is not a pass, so it gets its own exit code
+# linux-only recipe under --os darwin) or all are excluded. That is not a pass, so it gets its own exit code
 # and callers count it separately from recipes that were actually compared.
 if [[ $MISMATCH -eq 0 && $COMPARED -eq 0 ]]; then
-    echo "NOT COMPARED: $RECIPE has no golden-checked platform${FILTER_OS:+ for --os $FILTER_OS}"
+    echo "NOT COMPARED: $RECIPE has no golden-checked platform${FILTER_OS:+ for --os $FILTER_OS}, or only excluded ones"
     exit 3
 fi
 

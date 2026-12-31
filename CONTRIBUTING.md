@@ -677,7 +677,7 @@ The plans of registry recipes aren't in the repository. They're stored outside i
 - It fails when your change alters what is downloaded: an address, a checksum, a lock file, the name of a package, or a new dependency.
 - It fails when your change drops a platform that has a stored plan.
 - It fails when a download has the same address as in the stored plan but another checksum, even if your change isn't the reason. Somebody may have replaced the file, so find out why before anything else.
-- It fails when a plan can't be made, or when a platform that main's recipe supports has no stored plan.
+- It fails when a plan can't be made, or when a platform that main's recipe supports has no stored plan and isn't listed in `testdata/golden/exclusions.json`.
 
 If a changed download, a dropped platform or a new checksum has a reason and is wanted, add the recipe to `testdata/golden/code-validation-exclusions.json` with an open issue. The entry skips the comparison and comes out again once the plans are new.
 

@@ -54,6 +54,7 @@ plan() { local IFS=,; echo "{\"tool\":\"foo\",\"steps\":[$*]}"; }
 # A platform may have a version in front, as in v2.0.0-linux-amd64.
 # Leaves the output in $out, the summary in $summary, the code in $rc.
 EXCLUDED='{"exclusions":[]}'
+ARGS=()  # more arguments for the script
 run() {
   local base=$1 changed=$2 stored=$3 platform
   shift 3
@@ -69,6 +70,7 @@ run() {
   echo "$changed" > "$T/recipes/f/foo.toml"
   local args=()
   [ "$base" = none ] || args=(--base-recipe "$T/base.toml")
+  args+=("${ARGS[@]}")
   out=$(GITHUB_TOKEN=stand-in GITHUB_STEP_SUMMARY="$T/summary" SUMMARY_LIMIT="${LIMIT:-900000}" \
     bash "$T/scripts/validate-golden.sh" foo --category registry "${args[@]}" 2>&1)
   rc=$?
@@ -296,7 +298,40 @@ check "... nor compared when there is a plan for it" 0 "up to date"
 run none "$(recipe "$BOTH" "$WHOLE")" "$(now "$P")"
 check "... and the other platforms are still compared" 1 "MISMATCH"
 run none "$(recipe "$BOTH" "$P")" "$P" linux-amd64 darwin-arm64
-check "an excluded platform with a stored plan is compared" 1 "darwin-arm64.json"
+check "an excluded platform with a stored plan is compared" 1 "MISMATCH: $T/testdata/golden/plans/f/foo/v1.0.0-darwin-arm64.json"
+
+FIRST='[{"os":"darwin","arch":"arm64"},{"os":"linux","arch":"amd64"}]'
+run none "$(recipe "$FIRST" "$WHOLE")" "$(now "$P")" v1.0.0-linux-amd64 v2.0.0-linux-amd64
+check "the platforms after an excluded one are compared" 1 "v1.0.0-linux-amd64.json"
+[[ "$out" == *"MISMATCH: "*"v2.0.0-linux-amd64.json"* ]] || { echo "FAIL: ... but the second version isn't"; FAILED=1; }
+
+ARGS=(--os darwin)
+run none "$(recipe "$BOTH" "$P")" "$(now "$P")"
+check "nothing but excluded platforms isn't a pass" 3 "NOT COMPARED"
+ARGS=()
+
+# The stored plans from R2, with a stand-in aws that fails for the platform $LOST
+mkdir -p "$T/bin"
+cat > "$T/bin/aws" <<'STUB'
+#!/usr/bin/env bash
+if [ "$1" = s3api ]; then
+  echo plans/f/foo/v1.0.0/linux-amd64.json plans/f/foo/v1.0.0/darwin-arm64.json
+elif [[ "$3" != *"$LOST.json" ]]; then
+  cp "$STORED" "$4"
+else
+  exit 1
+fi
+STUB
+chmod +x "$T/bin/aws"
+from_r2() {  # from_r2 <platform whose download fails>
+  now "$P" > "$T/stored.json"
+  PATH="$T/bin:$PATH" STORED="$T/stored.json" LOST=$1 TSUKU_GOLDEN_SOURCE=r2 \
+    R2_BUCKET_URL=x R2_ACCESS_KEY_ID=x R2_SECRET_ACCESS_KEY=x run none "$(recipe "$BOTH" "$P")" "$P"
+}
+from_r2 none
+check "stored plans from R2 are compared" 0 "up to date"
+from_r2 darwin-arm64
+check "a failed download of an excluded platform's plan isn't a pass" 2 "Failed to download plans/f/foo/v1.0.0/darwin-arm64.json"
 echo '{"exclusions":[]}' > "$T/testdata/golden/exclusions.json"
 
 run "$(recipe null "$P")" "$(recipe "$BOTH" "$P")" "$(now "$P")"
