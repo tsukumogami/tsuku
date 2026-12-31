@@ -207,18 +207,25 @@ func (a *ExtractAction) Execute(ctx *ExecutionContext, params map[string]interfa
 	reporter := ctx.GetReporter()
 	reporter.Status(fmt.Sprintf("   Extracting: %s", archiveName))
 
+	sum := archiveSum(archivePath)
+
 	// Extract based on format
-	switch format {
-	case "zip":
-		return a.extractZipInWorkDir(ctx.WorkDir, dest, archivePath, stripDirs, files)
-	default:
+	var err error
+	if format == "zip" {
+		err = a.extractZipInWorkDir(ctx.WorkDir, dest, archivePath, stripDirs, files)
+	} else if decompress := tarDecompressorFor(format); decompress != nil {
 		// Anchor on the work directory so the recipe-supplied dest is resolved
 		// under the same containment as the archive's own entries.
-		if decompress := tarDecompressorFor(format); decompress != nil {
-			return a.extractCompressedTar(ctx.WorkDir, dest, archivePath, stripDirs, files, decompress)
-		}
-		return fmt.Errorf("unsupported archive format: %s", format)
+		err = a.extractCompressedTar(ctx.WorkDir, dest, archivePath, stripDirs, files, decompress)
+	} else {
+		err = fmt.Errorf("unsupported archive format: %s", format)
 	}
+	if err != nil {
+		return err
+	}
+
+	ctx.rememberExtracted(archivePath, sum)
+	return nil
 }
 
 // detectFormat auto-detects archive format from filename
