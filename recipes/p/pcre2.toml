@@ -33,11 +33,17 @@ homebrew = ["pcre2"]
 # that need pcre2 as a dynamic library on Linux (none currently curated;
 # see grep, aircrack-ng, httpd) would need a follow-up change to publish
 # the .so under runtime_dependencies.
+#
+# PCRE2 publishes signatures, no checksum files. The fingerprint is the one
+# its SECURITY.md names for releases from 10.45 on. The copy of the key on the
+# signer's GitHub account lacks the signing subkeys, so it comes from a keyserver.
 [[steps]]
 action = "download"
 when = { os = ["linux"], libc = ["glibc", "musl"] }
 url = "https://github.com/PCRE2Project/pcre2/releases/download/pcre2-{version}/pcre2-{version}.tar.gz"
-checksum_url = "https://github.com/PCRE2Project/pcre2/releases/download/pcre2-{version}/pcre2-{version}.tar.gz.sha256"
+signature_url = "https://github.com/PCRE2Project/pcre2/releases/download/pcre2-{version}/pcre2-{version}.tar.gz.sig"
+signature_key_url = "https://keyserver.ubuntu.com/pks/lookup?op=get&options=mr&search=0xA95536204A3BB489715231282A98E77EB6F24CA8"
+signature_key_fingerprint = "A95536204A3BB489715231282A98E77EB6F24CA8"
 
 [[steps]]
 action = "extract"
