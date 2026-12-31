@@ -10,6 +10,12 @@ set -euo pipefail
 #   3. A workflow that runs tsuku validate should point it at the checkout's recipes. This
 #      looks at the file as a whole, not at each step, and finds only the plain command in
 #      a .yml file, not a script that runs it.
+#   4. An address of recipes on GitHub should name the repository a pull request comes from,
+#      which is a fork's for a pull request from a fork (#3061). RECIPES_REPO holds it, and
+#      is empty when the fork was deleted, so each job that uses the address first has a step
+#      that stops it then.
+#   5. The names a pull request's author chooses for branch and repository should not be
+#      written into a run block, where the shell would read them as code.
 #
 # What this intentionally ignores:
 #   - Loops that don't run tsuku install (validation, file processing, etc.)
@@ -138,9 +144,62 @@ check_validate_reads_checkout() {
   fi
 }
 
+# Reads the lines by their indentation, not as YAML: `env:` and `jobs:` at the margin, jobs
+# two spaces in, and a run block for as long as its lines are indented deeper than `run:`.
+RECIPES_REPO_LINE="  RECIPES_REPO: \${{ github.event_name != 'pull_request' && github.repository || github.event.pull_request.head.repo.full_name }}"
+RECIPES_ADDRESS="https://raw.githubusercontent.com/\${{ env.RECIPES_REPO }}/\${{ github.head_ref || github.ref_name }}"
+
+check_recipe_address() {
+  local file="$1" findings
+  findings=$(definition="$RECIPES_REPO_LINE" address="$RECIPES_ADDRESS" awk -v file="$file" '
+    function report(text) { printf "::error file=%s,line=%d::%s\n", file, NR, text }
+
+    {
+      match($0, /^ */); indent = RLENGTH
+      if (in_run && NF && indent <= run_indent) in_run = 0
+    }
+    !in_run && /^ *#/ { next }
+    !in_run && /^[^ ]/ { section = $1 }
+    !in_run && section == "jobs:" && /^  [A-Za-z0-9_-]+:/ { stops = 0 }
+    !in_run && /^ *- / { deleted_step = 0 }
+    !in_run && match($0, /^ *(- +)?run:/) { in_run = 1; run_indent = RLENGTH - 4 }
+
+    in_run && /\$\{\{[^}]*(github\.head_ref|github\.event\.pull_request\.head|env\.RECIPES_REPO)/ {
+      report("A name the author of a pull request chooses is written into a run block. Pass it through env and quote it")
+    }
+
+    !in_run && /^ *(- +)?if: env\.RECIPES_REPO == '\'''\''$/ { deleted_step = 1 }
+    in_run && deleted_step && /^ *((- +)?run: *)?exit 1$/ { stops = 1 }
+
+    !in_run && /^ *RECIPES_REPO:/ {
+      if (section == "env:" && $0 == ENVIRON["definition"]) defined = 1
+      else report("RECIPES_REPO should only be set at the top of the workflow, as: " ENVIRON["definition"])
+    }
+
+    /raw\.githubusercontent\.com\/["'\'']?\$/ {
+      if (in_run || !index($0, ENVIRON["address"])) {
+        report("The address of the recipes should be set in env, as: " ENVIRON["address"])
+        next
+      }
+      if (!defined) report("The address needs RECIPES_REPO in the env at the top of the workflow")
+      if (!stops) report("The address needs a step before it, in the same job, that runs exit 1 if: env.RECIPES_REPO == '\'''\''")
+    }
+  ' "$file")
+  if [ -n "$findings" ]; then
+    echo "$findings"
+    FAILED=1
+  fi
+}
+
 for workflow in "$WORKFLOW_DIR"/*.yml; do
+  [ -e "$workflow" ] || continue
   check_loops_have_groups "$workflow"
   check_validate_reads_checkout "$workflow"
+done
+
+for workflow in "$WORKFLOW_DIR"/*.yml "$WORKFLOW_DIR"/*.yaml; do
+  [ -e "$workflow" ] || continue
+  check_recipe_address "$workflow"
 done
 
 if [ "$FAILED" -eq 0 ]; then

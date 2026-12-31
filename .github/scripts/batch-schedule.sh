@@ -8,6 +8,10 @@
 #
 # A run started by hand always goes on. A scheduled run goes on only if the field is
 # `true`: it ends quietly on `false`, and fails if the answer can't be read.
+#
+# batch-operations.yml asks here too. It always passes `schedule`, because the field also
+# holds for its runs started by hand.
+#
 # Writes paused=true or paused=false to GITHUB_OUTPUT.
 set -euo pipefail
 

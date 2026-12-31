@@ -123,7 +123,7 @@ The installation plan is the key artifact - a fully-resolved, deterministic spec
 - Dynamic constraint (`ripgrep`, `ripgrep@latest`, `go@1.x`): Always re-evaluate to resolve current version
 - When dynamic resolution yields a new version, inform user of the change
 
-**Behavior change**: For pinned versions, users must use `--fresh` to pick up upstream changes. This is intentional - determinism is the default for exact version pins.
+**Behavior change**: For pinned versions, users must use `--fresh` to pick up upstream changes, and add `--reinstall` if that version is already installed. This is intentional - determinism is the default for exact version pins.
 
 ### Milestone 3: Plan-Based Installation
 
@@ -343,7 +343,7 @@ type ChecksumMismatchError struct {
 }
 ```
 
-The error message explicitly mentions both legitimate updates and supply chain attacks as possibilities, guiding users to `tsuku install <tool> --fresh` to re-verify artifacts.
+The error message explicitly mentions both legitimate updates and supply chain attacks as possibilities, guiding users to `tsuku install <tool> --fresh --reinstall` to re-verify artifacts.
 
 ### Action Classification and Decomposition
 
@@ -508,7 +508,7 @@ After this milestone, re-installing a tool with a pinned version reuses the stor
 
 - **Cache by resolution output** (not user input): Version resolution always runs. Artifact verification is cached based on what resolution produces. This avoids complex version constraint classification and aligns with Nix's evaluation/realization model.
 - **Replace Execute with ExecutePlan**: The old `Execute()` method is removed, not kept alongside. Since tsuku is pre-1.0, there's no backward compatibility burden. All execution goes through plans by construction.
-- **Hard failure with recovery on checksum mismatch**: Mismatches are installation failures, not warnings. The error message guides users to `--fresh` for re-verification. This prevents silent installation of modified binaries.
+- **Hard failure with recovery on checksum mismatch**: Mismatches are installation failures, not warnings. The error message guides users to `--fresh --reinstall` for re-verification. This prevents silent installation of modified binaries.
 - **Composite decomposition at eval time** (not interpreter pattern): Composite actions implement `Decompose()` rather than having the plan generator understand their internals. This localizes complexity and makes decomposition independently testable.
 - **Two primitive tiers**: File operation primitives (Tier 1) are fully deterministic. Ecosystem primitives (Tier 2) represent the decomposition barrier where external tooling is invoked with maximum constraint but residual non-determinism exists.
 - **Implementation organized in parallel tracks**: Plan cache types (A), state manager (B), executor methods (C), and CLI changes (D) touch different files and can be developed in parallel, with integration in track D.
@@ -582,7 +582,7 @@ These questions were posed in the original strategic design and resolved during 
 
 - **Increased complexity**: The executor refactoring adds a new abstraction layer. Contributors must understand the plan concept when modifying installation logic.
 
-- **Behavior change for pinned versions**: Users expecting `tsuku install ripgrep@14.1.0` to pick up upstream fixes must now use `--fresh`. This trades convenience for security.
+- **Behavior change for pinned versions**: Users expecting `tsuku install ripgrep@14.1.0` to pick up upstream fixes must now use `--fresh`, with `--reinstall` if that version is already installed. This trades convenience for security.
 
 - **Storage overhead**: Plans stored in state.json increase its size. For users with many installed tools, this may become noticeable.
 

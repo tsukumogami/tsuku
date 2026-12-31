@@ -200,9 +200,9 @@ func TestChecksumMismatchError_RecoveryCommand(t *testing.T) {
 		version string
 		want    string
 	}{
-		{"ripgrep", "14.1.0", "tsuku install ripgrep@14.1.0 --fresh"},
-		{"kubectl", "1.29.0", "tsuku install kubectl@1.29.0 --fresh"},
-		{"gh", "2.40.0", "tsuku install gh@2.40.0 --fresh"},
+		{"ripgrep", "14.1.0", "tsuku install ripgrep@14.1.0 --fresh --reinstall"},
+		{"kubectl", "1.29.0", "tsuku install kubectl@1.29.0 --fresh --reinstall"},
+		{"gh", "2.40.0", "tsuku install gh@2.40.0 --fresh --reinstall"},
 	}
 
 	for _, tt := range tests {

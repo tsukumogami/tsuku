@@ -668,6 +668,42 @@ func TestAnalyzeRecipe_LibcMixedWithUnconstrained(t *testing.T) {
 	}
 }
 
+func TestSupportedPlatforms_LibcConstraints(t *testing.T) {
+	// Golden plan scripts pass each of these platforms to tsuku eval.
+	r := makeRecipeWithAnalysis([]stepWithAnalysis{
+		{analysis: &StepAnalysis{Constraint: &Constraint{OS: "linux", LinuxFamily: "alpine"}}},
+		{analysis: &StepAnalysis{Constraint: &Constraint{OS: "linux", LinuxFamily: "debian"}}},
+	})
+	r.Metadata.UnsupportedPlatforms = []string{"linux/arm64/musl"}
+	got := SupportedPlatforms(r)
+	if len(got) != 3 {
+		t.Errorf("want both Debian architectures and Alpine amd64, got %v", got)
+	}
+	for _, p := range got {
+		if p.LinuxFamily == "alpine" && p.Arch == "arm64" {
+			t.Errorf("excluded platform %v listed", p)
+		}
+	}
+
+	r.Steps = append(r.Steps, Step{Action: "download"})
+	r.Metadata.SupportedLibc = []string{"glibc"}
+	got = SupportedPlatforms(r)
+	if len(got) != 2+2*len(FamiliesForLibc("glibc")) {
+		t.Errorf("want macOS and all glibc families, got %v", got)
+	}
+	for _, p := range got {
+		if p.LinuxFamily == "alpine" {
+			t.Errorf("glibc-only recipe lists %v", p)
+		}
+	}
+
+	// With just an Alpine step left, jq '.supported_platforms[]' needs an empty array.
+	r.Steps = r.Steps[:1]
+	if got := SupportedPlatforms(r); got == nil || len(got) != 0 {
+		t.Errorf("want an empty platform array, got %#v", got)
+	}
+}
+
 func TestSupportedPlatforms_LibcMuslOnly(t *testing.T) {
 	// Only musl steps -> only alpine platforms
 	recipe := makeRecipeWithAnalysis([]stepWithAnalysis{

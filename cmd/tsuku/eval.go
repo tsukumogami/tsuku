@@ -196,6 +196,7 @@ func runEval(cmd *cobra.Command, args []string) {
 
 		var err error
 		r, err = loader.Get(toolName, recipe.LoaderOptions{})
+		stopAtRecipeFailure(toolName, err)
 		if err != nil {
 			printError(err)
 			fmt.Fprintf(os.Stderr, "\nTo create a recipe from a package ecosystem:\n")
@@ -216,12 +217,12 @@ func runEval(cmd *cobra.Command, args []string) {
 		targetArch = runtime.GOARCH
 	}
 
-	// Check platform support for target platform
-	if !r.SupportsPlatform(targetOS, targetArch) {
-		printError(r.NewUnsupportedPlatformErrorFor(targetOS, targetArch, ""))
+	libc := targetLibc(targetOS, evalLinuxFamily)
+	if !r.SupportsPlatformWithLibc(targetOS, targetArch, libc) {
+		printError(r.NewUnsupportedPlatformErrorFor(targetOS, targetArch, libc))
 		exitWithCode(ExitGeneral)
 	}
-	if err := refuseRetiredDependency(r, recipe.LoaderOptions{RequireEmbedded: evalRequireEmbedded}, targetOS, targetArch, evalLinuxFamily); err != nil {
+	if err := refuseRetiredDependency(r, recipe.LoaderOptions{RequireEmbedded: evalRequireEmbedded}, targetOS, targetArch, libc); err != nil {
 		printError(err)
 		exitWithCode(ExitGeneral)
 	}
@@ -245,6 +246,7 @@ func runEval(cmd *cobra.Command, args []string) {
 		exitWithCode(ExitGeneral)
 	}
 	defer exec.Cleanup()
+	exec.SetKeyCacheDir(cfg.KeyCacheDir)
 
 	// Create downloader for checksum computation
 	// This ensures `tsuku eval <tool> | tsuku install --plan -` is equivalent to `tsuku install <tool>`
@@ -300,7 +302,7 @@ func runEval(cmd *cobra.Command, args []string) {
 	// Generate plan (downloads files to compute checksums and caches them)
 	plan, err := exec.GeneratePlan(globalCtx, planCfg)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "Error: failed to generate plan: %v\n", err)
+		fmt.Fprintf(os.Stderr, "Error: failed to generate plan: %v\n", explainDependencyFailure(err))
 		exitWithCode(ExitGeneral)
 	}
 

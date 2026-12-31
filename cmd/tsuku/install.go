@@ -302,6 +302,9 @@ Exit codes for project install:
 
 				// Load recipe using qualified name to route through the distributed provider
 				r, loadErr := loader.GetWithContext(globalCtx, qualifiedName, recipe.LoaderOptions{})
+				if err := namedRecipeFailure(qualifiedName, loadErr); err != nil {
+					failInstall(err)
+				}
 				if loadErr != nil {
 					printError(fmt.Errorf("recipe %q not found in %s: %w", dArgs.RecipeName, dArgs.Source, loadErr))
 					exitWithCode(ExitRecipeNotFound)
@@ -515,6 +518,9 @@ func suggestShellIntegration() {
 func runDryRun(toolName, reqVersion string) error {
 	// Load recipe
 	r, err := loader.Get(toolName, recipe.LoaderOptions{})
+	if loadErr := namedRecipeFailure(toolName, err); loadErr != nil {
+		return loadErr
+	}
 	if err != nil {
 		return fmt.Errorf("recipe not found: %w", err)
 	}
@@ -583,25 +589,36 @@ func classifyInstallError(err error) (int, string) {
 	// Dependency wrapper check FIRST -- a dependency failure wrapping
 	// a RegistryError should be classified as dependency, not by the
 	// inner error type.
-	if strings.Contains(err.Error(), "failed to install dependency") {
+	if cause := dependencyRecipeFailure(err); cause != nil {
+		return ExitDependencyFailed, recipeFailureSubcategory(cause) // 8
+	}
+	var missing *missingDependencyError
+	if errors.As(err, &missing) || strings.Contains(err.Error(), "failed to install dependency") {
 		return ExitDependencyFailed, "" // 8
 	}
 	var regErr *registry.RegistryError
 	if errors.As(err, &regErr) {
-		switch regErr.Type {
-		case registry.ErrTypeNotFound:
-			return ExitRecipeNotFound, "" // 3
-		case registry.ErrTypeTimeout:
-			return ExitNetwork, "timeout" // 5
-		case registry.ErrTypeDNS:
-			return ExitNetwork, "dns_error" // 5
-		case registry.ErrTypeTLS:
-			return ExitNetwork, "tls_error" // 5
-		case registry.ErrTypeConnection:
-			return ExitNetwork, "connection_error" // 5
-		case registry.ErrTypeNetwork:
-			return ExitNetwork, "" // 5
-		}
+		return classifyRegistryError(regErr)
+	}
+	return ExitInstallFailed, "" // 6
+}
+
+// classifyRegistryError maps the type of a registry error to an exit code and
+// subcategory.
+func classifyRegistryError(regErr *registry.RegistryError) (int, string) {
+	switch regErr.Type {
+	case registry.ErrTypeNotFound:
+		return ExitRecipeNotFound, "" // 3
+	case registry.ErrTypeTimeout:
+		return ExitNetwork, "timeout" // 5
+	case registry.ErrTypeDNS:
+		return ExitNetwork, "dns_error" // 5
+	case registry.ErrTypeTLS:
+		return ExitNetwork, "tls_error" // 5
+	case registry.ErrTypeConnection:
+		return ExitNetwork, "connection_error" // 5
+	case registry.ErrTypeNetwork:
+		return ExitNetwork, "" // 5
 	}
 	return ExitInstallFailed, "" // 6
 }
@@ -707,9 +724,14 @@ func handleAmbiguousInstallError(err *discover.AmbiguousMatchError) {
 	exitWithCode(ExitAmbiguous)
 }
 
-// extractMissingRecipes extracts recipe names from "recipe X not found in registry"
-// patterns in the error chain. Results are deduplicated and capped at 100 items.
+// extractMissingRecipes returns the name of the dependency that has no recipe,
+// or else the names in "recipe X not found in registry" patterns in the error's
+// text. Results are deduplicated and capped at 100 items.
 func extractMissingRecipes(err error) []string {
+	var missing *missingDependencyError
+	if errors.As(err, &missing) {
+		return []string{missing.name}
+	}
 	matches := reNotFoundInRegistry.FindAllStringSubmatch(err.Error(), -1)
 	if len(matches) == 0 {
 		return []string{}

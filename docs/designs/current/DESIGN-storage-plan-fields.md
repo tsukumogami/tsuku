@@ -103,7 +103,7 @@ Each read site gets a defined behavior:
 | Read site | Behavior when `StorageVersion < PlanStorageVersion` |
 |---|---|
 | plan cache, `getOrGeneratePlanWith` | treat as a cache miss, regenerate |
-| `tsuku plan show`, `tsuku plan export` | proceed, and warn on stderr that the stored plan predates the fix and may omit dependencies and verification, naming `tsuku install <tool> --fresh` as the refresh |
+| `tsuku plan show`, `tsuku plan export` | proceed, and warn on stderr that the stored plan predates the fix and may omit dependencies and verification, naming `tsuku install <tool> --fresh --reinstall` as the refresh |
 | `tsuku install --plan` (added by #2496) | proceed, and warn that the plan file predates the format that carries every field, naming `tsuku eval <tool>` as the way to produce a current one |
 
 The third row is the follow-up. Marking only `install.Plan` covered reads of `state.json` and not a plan file already on disk, because `loadPlanFromSource` decodes into `executor.InstallationPlan`, which had no field to receive the key. #2496 put the marker on the executor plan too, stamped at plan generation so `tsuku eval` output carries it.

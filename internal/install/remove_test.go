@@ -95,6 +95,72 @@ func TestRemoveVersion_Single(t *testing.T) {
 	}
 }
 
+// TestRemoveVersion_PreviousVersion checks what state records for `tsuku rollback`
+// after a removal: never a version that is gone, and never the active one.
+func TestRemoveVersion_PreviousVersion(t *testing.T) {
+	tests := []struct {
+		name         string
+		installed    []string // oldest first
+		active       string
+		previous     string
+		remove       string
+		wantActive   string
+		wantPrevious string
+	}{
+		{"the previous version", []string{"1.0.0", "2.0.0"}, "2.0.0", "1.0.0", "1.0.0", "2.0.0", ""},
+		{"the active version, and the previous one takes over", []string{"1.0.0", "2.0.0"}, "2.0.0", "1.0.0", "2.0.0", "1.0.0", ""},
+		{"the active version, and another one takes over", []string{"1.0.0", "2.0.0", "3.0.0"}, "3.0.0", "1.0.0", "3.0.0", "2.0.0", "1.0.0"},
+		{"neither", []string{"1.0.0", "2.0.0", "3.0.0"}, "3.0.0", "2.0.0", "1.0.0", "3.0.0", "2.0.0"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg, cleanup := testutil.NewTestConfig(t)
+			defer cleanup()
+			mgr := New(cfg)
+
+			start := time.Now().Add(-24 * time.Hour)
+			err := mgr.state.UpdateTool("mytool", func(ts *ToolState) {
+				ts.ActiveVersion = tt.active
+				ts.PreviousVersion = tt.previous
+				ts.Versions = make(map[string]VersionState)
+				for i, v := range tt.installed {
+					ts.Versions[v] = VersionState{
+						Binaries:    []string{"bin/mytool"},
+						InstalledAt: start.Add(time.Duration(i) * time.Hour),
+					}
+				}
+			})
+			if err != nil {
+				t.Fatalf("failed to set up state: %v", err)
+			}
+			for _, v := range tt.installed {
+				binDir := filepath.Join(cfg.ToolDir("mytool", v), "bin")
+				if err := os.MkdirAll(binDir, 0755); err != nil {
+					t.Fatalf("failed to create bin dir: %v", err)
+				}
+				if err := os.WriteFile(filepath.Join(binDir, "mytool"), []byte("#!/bin/sh\necho "+v), 0755); err != nil {
+					t.Fatalf("failed to create binary: %v", err)
+				}
+			}
+
+			if err := mgr.RemoveVersion(removeTestCtx(), "mytool", tt.remove); err != nil {
+				t.Fatalf("RemoveVersion() error = %v", err)
+			}
+
+			ts, err := mgr.state.GetToolState("mytool")
+			if err != nil {
+				t.Fatalf("failed to load state: %v", err)
+			}
+			if ts.ActiveVersion != tt.wantActive {
+				t.Errorf("active_version = %q, want %q", ts.ActiveVersion, tt.wantActive)
+			}
+			if ts.PreviousVersion != tt.wantPrevious {
+				t.Errorf("previous_version = %q, want %q", ts.PreviousVersion, tt.wantPrevious)
+			}
+		})
+	}
+}
+
 // TestRemoveVersion_ActiveSwitchesToMostRecent tests removing the active version switches to most recent.
 func TestRemoveVersion_ActiveSwitchesToMostRecent(t *testing.T) {
 	cfg, cleanup := testutil.NewTestConfig(t)

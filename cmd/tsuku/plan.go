@@ -292,7 +292,7 @@ func warnIfPlanIncomplete(toolName string, plan *install.Plan) {
 	}
 	fmt.Fprintf(os.Stderr, "Warning: the stored plan for '%s' predates the current storage format.\n", toolName)
 	fmt.Fprintf(os.Stderr, "It may omit dependencies, verification, and recipe type. To refresh it:\n")
-	fmt.Fprintf(os.Stderr, "  tsuku install %s --fresh\n\n", toolName)
+	fmt.Fprintf(os.Stderr, "  tsuku install %s --fresh --reinstall\n\n", toolName)
 }
 
 func runPlanExport(cmd *cobra.Command, args []string) {

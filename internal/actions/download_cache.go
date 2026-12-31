@@ -311,6 +311,12 @@ func (c *DownloadCache) Lookup(url string) (*DownloadResult, bool, error) {
 	return &DownloadResult{Checksum: hash, Size: info.Size()}, true, nil
 }
 
+// cachedFile returns where the bytes for url are kept, whether they exist or not.
+func (c *DownloadCache) cachedFile(url string) string {
+	filePath, _ := c.cachePaths(url)
+	return filePath
+}
+
 // invalidate removes a cache entry
 func (c *DownloadCache) invalidate(url string) {
 	filePath, metaPath := c.cachePaths(url)

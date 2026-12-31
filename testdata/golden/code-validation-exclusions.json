@@ -8,6 +8,11 @@
       "reason": "stale golden file (version field incorrect, needs regeneration)"
     },
     {
+      "recipe": "awscli",
+      "issue": "https://github.com/tsukumogami/tsuku/issues/3042",
+      "reason": "the plan now carries the fingerprint of the signing key the recipe names; the stored plans are made anew after the merge"
+    },
+    {
       "recipe": "curl",
       "issue": "https://github.com/tsukumogami/tsuku/issues/988",
       "reason": "stale golden file (missing dependencies, needs regeneration)"

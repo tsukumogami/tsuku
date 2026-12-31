@@ -234,12 +234,22 @@ func (a *DownloadAction) Decompose(ctx *EvalContext, params map[string]interface
 	var size int64
 
 	if ctx.Downloader != nil {
-		// Walk [url, ...fallback_urls] in declaration order and stop at the
-		// first source that serves. Which source answered is deliberately not
-		// recorded: the checksum is a property of the bytes, not of the host,
-		// so the plan this produces is identical either way.
+		sources := append([]string{downloadURL}, fallbackURLs...)
+
+		// Walk the sources in declaration order and stop at the first one that
+		// serves. Which source answered is deliberately not recorded: the
+		// checksum is a property of the bytes, not of the host, so the plan
+		// this produces is identical either way.
 		// A cached copy answers without a request; see ResolveFirstAvailable.
-		result, servingURL, fromCache, err := ResolveFirstAvailable(ctx.Context, ctx.Downloader, ctx.DownloadCache, append([]string{downloadURL}, fallbackURLs...))
+		var result *DownloadResult
+		var servingURL string
+		var fromCache bool
+		var err error
+		if NamesSignature(params) {
+			result, servingURL, fromCache, err = resolveSigned(ctx, params, vars, sources)
+		} else {
+			result, servingURL, fromCache, err = ResolveFirstAvailable(ctx.Context, ctx.Downloader, ctx.DownloadCache, sources)
+		}
 		if err != nil {
 			return nil, fmt.Errorf("failed to download for checksum computation: %w", err)
 		}
@@ -277,6 +287,12 @@ func (a *DownloadAction) Decompose(ctx *EvalContext, params map[string]interface
 		}
 	}
 
+	// The plan carries only the key's fingerprint, so the signature can't be
+	// checked later.
+	if ctx.Downloader == nil && NamesSignature(params) {
+		return nil, fmt.Errorf("can't check the signature of %s: the plan is made without downloading", dest)
+	}
+
 	// Build download_file step
 	downloadParams := map[string]interface{}{
 		"url":  downloadURL,
@@ -292,6 +308,17 @@ func (a *DownloadAction) Decompose(ctx *EvalContext, params map[string]interface
 	if checksum != "" {
 		downloadParams["checksum"] = checksum
 		downloadParams["checksum_algo"] = checksumAlgo
+	}
+
+	// The signature was checked above, so say with which key. Nothing reads it
+	// at install time, where the checksum decides.
+	if NamesSignature(params) {
+		named, _ := GetString(params, SignatureFingerprintParam)
+		fingerprint, err := ParseFingerprint(named)
+		if err != nil {
+			return nil, err
+		}
+		downloadParams[SignatureFingerprintParam] = fingerprint
 	}
 
 	step := Step{
@@ -675,54 +702,23 @@ func (a *DownloadAction) verifyChecksumFromURL(ctx context.Context, execCtx *Exe
 
 // verifySignature verifies the downloaded file using PGP signature verification.
 func (a *DownloadAction) verifySignature(ctx context.Context, execCtx *ExecutionContext, params map[string]interface{}, filePath string, vars map[string]string) error {
-	// Check if signature verification is requested
-	signatureURLPattern, hasSigURL := GetString(params, "signature_url")
-	if !hasSigURL {
+	if !NamesSignature(params) {
 		return nil
 	}
-
-	// Get required signature parameters
-	keyURLPattern, hasKeyURL := GetString(params, "signature_key_url")
-	fingerprint, hasFingerprint := GetString(params, "signature_key_fingerprint")
-
-	if !hasKeyURL || !hasFingerprint {
-		return fmt.Errorf("signature verification requires signature_key_url and signature_key_fingerprint")
-	}
-
-	// Normalize fingerprint
-	fingerprint, err := ParseFingerprint(fingerprint)
-	if err != nil {
-		return err
-	}
-
-	// Expand variables in URLs
-	signatureURL := ExpandVars(signatureURLPattern, vars)
-	keyURL := ExpandVars(keyURLPattern, vars)
 
 	reporter := execCtx.GetReporter()
 	reporter.Log("Verifying PGP signature...")
 
-	// Fetch signature
-	signatureData, err := FetchSignature(ctx, signatureURL)
-	if err != nil {
-		return fmt.Errorf("failed to fetch signature: %w", err)
-	}
-
-	// Get key from cache or fetch
 	keyCacheDir := execCtx.KeyCacheDir
 	if keyCacheDir == "" {
 		// Fall back to a subdirectory in the work dir for testing
 		keyCacheDir = filepath.Join(execCtx.WorkDir, ".keys")
 	}
-
-	keyCache := NewPGPKeyCache(keyCacheDir)
-	key, err := keyCache.Get(ctx, fingerprint, keyURL)
+	sig, err := fetchDetachedSignature(ctx, params, vars, keyCacheDir)
 	if err != nil {
-		return fmt.Errorf("failed to get signing key: %w", err)
+		return err
 	}
-
-	// Verify signature
-	if err := VerifyPGPSignature(ctx, filePath, signatureData, key); err != nil {
+	if err := sig.verify(ctx, filePath); err != nil {
 		return err
 	}
 

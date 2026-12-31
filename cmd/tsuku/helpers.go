@@ -16,6 +16,7 @@ import (
 	"github.com/tsukumogami/tsuku/internal/errmsg"
 	"github.com/tsukumogami/tsuku/internal/executor"
 	"github.com/tsukumogami/tsuku/internal/httputil"
+	"github.com/tsukumogami/tsuku/internal/platform"
 	"github.com/tsukumogami/tsuku/internal/recipe"
 	"github.com/tsukumogami/tsuku/internal/registry"
 	"github.com/tsukumogami/tsuku/internal/validate"
@@ -175,6 +176,17 @@ func recipeSourceFromProvider(source recipe.RecipeSource) string {
 	}
 }
 
+// targetLibc uses the requested Linux family's libc, or the host's if omitted.
+func targetLibc(goos, linuxFamily string) string {
+	if goos != "linux" {
+		return ""
+	}
+	if linuxFamily != "" {
+		return platform.LibcForFamily(linuxFamily)
+	}
+	return platform.DetectLibc()
+}
+
 // generateInstallPlan generates an installation plan for a tool.
 // It handles both tool-from-registry and recipe-from-file cases.
 //
@@ -213,7 +225,8 @@ func generateInstallPlan(
 	if err != nil {
 		return nil, err
 	}
-	if err := refuseRetiredDependency(r, recipe.LoaderOptions{}, runtime.GOOS, runtime.GOARCH, linuxFamily); err != nil {
+	libc := targetLibc(runtime.GOOS, linuxFamily)
+	if err := refuseRetiredDependency(r, recipe.LoaderOptions{}, runtime.GOOS, runtime.GOARCH, libc); err != nil {
 		return nil, err
 	}
 
@@ -241,7 +254,7 @@ func generateInstallPlan(
 	downloadCache.SetSkipSecurityChecks(installSkipSecurity)
 
 	// Generate plan with RecipeLoader to enable dependency embedding
-	return exec.GeneratePlan(ctx, executor.PlanConfig{
+	plan, err := exec.GeneratePlan(ctx, executor.PlanConfig{
 		OS:                 runtime.GOOS,
 		Arch:               runtime.GOARCH,
 		MacOSVersion:       executor.HostMacOSVersion(runtime.GOOS, runtime.GOARCH),
@@ -256,4 +269,5 @@ func generateInstallPlan(
 			return installEvalDeps(deps, autoAccept)
 		},
 	})
+	return plan, explainDependencyFailure(err)
 }

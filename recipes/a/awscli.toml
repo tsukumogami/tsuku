@@ -12,13 +12,19 @@ aliases = ["aws"]
 [version]
 github_repo = "aws/aws-cli"
 
+# Amazon prints the signing key and its fingerprint on
+# https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html
+# but gives no download address for the key, so it comes from a public key
+# server; the fingerprint decides which key is accepted. The key expires on
+# 2027-07-01; releases it signed stay valid, and that page names the next key.
+
 # Linux amd64: bundled Python installer zip with PGP signature verification
 [[steps]]
 action = "download"
 url = "https://awscli.amazonaws.com/awscli-exe-linux-x86_64-{version}.zip"
 signature_url = "https://awscli.amazonaws.com/awscli-exe-linux-x86_64-{version}.zip.sig"
-signature_key_url = "https://awscli.amazonaws.com/awscli.pub"
-signature_key_fingerprint = "FB5DB77FD5C118B80511ADA8A6179B9A2BDEC510"
+signature_key_url = "https://keyserver.ubuntu.com/pks/lookup?op=get&options=mr&search=0xFB5DB77FD5C118B80511ADA8A6310ACC4672475C"
+signature_key_fingerprint = "FB5DB77FD5C118B80511ADA8A6310ACC4672475C"
 when = { os = ["linux"], arch = "amd64", libc = ["glibc"] }
 
 [[steps]]
@@ -32,8 +38,8 @@ when = { os = ["linux"], arch = "amd64", libc = ["glibc"] }
 action = "download"
 url = "https://awscli.amazonaws.com/awscli-exe-linux-aarch64-{version}.zip"
 signature_url = "https://awscli.amazonaws.com/awscli-exe-linux-aarch64-{version}.zip.sig"
-signature_key_url = "https://awscli.amazonaws.com/awscli.pub"
-signature_key_fingerprint = "FB5DB77FD5C118B80511ADA8A6179B9A2BDEC510"
+signature_key_url = "https://keyserver.ubuntu.com/pks/lookup?op=get&options=mr&search=0xFB5DB77FD5C118B80511ADA8A6310ACC4672475C"
+signature_key_fingerprint = "FB5DB77FD5C118B80511ADA8A6310ACC4672475C"
 when = { os = ["linux"], arch = "arm64", libc = ["glibc"] }
 
 [[steps]]

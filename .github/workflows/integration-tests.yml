@@ -26,12 +26,23 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+env:
+  # The repository a pull request comes from, so that one from a fork is tested with the
+  # recipes in its own branch. Empty when that fork was deleted; the jobs then stop.
+  RECIPES_REPO: ${{ github.event_name != 'pull_request' && github.repository || github.event.pull_request.head.repo.full_name }}
+
 jobs:
   checksum-pinning:
     name: "Checksum Pinning Tests"
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
+      - name: Check that the pull request's fork still exists
+        if: env.RECIPES_REPO == ''
+        run: |
+          echo "::error::The fork behind this pull request was deleted, so its recipes can't be read."
+          exit 1
+
       - name: Checkout code
         uses: actions/checkout@v6
 
@@ -44,7 +55,7 @@ jobs:
       - name: Run checksum pinning tests across families
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TSUKU_REGISTRY_URL: https://raw.githubusercontent.com/${{ github.repository }}/${{ github.head_ref || github.ref_name }}
+          TSUKU_REGISTRY_URL: https://raw.githubusercontent.com/${{ env.RECIPES_REPO }}/${{ github.head_ref || github.ref_name }}
         run: |
           FAMILIES=(debian rhel arch alpine suse)
           FAILED=()
@@ -66,6 +77,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
+      - name: Check that the pull request's fork still exists
+        if: env.RECIPES_REPO == ''
+        run: |
+          echo "::error::The fork behind this pull request was deleted, so its recipes can't be read."
+          exit 1
+
       - name: Checkout code
         uses: actions/checkout@v6
 
@@ -82,7 +99,7 @@ jobs:
       - name: Run homebrew recipe tests across families
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TSUKU_REGISTRY_URL: https://raw.githubusercontent.com/${{ github.repository }}/${{ github.head_ref || github.ref_name }}
+          TSUKU_REGISTRY_URL: https://raw.githubusercontent.com/${{ env.RECIPES_REPO }}/${{ github.head_ref || github.ref_name }}
           # Seconds. The slowest passing family took 226 for load, builds and test
           # together (suse, run 39725444958), so one build can have taken nearly
           # that. The slowest plan took 3, the slowest load 8 (docker), and the
@@ -106,6 +123,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
+      - name: Check that the pull request's fork still exists
+        if: env.RECIPES_REPO == ''
+        run: |
+          echo "::error::The fork behind this pull request was deleted, so its recipes can't be read."
+          exit 1
+
       - name: Checkout code
         uses: actions/checkout@v6
 
@@ -118,7 +141,7 @@ jobs:
       - name: Run library integrity tests
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TSUKU_REGISTRY_URL: https://raw.githubusercontent.com/${{ github.repository }}/${{ github.head_ref || github.ref_name }}
+          TSUKU_REGISTRY_URL: https://raw.githubusercontent.com/${{ env.RECIPES_REPO }}/${{ github.head_ref || github.ref_name }}
         run: |
           LIBRARIES=(zlib libyaml)
           FAILED=()
@@ -140,6 +163,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
+      - name: Check that the pull request's fork still exists
+        if: env.RECIPES_REPO == ''
+        run: |
+          echo "::error::The fork behind this pull request was deleted, so its recipes can't be read."
+          exit 1
+
       - name: Checkout code
         uses: actions/checkout@v6
 
@@ -166,7 +195,7 @@ jobs:
       - name: Run dlopen tests
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TSUKU_REGISTRY_URL: https://raw.githubusercontent.com/${{ github.repository }}/${{ github.head_ref || github.ref_name }}
+          TSUKU_REGISTRY_URL: https://raw.githubusercontent.com/${{ env.RECIPES_REPO }}/${{ github.head_ref || github.ref_name }}
         run: |
           # openssl included again: its verification failed because only $TSUKU_HOME/libs
           # reached the loader path, where no .so lives, so the system libcrypto won (#1090).
@@ -196,6 +225,12 @@ jobs:
     env:
       GOTOOLCHAIN: auto
     steps:
+      - name: Check that the pull request's fork still exists
+        if: env.RECIPES_REPO == ''
+        run: |
+          echo "::error::The fork behind this pull request was deleted, so its recipes can't be read."
+          exit 1
+
       - name: Checkout code
         uses: actions/checkout@v6
 
@@ -225,7 +260,7 @@ jobs:
         shell: bash -e {0}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TSUKU_REGISTRY_URL: https://raw.githubusercontent.com/${{ github.repository }}/${{ github.head_ref || github.ref_name }}
+          TSUKU_REGISTRY_URL: https://raw.githubusercontent.com/${{ env.RECIPES_REPO }}/${{ github.head_ref || github.ref_name }}
         run: |
           source $HOME/.cargo/env
           LIBRARIES=(zlib libyaml gcc-libs)
@@ -257,6 +292,12 @@ jobs:
     runs-on: macos-latest
     timeout-minutes: 60
     steps:
+      - name: Check that the pull request's fork still exists
+        if: env.RECIPES_REPO == ''
+        run: |
+          echo "::error::The fork behind this pull request was deleted, so its recipes can't be read."
+          exit 1
+
       - name: Checkout code
         uses: actions/checkout@v6
 
@@ -283,7 +324,7 @@ jobs:
       - name: Run dlopen tests
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TSUKU_REGISTRY_URL: https://raw.githubusercontent.com/${{ github.repository }}/${{ github.head_ref || github.ref_name }}
+          TSUKU_REGISTRY_URL: https://raw.githubusercontent.com/${{ env.RECIPES_REPO }}/${{ github.head_ref || github.ref_name }}
         run: |
           # openssl included again: its verification failed because only $TSUKU_HOME/libs
           # reached the loader path, where no .so lives, so the system libcrypto won (#1090).
@@ -307,6 +348,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
+      - name: Check that the pull request's fork still exists
+        if: env.RECIPES_REPO == ''
+        run: |
+          echo "::error::The fork behind this pull request was deleted, so its recipes can't be read."
+          exit 1
+
       - name: Checkout code
         uses: actions/checkout@v6
 
@@ -321,6 +368,6 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # Points the registry at this PR's head, so the run installs the nvm recipe as
           # changed here rather than the one already on main.
-          TSUKU_REGISTRY_URL: https://raw.githubusercontent.com/${{ github.repository }}/${{ github.head_ref || github.ref_name }}
+          TSUKU_REGISTRY_URL: https://raw.githubusercontent.com/${{ env.RECIPES_REPO }}/${{ github.head_ref || github.ref_name }}
         run: |
           ./test/scripts/test-nvm-data-root.sh

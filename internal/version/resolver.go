@@ -272,6 +272,12 @@ func (r *Resolver) resolveFromTags(ctx context.Context, owner, repoName string) 
 	var latestTag string
 	var latestVersion string
 
+	// The highest preview tag, used only when the tags read hold no other
+	// version. A preview can be tagged ahead of its release without having a
+	// download.
+	var previewTag string
+	var previewVersion string
+
 	for _, tag := range allTags {
 		if tag.Name == nil {
 			continue
@@ -293,10 +299,22 @@ func (r *Resolver) resolveFromTags(ctx context.Context, owner, repoName string) 
 			continue
 		}
 
+		if strings.Contains(strings.ToLower(tagName), "preview") {
+			if previewVersion == "" || CompareVersions(normalized, previewVersion) > 0 {
+				previewVersion = normalized
+				previewTag = tagName
+			}
+			continue
+		}
+
 		if latestVersion == "" || CompareVersions(normalized, latestVersion) > 0 {
 			latestVersion = normalized
 			latestTag = tagName
 		}
+	}
+
+	if latestTag == "" {
+		latestTag, latestVersion = previewTag, previewVersion
 	}
 
 	if latestTag == "" {

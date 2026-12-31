@@ -49,8 +49,9 @@ var checkDepsCmd = &cobra.Command{
 	Long: `Check all dependencies (direct and transitive) for a recipe.
 
 Shows each dependency's type (provisionable or system-required) and status
-(installed, missing, or version mismatch). Exits with code 1 if any system
-dependency is missing or has a version mismatch.`,
+(installed, missing, or version mismatch). Exits with code 8 if any system
+dependency is missing or has a version mismatch, or if a dependency's recipe
+could not be fetched or read.`,
 	Args: cobra.ExactArgs(1),
 	Run:  runCheckDeps,
 }
@@ -66,6 +67,7 @@ func runCheckDeps(cmd *cobra.Command, args []string) {
 
 	// Load recipe
 	r, err := loader.Get(toolName, recipe.LoaderOptions{})
+	stopAtRecipeFailure(toolName, err)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Recipe '%s' not found in registry.\n", toolName)
 		exitWithCode(ExitRecipeNotFound)
@@ -77,7 +79,7 @@ func runCheckDeps(cmd *cobra.Command, args []string) {
 	// Resolve transitive dependencies
 	resolvedDeps, err := actions.ResolveTransitive(globalCtx, loader, directDeps, toolName, false)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "Failed to resolve dependencies: %v\n", err)
+		fmt.Fprintf(os.Stderr, "Failed to resolve dependencies: %v\n", explainDependencyFailure(err))
 		exitWithCode(ExitDependencyFailed)
 	}
 

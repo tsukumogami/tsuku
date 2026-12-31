@@ -110,6 +110,15 @@ describes the old steps. Add `--fresh` to regenerate the plan from the current
 recipe: `tsuku install <tool> --fresh --reinstall`. Repairing modified files is
 the case where you want the stored plan, since it is what produced the originals.
 
+If the recipe of one of the tool's dependencies can't be fetched or read, `--reinstall`
+and `--fresh` can exit 8. The installed version stays as it is, so try
+again later. Plain `tsuku install <tool>` usually makes no new plan when the version is
+already installed, so it doesn't download the tool for one and still says that it's
+installed. It does stop when the recipe that can't be loaded belongs to a runtime
+dependency, or to a library or hidden tool that the recipe's metadata declares as a
+dependency. A hidden tool, and a recipe that now installs from another source, still
+need a plan.
+
 **When a new version fails its check**: after an install or update, tsuku runs the
 recipe's verification command. If that fails and another version was active before,
 tsuku makes that one active again and removes the new one: `gh 2.0.0 failed its
@@ -147,8 +156,10 @@ exclude this machine. `tsuku install`, `tsuku update` and `tsuku run` print it b
 they download the tool and then go on, so the tool may still install and work. Install
 and update also print it when the tool turns out to be up to date, and with `--quiet`.
 The warning doesn't change the exit code. With `--dry-run`, install and update refuse
-the tool and list its limits instead. Background updates, `--plan` and `--sandbox`
-don't print the warning.
+the tool and list its limits instead. `tsuku eval` also refuses an excluded
+target and exits 1 without a plan. On Linux it uses the libc of the family
+you name with `--linux-family`, or this machine's libc if you omit the flag.
+Background updates, `--plan` and `--sandbox` don't print the warning.
 
 **A retired recipe**: `recipe '<tool>' can't be installed anymore: <reason>` means that
 the recipe is kept only to say why the tool is gone and what to use instead, if there is
@@ -217,16 +228,24 @@ it's `true` only when every dependency, provisionable or system, already reports
 `"status": "installed"`. Script against `all_satisfied`, or against each
 dependency's own `status`, rather than against the exit code alone.
 
+It exits 8 without printing any JSON when a dependency's recipe couldn't be
+fetched or read. The cause is on stderr.
+
+`tsuku info` still exits 0 then, but warns on stderr that its dependency list may
+be incomplete. With `--deps-only --system` it exits 8 and prints no list.
+
 ### Stored plans
 
 `tsuku plan show` and `tsuku plan export` read the plan recorded at install time,
 not a fresh one. If that record was written by an older tsuku, it may be missing
 the tool's dependencies, its verification block, and its recipe type -- so an
 exported copy would install less than the original did. Both commands warn on
-stderr when they hit one. Reinstalling refreshes the record:
+stderr when they hit one. Reinstalling with a new plan refreshes the record. It
+takes both flags: `--fresh` alone stops at "already installed" and stores
+nothing, and `--reinstall` alone can use the old plan again:
 
 ```bash
-tsuku install <tool> --fresh
+tsuku install <tool> --fresh --reinstall
 ```
 
 `tsuku install --plan` warns too, which is what covers a file exported before
@@ -442,8 +461,8 @@ When a command fails, the exit code tells you what went wrong:
 | 2 | Invalid arguments or usage |
 | 3 | Recipe not found |
 | 4 | Version not found |
-| 5 | Network error |
-| 6 | Installation failed (or all tools failed in batch install) |
+| 5 | Network error, also while fetching the recipe |
+| 6 | Installation failed (or all tools failed in batch install), or the recipe couldn't be loaded for a reason other than a network error, such as a damaged recipe file or HTTP 429 |
 | 7 | Verification failed |
 | 8 | Dependency resolution failed |
 | 10 | The project declares more than one recipe providing the command (`tsuku run`), or a name that can't be narrowed to one recipe |
@@ -455,6 +474,13 @@ When a command fails, the exit code tells you what went wrong:
 | 16 | A project-named recipe source needs your approval; its tools were skipped and nothing was written |
 | 17 | `tsuku update <tool>` left the tool as it is: its recipe installs from another source now, or the source can't be told. From `tsuku run`: the installed version doesn't fit the project either, or lacks the command, so nothing was run |
 | 130 | Cancelled (Ctrl+C) |
+
+For a tool you name, `install`, `info`, `versions`, `eval`, `check-deps`,
+`verify-deps` and `verify` return 3 only when there's no such recipe. If the
+recipe couldn't be loaded, they name the tool and the cause and return 5 or 6.
+After 5, try again. `install --from` also returns 3 when the source doesn't
+have the package. `install --dry-run` and `install --sandbox` return 6 in
+all these cases, also when there's no such recipe.
 
 Codes 10 through 14 come from `tsuku run` and so from the command-not-found
 hook and from shims — see the section above for what each one means in

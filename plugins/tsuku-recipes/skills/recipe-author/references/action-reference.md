@@ -144,12 +144,21 @@ Downloads a file from any URL. Supports placeholder expansion.
 | `url` | string | Yes | URL with `{version}`, `{os}`, `{arch}` placeholders |
 | `dest` | string | No | Destination filename |
 | `checksum_url` | string | No | URL to checksum file |
-| `signature_url` | string | No | URL to signature file |
+| `signature_url` | string | No | URL to the detached PGP signature; needs the two fields below |
+| `signature_key_url` | string | No | URL to the armored public key; the file may hold several keys |
+| `signature_key_fingerprint` | string | No | 40-character fingerprint of the signing key, taken from the publisher's own page |
 | `checksum_algo` | string | No | Hash algorithm (default: sha256) |
 | `os_mapping` | map | No | Remap OS names |
 | `arch_mapping` | map | No | Remap arch names |
 
 Platform: All. Decomposes to: download_file.
+
+tsuku checks the signature a recipe names while it makes the plan. When the signature or the
+key can't be fetched, the fingerprint differs, or the signature doesn't match the file, making
+the plan fails; a file from `fallback_urls` is checked the same way. Try it with
+`tsuku eval --recipe <file>`. `tsuku install --plan <file>` installs from the plan it's given
+and doesn't check signatures again. The plan's download step carries the key's fingerprint.
+Only `download` reads these fields.
 
 ### download_archive
 

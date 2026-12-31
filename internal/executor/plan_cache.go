@@ -317,7 +317,7 @@ This could indicate:
 - A supply chain attack (malicious modification)
 
 To proceed with the new asset, regenerate the plan:
-    tsuku install %s@%s --fresh
+    tsuku install %s@%s --fresh --reinstall
 
 To investigate, compare with upstream release notes or checksums.`,
 		e.URL, e.ExpectedChecksum, e.ActualChecksum, e.Tool, e.Version)

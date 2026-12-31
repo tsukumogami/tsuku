@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -1534,6 +1536,80 @@ esac
 	// recordFailure should NOT have been called -- failure count stays at 0
 	if queue.Entries[0].FailureCount != 0 {
 		t.Errorf("expected failure_count 0 (no backoff for blocked), got %d", queue.Entries[0].FailureCount)
+	}
+}
+
+// A dependency whose recipe couldn't be loaded isn't missing. The entry fails
+// and is tried again, instead of waiting for a recipe that's already there.
+// Only a dependency that really has no recipe can block it.
+func TestRun_generateDependencyLookupFails(t *testing.T) {
+	origWait := waitForRetry
+	defer func() { waitForRetry = origWait }()
+	waitForRetry = func(time.Duration) {}
+
+	tests := []struct {
+		name, output string
+		exit         int
+		category     string
+		blockedBy    []string
+		runs         int
+	}{
+		{"failed request", `recipe "bdw-gc" could not be fetched: HTTP 503`, 5, "network_error", nil, MaxRetries + 1},
+		{"failed request and a missing recipe", `recipe "bdw-gc" could not be fetched: HTTP 503; recipe gmp not found in registry`,
+			5, "network_error", nil, MaxRetries + 1},
+		{"unreadable recipe", `recipe "bdw-gc" could not be read: failed to parse recipe`, 6, "install_failed", nil, 1},
+		{"unreadable and a missing recipe", `recipe "bdw-gc" could not be read: failed to parse recipe; recipe gmp not found in registry`,
+			6, "missing_dep", []string{"gmp"}, 1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tmpDir := t.TempDir()
+			fakeBin, runs := filepath.Join(tmpDir, "tsuku"), filepath.Join(tmpDir, "runs")
+			script := fmt.Sprintf("#!/bin/sh\necho run >> '%s'\necho 'Error: could not check the dependencies of guile: %s' >&2\nexit %d\n",
+				runs, tt.output, tt.exit)
+			if err := os.WriteFile(fakeBin, []byte(script), 0755); err != nil {
+				t.Fatal(err)
+			}
+			queue := &UnifiedQueue{
+				SchemaVersion: 1,
+				Entries: []QueueEntry{
+					{Name: "guile", Source: "homebrew:guile", Priority: 1, Status: StatusPending, Confidence: ConfidenceAuto},
+				},
+			}
+
+			result, err := NewOrchestrator(Config{
+				BatchSize:   10,
+				MaxTier:     3,
+				QueuePath:   filepath.Join(tmpDir, "queue.json"),
+				OutputDir:   filepath.Join(tmpDir, "recipes"),
+				FailuresDir: filepath.Join(tmpDir, "failures"),
+				TsukuBin:    fakeBin,
+			}, queue).Run()
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			if len(result.Failures) != 1 {
+				t.Fatalf("failures = %+v, want 1", result.Failures)
+			}
+			if f := result.Failures[0]; f.Category != tt.category || !slices.Equal(f.BlockedBy, tt.blockedBy) {
+				t.Errorf("category = %q, blocked by %v, want %q and %v", f.Category, f.BlockedBy, tt.category, tt.blockedBy)
+			}
+			status, failures := StatusFailed, 1
+			if len(tt.blockedBy) > 0 {
+				status, failures = StatusBlocked, 0
+			}
+			if entry := queue.Entries[0]; entry.Status != status || entry.FailureCount != failures {
+				t.Errorf("entry = %+v, want status %s and %d failures", entry, status, failures)
+			}
+			data, err := os.ReadFile(runs)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := strings.Count(string(data), "run"); got != tt.runs {
+				t.Errorf("ran tsuku %d times, want %d", got, tt.runs)
+			}
+		})
 	}
 }
 

@@ -13,8 +13,10 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path"
 	"regexp"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -41,9 +43,10 @@ const (
 	ToolExtractRecipe    = "extract_recipe"
 )
 
-// RegistryChecker checks if a recipe exists in the registry.
+// RegistryChecker checks if a recipe exists in the registry. An error means
+// that the lookup failed and the answer isn't known; it names the recipe.
 type RegistryChecker interface {
-	HasRecipe(name string) bool
+	HasRecipe(name string) (bool, error)
 }
 
 // DependencyNode represents a formula and its dependencies in the tree.
@@ -191,23 +194,33 @@ func WithRegistryChecker(r RegistryChecker) HomebrewBuilderOption {
 // the validated list. If the registry checker is nil, dependencies pass through
 // unchanged (backward compatibility). When dependencies are missing, returns a
 // DeterministicFailedError with FailureCategoryMissingDep listing all missing
-// names in a format compatible with extractBlockedByFromOutput().
+// names in a format compatible with extractBlockedByFromOutput(). When a lookup
+// fails, returns a DependencyLookupError instead.
 func (b *HomebrewBuilder) validateDependencies(formula string, deps []string) ([]string, error) {
 	if b.registry == nil {
 		return deps, nil
 	}
 
 	var missing []string
+	var failed []error
 	for _, dep := range deps {
-		if !b.registry.HasRecipe(dep) {
+		found, err := b.registry.HasRecipe(dep)
+		switch {
+		case err != nil:
+			failed = append(failed, err)
+		case !found:
 			missing = append(missing, dep)
 		}
+	}
+
+	if len(failed) > 0 {
+		return nil, &DependencyLookupError{Formula: formula, Failed: failed, Missing: missing}
 	}
 
 	if len(missing) > 0 {
 		var parts []string
 		for _, name := range missing {
-			parts = append(parts, fmt.Sprintf("recipe %s not found in registry", name))
+			parts = append(parts, missingRecipeMessage(name))
 		}
 		return nil, &DeterministicFailedError{
 			Formula:  formula,
@@ -467,7 +480,7 @@ func (b *HomebrewBuilder) NewSession(ctx context.Context, req BuildRequest, opts
 
 // Generate produces an initial recipe from the build request.
 // It first tries deterministic generation from bottle inspection,
-// falling back to LLM if that fails.
+// falling back to LLM if that fails. A failed dependency lookup ends it at once.
 func (s *HomebrewSession) Generate(ctx context.Context) (*BuildResult, error) {
 	// Try deterministic generation first
 	if s.progress != nil {
@@ -481,6 +494,14 @@ func (s *HomebrewSession) Generate(ctx context.Context) (*BuildResult, error) {
 			s.progress.OnStageDone("deterministic")
 		}
 		return result, nil
+	}
+
+	var lookupErr *DependencyLookupError
+	if errors.As(err, &lookupErr) {
+		if s.progress != nil {
+			s.progress.OnStageFailed()
+		}
+		return nil, err
 	}
 
 	// Deterministic failed
@@ -634,22 +655,30 @@ func (s *HomebrewSession) generateBottle(ctx context.Context) (*BuildResult, err
 	// Store for potential repairs
 	s.lastRecipeData = recipeData
 
-	// Generate recipe from extracted data
-	r, err := s.builder.generateRecipe(s.req.Package, s.genCtx.formulaInfo, recipeData)
+	return s.resultFromRecipeData(recipeData)
+}
+
+// resultFromRecipeData builds the recipe from the language model's answer.
+func (s *HomebrewSession) resultFromRecipeData(recipeData *homebrewRecipeData) (*BuildResult, error) {
+	r, err := s.builder.generateRecipe(s.req.Package, s.genCtx.formulaInfo, recipeData, s.genCtx.contents)
 	if err != nil {
 		return nil, fmt.Errorf("failed to generate recipe: %w", err)
 	}
 
 	s.lastRecipe = r
 
+	warnings := []string{fmt.Sprintf("LLM usage: %s", s.totalUsage.String())}
+	if s.genCtx.contents == nil {
+		warnings = append(warnings, "The bottle couldn't be read. If it holds shared libraries that its programs need, "+
+			`add install_mode = "directory" to the recipe's install_binaries step`)
+	}
+
 	return &BuildResult{
 		Recipe:   r,
 		Source:   fmt.Sprintf("homebrew:%s", s.formula),
 		Provider: s.provider.Name(),
 		Cost:     s.totalUsage.Cost(),
-		Warnings: []string{
-			fmt.Sprintf("LLM usage: %s", s.totalUsage.String()),
-		},
+		Warnings: warnings,
 	}, nil
 }
 
@@ -707,23 +736,7 @@ func (s *HomebrewSession) repairBottle(ctx context.Context) (*BuildResult, error
 	// Store new data
 	s.lastRecipeData = recipeData
 
-	// Generate recipe from new data
-	r, err := s.builder.generateRecipe(s.req.Package, s.genCtx.formulaInfo, recipeData)
-	if err != nil {
-		return nil, fmt.Errorf("failed to generate recipe: %w", err)
-	}
-
-	s.lastRecipe = r
-
-	return &BuildResult{
-		Recipe:   r,
-		Source:   fmt.Sprintf("homebrew:%s", s.formula),
-		Provider: s.provider.Name(),
-		Cost:     s.totalUsage.Cost(),
-		Warnings: []string{
-			fmt.Sprintf("LLM usage: %s", s.totalUsage.String()),
-		},
-	}, nil
+	return s.resultFromRecipeData(recipeData)
 }
 
 // Close releases resources associated with the session.
@@ -777,7 +790,11 @@ func (b *HomebrewBuilder) discoverDependencyTreeRecursive(
 	// Check if recipe exists in registry
 	hasRecipe := false
 	if b.registry != nil {
-		hasRecipe = b.registry.HasRecipe(formula)
+		hasRecipe, err = b.registry.HasRecipe(formula)
+		if err != nil {
+			b.reportFailed()
+			return nil, err
+		}
 	}
 
 	node := &DependencyNode{
@@ -1084,6 +1101,10 @@ type homebrewGenContext struct {
 	formulaInfo *homebrewFormulaInfo
 	httpClient  *http.Client
 	apiURL      string
+
+	// contents is what generateDeterministicRecipe read from the current
+	// platform's bottle, or nil if the bottle couldn't be read.
+	contents *bottleContents
 }
 
 // homebrewRecipeData holds the extracted recipe information from LLM.
@@ -1237,6 +1258,9 @@ func (b *HomebrewBuilder) executeToolCall(ctx context.Context, genCtx *homebrewG
 			// Security: disallow path traversal
 			if strings.Contains(exe, "..") || strings.HasPrefix(exe, "/") {
 				return "", nil, fmt.Errorf("extract_recipe: invalid executable path '%s'", exe)
+			}
+			if err := genCtx.contents.checkBinaryExists(exe); err != nil {
+				return "", nil, fmt.Errorf("extract_recipe: %w", err)
 			}
 		}
 		// Validate verify command
@@ -1721,23 +1745,56 @@ func matchesVersionedSo(name string) bool {
 	return versionedSoPattern.MatchString(name)
 }
 
-// isLibraryFile returns true if name has a library file extension: .a, .dylib,
-// .pc, .so, or a versioned .so (e.g., .so.1.2.3).
+// isSharedLibrary returns true if name is a library that programs load when they
+// run: .dylib, .so, or a versioned .so (e.g., .so.1.2.3).
+func isSharedLibrary(name string) bool {
+	return strings.HasSuffix(name, ".dylib") || strings.HasSuffix(name, ".so") || matchesVersionedSo(name)
+}
+
+// isLibraryFile returns true if name is a shared library or has another library
+// file extension: .a or .pc.
 func isLibraryFile(name string) bool {
-	switch {
-	case strings.HasSuffix(name, ".a"):
-		return true
-	case strings.HasSuffix(name, ".dylib"):
-		return true
-	case strings.HasSuffix(name, ".pc"):
-		return true
-	case strings.HasSuffix(name, ".so"):
-		return true
-	case matchesVersionedSo(name):
-		return true
-	default:
-		return false
+	return isSharedLibrary(name) || strings.HasSuffix(name, ".a") || strings.HasSuffix(name, ".pc")
+}
+
+// bottleBinaryPath returns the path of a tool's binary in the bottle. A bare name
+// means a file in bin/.
+func bottleBinaryPath(binary string) string {
+	binary = path.Clean(binary)
+	if !strings.Contains(binary, "/") {
+		return "bin/" + binary
 	}
+	return binary
+}
+
+// checkBinaryExists returns an error if binary belongs in bin/ and the bottle
+// has no such file. It checks only bottles with shared libraries: they are
+// installed as a whole, and a missing binary would only leave a command that
+// doesn't start, while it stops the installation of any other bottle. Paths
+// outside bin/ pass, since the scan doesn't list them.
+func (c *bottleContents) checkBinaryExists(binary string) error {
+	const maxListed = 30
+
+	dir, name := path.Split(bottleBinaryPath(binary))
+	if !c.hasSharedLibraries() || dir != "bin/" || slices.Contains(c.Binaries, name) {
+		return nil
+	}
+	if len(c.Binaries) == 0 {
+		return fmt.Errorf("the bottle has no bin/%s; it has no programs in bin/", name)
+	}
+	listed := strings.Join(c.Binaries[:min(len(c.Binaries), maxListed)], ", ")
+	if more := len(c.Binaries) - maxListed; more > 0 {
+		listed += fmt.Sprintf(" and %d more", more)
+	}
+	return fmt.Errorf("the bottle has no bin/%s; its bin/ holds: %s", name, listed)
+}
+
+// hasSharedLibraries returns true if the bottle holds a shared library in lib/,
+// at any depth. It's false for a nil receiver, a bottle that wasn't read.
+func (c *bottleContents) hasSharedLibraries() bool {
+	return c != nil && slices.ContainsFunc(c.LibFiles, func(file string) bool {
+		return isSharedLibrary(path.Base(file))
+	})
 }
 
 // extractBottleContents extracts a bottle tarball and returns all files found
@@ -2032,8 +2089,34 @@ func (b *HomebrewBuilder) buildBottleToolDefs() []llm.ToolDef {
 	}
 }
 
-// generateRecipe creates a recipe.Recipe from the extracted data.
-func (b *HomebrewBuilder) generateRecipe(packageName string, info *homebrewFormulaInfo, data *homebrewRecipeData) (*recipe.Recipe, error) {
+// installToolStep returns the step that installs a tool's binaries, given as
+// paths in the bottle.
+//
+// Programs look for the shared libraries of their own bottle in its lib/, so if
+// there are any, the whole bottle is installed instead of the binaries alone.
+//
+// contents is the current platform's bottle; the other platform's isn't read.
+// The step applies to both: libraries found here make the recipe install the
+// whole bottle there too, whether or not that one has any. If a binary is missing
+// from that bottle, the installation there succeeds and leaves a command that
+// doesn't start. And a bottle whose shared libraries exist only on the platform
+// that wasn't read gets a recipe that leaves them behind.
+func installToolStep(binaries []string, contents *bottleContents) recipe.Step {
+	params := map[string]interface{}{"binaries": binaries}
+	if contents.hasSharedLibraries() {
+		params["install_mode"] = "directory"
+		// This mode takes the paths as they are, while the default one puts
+		// every binary into bin/.
+		for i, binary := range binaries {
+			binaries[i] = bottleBinaryPath(binary)
+		}
+	}
+	return recipe.Step{Action: "install_binaries", Params: params}
+}
+
+// generateRecipe creates a recipe.Recipe from the extracted data. contents is
+// the current platform's bottle, or nil if it couldn't be read.
+func (b *HomebrewBuilder) generateRecipe(packageName string, info *homebrewFormulaInfo, data *homebrewRecipeData, contents *bottleContents) (*recipe.Recipe, error) {
 	if len(data.Executables) == 0 {
 		return nil, fmt.Errorf("no executables specified")
 	}
@@ -2062,12 +2145,7 @@ func (b *HomebrewBuilder) generateRecipe(packageName string, info *homebrewFormu
 				"formula": info.Name,
 			},
 		},
-		{
-			Action: "install_binaries",
-			Params: map[string]interface{}{
-				"binaries": binaries,
-			},
-		},
+		installToolStep(binaries, contents),
 	}
 
 	// Add runtime dependencies if present, validating against registry
@@ -2252,12 +2330,7 @@ func (b *HomebrewBuilder) generateToolRecipe(packageName string, genCtx *homebre
 				"formula": info.Name,
 			},
 		},
-		{
-			Action: "install_binaries",
-			Params: map[string]interface{}{
-				"binaries": binPaths,
-			},
-		},
+		installToolStep(binPaths, genCtx.contents),
 	}
 
 	if len(info.Dependencies) > 0 {
@@ -2296,6 +2369,7 @@ func (b *HomebrewBuilder) generateDeterministicRecipe(ctx context.Context, packa
 	if err != nil {
 		return nil, fmt.Errorf("failed to inspect bottle: %w", err)
 	}
+	genCtx.contents = contents
 
 	// Branch 1: Tool recipe (has binaries)
 	if len(contents.Binaries) > 0 {

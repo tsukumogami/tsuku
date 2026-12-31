@@ -232,7 +232,9 @@ Some recipe builders use LLM analysis to generate recipes from complex sources:
 
 **Builders requiring LLM**:
 - `--from github:owner/repo` - Analyzes GitHub releases
-- `--from homebrew:formula` - Analyzes Homebrew formulas
+
+**Builders using LLM only as a fallback**:
+- `--from homebrew:formula` - Reads the formula's bottle, and asks the LLM only if that gives no working recipe
 
 **Builders NOT requiring LLM** (deterministic):
 - `--from crates.io` - Uses crates.io API
@@ -494,6 +496,7 @@ The `check-deps` command:
 - Calls a dependency "provisionable" unless its recipe uses only `require_system`. That includes dependencies you have to install with your system's package manager, such as `nvidia-driver`
 - Doesn't print installation instructions. `tsuku install` prints them for the tool you name
 - Exits with code 8 if a dependency whose recipe uses only `require_system` is missing or too old. No recipe in the registry is like that, so don't rely on this in CI to find missing system packages. `tsuku verify-deps` checks a recipe's own `require_command` steps
+- Exits with code 8 and prints no list if a dependency's recipe couldn't be fetched or read
 
 #### Verify System Dependencies
 
@@ -607,13 +610,15 @@ This guarantees that installing `kubectl@1.29.0` produces the same binaries acro
 To force regeneration of a plan (e.g., after upstream changes):
 
 ```bash
-tsuku install kubectl --fresh
+tsuku install kubectl --fresh --reinstall
 ```
 
-Use `--fresh` when:
+If that version is already installed, `--fresh` alone stops without storing the new plan. For a version that isn't installed yet, it's enough.
+
+Make a new plan when:
 - Upstream releases are re-tagged with new assets
 - You want to verify the latest artifacts
-- Checksum verification fails (tsuku will suggest using `--fresh`)
+- Checksum verification fails (tsuku will suggest using `--fresh --reinstall`)
 
 #### Plan-Based Installation
 
@@ -652,7 +657,7 @@ tsuku verifies downloaded files against checksums computed during plan generatio
 
 - **On install**: Downloaded files are verified against the cached plan's checksums
 - **Mismatch detection**: If upstream assets change, tsuku fails with a checksum mismatch error
-- **Recovery**: Use `--fresh` to acknowledge the change and generate a new plan
+- **Recovery**: Use `--fresh` to acknowledge the change and generate a new plan, together with `--reinstall` if that version is already installed
 
 This protects against supply chain attacks and detects unauthorized re-tagging of releases.
 
@@ -936,7 +941,7 @@ If shell functions from a tool aren't available after installation, run `tsuku d
 
 tsuku includes a batch operations control plane for managing automated recipe imports:
 
-- **Control file** (`batch-control.json`): Pause the scheduled batch runs, manage per-ecosystem circuit breakers, and track CI budget usage
+- **Control file** (`batch-control.json`): Pause Batch Operations and the scheduled batch runs, manage per-ecosystem circuit breakers, and track CI budget usage
 - **Circuit breaker** (`scripts/check_breaker.sh`, `scripts/update_breaker.sh`): Automatic pause and recovery when failure rates exceed thresholds
 - **Rollback** (`scripts/rollback-batch.sh`): Remove all recipes from a specific batch import by batch ID
 - **Runbook** (`docs/runbooks/batch-operations.md`): Incident response procedures for batch success rate drops, emergency stops, rollbacks, budget alerts, and security incidents

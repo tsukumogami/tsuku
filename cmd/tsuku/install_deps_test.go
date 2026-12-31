@@ -101,6 +101,25 @@ func TestGetOrGeneratePlanWith_CacheHit(t *testing.T) {
 	}
 }
 
+// Ctrl-C isn't taken for an install with nothing to do.
+func TestGetOrGeneratePlanWith_CanceledIsNotNothingToInstall(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	cfg := planRetrievalConfig{Tool: "gh", NothingToInstall: func(string) bool { return true }}
+	get := func() error {
+		_, err := getOrGeneratePlanWith(ctx, &mockVersionResolver{version: "2.40.0"}, &mockPlanGenerator{},
+			&mockPlanCacheReader{}, cfg, progress.NoopReporter{})
+		return err
+	}
+	if err := get(); !errors.Is(err, errNothingToInstall) {
+		t.Errorf("error = %v, want %v", err, errNothingToInstall)
+	}
+	cancel()
+	if err := get(); !errors.Is(err, context.Canceled) {
+		t.Errorf("error = %v, want %v", err, context.Canceled)
+	}
+}
+
 func TestGetOrGeneratePlanWith_CacheMiss(t *testing.T) {
 	ctx := context.Background()
 

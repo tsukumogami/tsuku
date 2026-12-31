@@ -86,9 +86,10 @@ deployment succeeds and the consumer is real. Whether that consumer should still
 the retirement question this record feeds, not one it answers.
 
 **`batch-operations` commits rarely by design.** Its `Persist control file` step runs green
-on every scheduled run and exits early when `batch-control.json` is unchanged, so one
-commit reaching main (2026-03-03) reflects a circuit breaker that rarely trips rather than
-a path that does not work.
+on every scheduled run that neither the switch in `batch-control.json` nor the circuit
+breaker stops, and exits early when that file is unchanged, so one commit reaching main
+(2026-03-03) reflects a circuit breaker that rarely trips rather than a path that does not
+work.
 
 ## Consumer declared but does not arrive
 

@@ -12,6 +12,7 @@ import (
 	"github.com/tsukumogami/tsuku/internal/executor"
 	"github.com/tsukumogami/tsuku/internal/install"
 	"github.com/tsukumogami/tsuku/internal/installevents"
+	"github.com/tsukumogami/tsuku/internal/platform"
 	"github.com/tsukumogami/tsuku/internal/progress"
 	"github.com/tsukumogami/tsuku/internal/recipe"
 	"github.com/tsukumogami/tsuku/internal/telemetry"
@@ -34,7 +35,27 @@ type planRetrievalConfig struct {
 	// CachedPlanFits reports whether a stored plan still belongs to the
 	// recipe. Nil accepts every plan.
 	CachedPlanFits func(*install.Plan) bool
+
+	// ChecksSignatures reports whether a stored plan was made with a check of
+	// every signature that the recipes of the tool and its dependencies name.
+	// Nil accepts every plan.
+	ChecksSignatures func(*install.Plan) bool
+
+	// Resolved, if set, receives the version that was looked up, also when no
+	// plan is returned for it.
+	Resolved *string
+
+	// NothingToInstall reports whether the version that was looked up needs no
+	// plan. Without a usable stored plan the result is then errNothingToInstall
+	// instead of a new plan, whose making can download. Nil always makes one.
+	NothingToInstall func(version string) bool
 }
+
+// errNothingToInstall says that no plan was made because none is needed.
+var errNothingToInstall = errors.New("nothing to install")
+
+// newPreDownloader makes the downloader a plan is made with. Tests replace it.
+var newPreDownloader = validate.NewPreDownloader
 
 // versionResolver abstracts version resolution for testing.
 type versionResolver interface {
@@ -51,9 +72,51 @@ type planCacheReader interface {
 	GetCachedPlan(tool, version string) (*install.Plan, error)
 }
 
+// hostTarget is the target that a plan for this machine is made for. As there,
+// the C library follows from the Linux family, and an unknown distribution has
+// no family.
+func hostTarget() platform.Target {
+	var family, libc string
+	if runtime.GOOS == "linux" {
+		libc = platform.DetectLibc()
+		if detected, err := platform.DetectFamily(); err == nil && detected != "" {
+			family, libc = detected, platform.LibcForFamily(detected)
+		}
+	}
+	return platform.NewTarget(runtime.GOOS+"/"+runtime.GOARCH, family, libc, platform.DetectGPU())
+}
+
+// signaturesIn returns the ChecksSignatures check for a tool's recipe.
+func signaturesIn(ctx context.Context, r *recipe.Recipe, loader actions.RecipeLoader, target recipe.Matchable) func(*install.Plan) bool {
+	return func(stored *install.Plan) bool {
+		return executor.CarriesSignatures(r, target, stored.Steps) &&
+			dependenciesCarrySignatures(ctx, loader, target, stored.Dependencies)
+	}
+}
+
+// dependenciesCarrySignatures is executor.CarriesSignatures for the
+// dependencies in a stored plan and theirs. A recipe that can't be loaded
+// counts as one whose signature is missing, since nothing says otherwise. A
+// dependency that has no recipe doesn't count. With --require-embedded a recipe
+// that isn't found may still exist elsewhere.
+func dependenciesCarrySignatures(ctx context.Context, loader actions.RecipeLoader, target recipe.Matchable, deps []install.PlanDependency) bool {
+	for _, dep := range deps {
+		r, err := loader.GetWithContext(ctx, dep.Tool, recipe.LoaderOptions{RequireEmbedded: installRequireEmbedded})
+		hasNoRecipe := recipe.IsNotFound(err) && !installRequireEmbedded
+		if !hasNoRecipe && (err != nil || !executor.CarriesSignatures(r, target, dep.Steps)) {
+			return false
+		}
+		if !dependenciesCarrySignatures(ctx, loader, target, dep.Dependencies) {
+			return false
+		}
+	}
+	return true
+}
+
 // getOrGeneratePlan implements the two-phase plan retrieval flow:
 // Phase 1 (resolution) always runs, then checks cache, then generates if needed.
-// Returns a plan ready for ExecutePlan().
+// Returns a plan ready for ExecutePlan(), or errNothingToInstall without one
+// when cfg.NothingToInstall says that none is needed.
 func getOrGeneratePlan(
 	ctx context.Context,
 	exec *executor.Executor,
@@ -93,6 +156,9 @@ func getOrGeneratePlanWith(
 		reporter.Warn("%s", executor.UnversionedNotice(cfg.Tool))
 		resolvedVersion = executor.DevVersion
 	}
+	if cfg.Resolved != nil {
+		*cfg.Resolved = resolvedVersion
+	}
 
 	// Generate cache key from resolution output
 	cacheKey := executor.CacheKeyFor(cfg.Tool, resolvedVersion, targetOS, targetArch)
@@ -107,6 +173,10 @@ func getOrGeneratePlanWith(
 		// plan is regenerated instead.
 		if cachedPlan != nil && cachedPlan.StorageVersion < install.PlanStorageVersion {
 			reporter.Status("Cached plan predates the current storage format, regenerating...")
+			cachedPlan = nil
+		}
+		if cachedPlan != nil && cfg.ChecksSignatures != nil && !cfg.ChecksSignatures(cachedPlan) {
+			reporter.Status("Cached plan doesn't fit the recipe, regenerating...")
 			cachedPlan = nil
 		}
 		// The same version number can stand for another program once the
@@ -133,6 +203,14 @@ func getOrGeneratePlanWith(
 		}
 	}
 
+	// Ctrl-C can be why no stored plan was usable: it isn't a success.
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if cfg.NothingToInstall != nil && cfg.NothingToInstall(resolvedVersion) {
+		return nil, errNothingToInstall
+	}
+
 	// Generate fresh plan
 	reporter.Status(fmt.Sprintf("Generating plan for %s@%s", cfg.Tool, resolvedVersion))
 
@@ -143,11 +221,10 @@ func getOrGeneratePlanWith(
 	var downloader actions.Downloader
 	if cfg.DownloadCacheDir != "" {
 		downloadCache = actions.NewDownloadCache(cfg.DownloadCacheDir)
-		predownloader := validate.NewPreDownloader()
-		downloader = validate.NewPreDownloaderAdapter(predownloader)
+		downloader = validate.NewPreDownloaderAdapter(newPreDownloader())
 	}
 
-	return generator.GeneratePlan(ctx, executor.PlanConfig{
+	plan, err := generator.GeneratePlan(ctx, executor.PlanConfig{
 		OS:                 targetOS,
 		Arch:               targetArch,
 		MacOSVersion:       executor.HostMacOSVersion(targetOS, targetArch),
@@ -162,6 +239,7 @@ func getOrGeneratePlanWith(
 			return installEvalDeps(deps, autoAccept)
 		},
 	})
+	return plan, explainDependencyFailure(err)
 }
 
 // installEvalDepsCallback returns a callback suitable for
@@ -382,11 +460,19 @@ func installWithDependencies(ctx context.Context, args installArgs, visited map[
 
 	// Load recipe
 	r, err := loader.Get(toolName, recipe.LoaderOptions{})
+	if err != nil && !recipe.IsNotFound(err) {
+		loadErr := newRecipeLoadError(toolName, err)
+		printError(loadErr)
+		return loadErr
+	}
 	if err != nil {
 		printError(err)
 		fmt.Fprintf(os.Stderr, "\nTo create a recipe from a package ecosystem:\n")
 		fmt.Fprintf(os.Stderr, "  tsuku create %s --from <ecosystem>\n", toolName)
 		fmt.Fprintf(os.Stderr, "\nAvailable ecosystems: crates.io, rubygems, pypi, npm\n")
+		if args.AsDependency {
+			return &missingDependencyError{name: toolName, err: err}
+		}
 		return err
 	}
 
@@ -674,13 +760,44 @@ func installWithDependencies(ctx context.Context, args installArgs, visited map[
 			return toolsource.PlanFits(cached, r) || own && change.Verdict != toolsource.Changed
 		},
 	}
+	planCfg.ChecksSignatures = signaturesIn(globalCtx, r, loader, hostTarget())
+	// A version that is already installed ends at the short-circuit below, so it
+	// gets no new plan. What goes past the short-circuit still gets one, and so
+	// does a recipe whose source has changed or can be told only from a plan. A
+	// source that can't be compared matters for another version than the active
+	// one, as in switchSource.
+	planCfg.NothingToInstall = func(version string) bool {
+		devGivesWay := recorded != nil && recorded.ActiveVersion == executor.DevVersion && version != executor.DevVersion
+		if reinstall || installFresh || devGivesWay || isHiddenTool(mgr, toolName) || !mgr.IsVersionInstalled(toolName, version) {
+			return false
+		}
+		switch change.Verdict {
+		case toolsource.Changed, toolsource.Deferred:
+			return false
+		case toolsource.Unknown:
+			return version == change.Installed
+		}
+		return true
+	}
+	var planVersion string // stays empty if the version lookup fails
+	planCfg.Resolved = &planVersion
 	plan, err := getOrGeneratePlan(globalCtx, exec, mgr.GetState(), planCfg, reporter)
-	if err != nil {
+	nothingToInstall := errors.Is(err, errNothingToInstall) // there is no plan then
+	if err != nil && !nothingToInstall {
 		fmt.Fprintf(os.Stderr, "Failed to generate plan: %v\n", err)
+		var depErr *actions.DependencyRecipeError
+		if errors.As(err, &depErr) && mgr.IsVersionInstalled(toolName, planVersion) {
+			fmt.Fprintf(os.Stderr, "%s@%s stays as it is. Try again once the recipe of %q can be loaded.\n",
+				toolName, planVersion, depErr.Name)
+		}
 		return err
 	}
-
-	planVersion := plan.Version
+	if plan != nil {
+		planVersion = plan.Version
+	}
+	if nothingToInstall && change.Verdict == toolsource.Unknown {
+		reporter.Warn("couldn't check whether the recipe for %s still installs from the same source", toolName)
+	}
 
 	// A recipe that learns its address from the version lookup can be compared
 	// only now, with its plan.
@@ -712,8 +829,8 @@ func installWithDependencies(ctx context.Context, args installArgs, visited map[
 	// --reinstall is the other way past this. It is what makes an existing
 	// install able to pick up a fix: the plan runs again and the manager
 	// replaces the tool directory, so files written by older code are rewritten
-	// by the current code. Nothing else reaches that path -- `--force` only
-	// suppresses security prompts, and `--fresh` only regenerates the plan.
+	// by the current code. `--force` doesn't reach that path, it only suppresses
+	// security prompts, and `--fresh` only regenerates the plan.
 	//
 	// An active "dev" goes past it as well. It took the place of a version that
 	// couldn't be looked up, so the version found now has to become active,
@@ -721,7 +838,7 @@ func installWithDependencies(ctx context.Context, args installArgs, visited map[
 	if recorded != nil && recorded.ActiveVersion == executor.DevVersion && planVersion != executor.DevVersion {
 		reinstall = true
 	}
-	if mgr.IsVersionInstalled(toolName, planVersion) && !isHiddenTool(mgr, toolName) && !reinstall {
+	if nothingToInstall || mgr.IsVersionInstalled(toolName, planVersion) && !isHiddenTool(mgr, toolName) && !reinstall {
 		reporter.Status(fmt.Sprintf("%s@%s is already installed", toolName, planVersion))
 		// Not for a project, which uses its own version whichever is active, nor
 		// for a dependency. A background update does say it, in a notice: it is

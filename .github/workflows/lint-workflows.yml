@@ -132,6 +132,10 @@ jobs:
       # leave it as it is on main. Hermetic: local repositories, and a stand-in for `gh`.
       - name: Check the switch for the scheduled batch runs
         run: .github/scripts/checks/batch-schedule_test.py
+      # That Batch Operations keeps to the same switch, also when it's started by hand.
+      # Hermetic: local repositories.
+      - name: Check the switch for Batch Operations
+        run: .github/scripts/checks/batch-operations_test.py
       # When the batch's pull request is merged without a person, and that the lists of
       # workflows and skipped jobs still fit the workflows. Hermetic: made-up answers from
       # GitHub.
@@ -156,9 +160,9 @@ jobs:
       # Its own self-test, with a fixture for each way a line can stop matching a job.
       - name: Check the release required-checks check can fail
         run: .github/scripts/checks/release-required-checks_test.sh
-      # How llm-build.yml installs protoc (#2878): which compiler each platform gets, and
-      # what a failed download or a wrong checksum does. Hermetic: curl, brew and sudo are
-      # stubs.
+      # How llm-build.yml and release.yml install protoc (#2878): which compiler each
+      # platform gets, and what a failed download, a wrong checksum or a missing cmake
+      # does. Hermetic: curl, brew, sudo and cmake are stubs.
       - name: Check how the tsuku-llm builds get protoc
         run: .github/scripts/checks/install-protoc_test.sh
 

@@ -61,8 +61,6 @@ RESULT_FILES = {
 REQUIRED_PLATFORM = "linux-debian-glibc-x86_64"
 # The failure categories by an install's exit code. Any other code is install_failed.
 CATEGORIES = {3: "recipe_not_found", 5: "network_error", 7: "verify_failed", 8: "missing_dep"}
-# The batch counts these as blocked instead of failed.
-BLOCKED = ("recipe_not_found", "missing_dep")
 
 MAX_RECIPE = 256 * 1024
 MAX_DATA = 4 * 1024 * 1024
@@ -350,7 +348,10 @@ def drop_uninstalled(args, recipes, required):
         if result and result["status"] == "fail" and ecosystem in ECOSYSTEMS:
             failure = install_failure(source, result, now.strftime("%Y-%m-%dT%H:%M:%SZ"))
             failures.setdefault(ecosystem, []).append(failure)
-            if numbers and failure["category"] not in BLOCKED:
+            # Blocked only by a missing recipe that is named. internal/markfailures also
+            # looks whether that recipe exists by now, which isn't known here.
+            blocked = failure["category"] == "missing_dep" and "blocked_by" in failure
+            if numbers and not blocked:
                 numbers["failed"] += 1
             left_out.append("- **%s**: %s" % (name, failure["message"]))
             print("left out %s: %s" % (name, failure["message"]))

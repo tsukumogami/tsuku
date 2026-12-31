@@ -6,11 +6,6 @@ name: tsuku-llm Build
 # and adds a smoke test. Change the two together; release.yml's comments explain
 # the CUDA and Vulkan version choices copied here.
 #
-# For now they differ in one install and one timeout, both on darwin-amd64: this
-# workflow downloads a ready-made protoc (tsuku-llm/ci/install-protoc.sh), while
-# release.yml still installs protobuf through Homebrew and keeps 120 minutes for
-# it. release.yml follows in a change of its own (#2878).
-#
 # It also runs when release.yml changes. A pull request that edits only the
 # release job (a runner, the toolchain, an install step) otherwise runs nothing
 # that builds tsuku-llm, so a release-side break would first show up at a tag.
@@ -101,17 +96,16 @@ jobs:
   #   linux-arm64-cuda    12.4 (release.yml)       90
   #   linux-arm64-vulkan   6.8 (release.yml)       60
   #
-  # darwin-amd64's figure leaves out the step that installs protoc. Whole builds
-  # took up to 61.0 minutes while Homebrew compiled protobuf and cmake there, from
-  # 13 to 28 December 2026; here tsuku-llm/ci/install-protoc.sh now downloads a
-  # ready-made protoc instead (#2878). The other rows are whole builds, and all of
-  # them come from before that change.
+  # darwin-amd64's figure leaves out the step that installs protoc. From 13 to 28
+  # December 2026 Homebrew compiled protobuf and cmake in that step, and whole
+  # builds took up to 61.0 minutes. Both workflows now download a ready-made protoc
+  # there instead, with tsuku-llm/ci/install-protoc.sh (#2878). The other rows are
+  # whole builds, and all of them come from before that change.
   #
   # The slow builds spent their time installing packages, not compiling, so the
   # platforms that have been quick so far get room for a slow install too. The
   # CUDA install alone has taken 30 minutes and then passed. release.yml sets
-  # the same timeouts, except for darwin-amd64 until it installs protoc the same
-  # way (#2878); a platform listed without one gets 120.
+  # the same timeouts; a platform listed without one gets 120.
   build-llm:
     name: "Build tsuku-llm (${{ matrix.platform }})"
     needs: platforms
