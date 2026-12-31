@@ -179,7 +179,7 @@ func TestRefuseRetiredDependency_LooksAtThePlatform(t *testing.T) {
 		return r
 	}
 	refused := func(r *recipe.Recipe, goos, family string) bool {
-		return refuseRetiredDependency(r, recipe.LoaderOptions{}, goos, "amd64", family) != nil
+		return refuseRetiredDependency(r, recipe.LoaderOptions{}, goos, "amd64", targetLibc(goos, family)) != nil
 	}
 
 	musl := need(func(m *recipe.MetadataSection) {

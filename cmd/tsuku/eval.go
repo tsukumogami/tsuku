@@ -217,12 +217,12 @@ func runEval(cmd *cobra.Command, args []string) {
 		targetArch = runtime.GOARCH
 	}
 
-	// Check platform support for target platform
-	if !r.SupportsPlatform(targetOS, targetArch) {
-		printError(r.NewUnsupportedPlatformErrorFor(targetOS, targetArch, ""))
+	libc := targetLibc(targetOS, evalLinuxFamily)
+	if !r.SupportsPlatformWithLibc(targetOS, targetArch, libc) {
+		printError(r.NewUnsupportedPlatformErrorFor(targetOS, targetArch, libc))
 		exitWithCode(ExitGeneral)
 	}
-	if err := refuseRetiredDependency(r, recipe.LoaderOptions{RequireEmbedded: evalRequireEmbedded}, targetOS, targetArch, evalLinuxFamily); err != nil {
+	if err := refuseRetiredDependency(r, recipe.LoaderOptions{RequireEmbedded: evalRequireEmbedded}, targetOS, targetArch, libc); err != nil {
 		printError(err)
 		exitWithCode(ExitGeneral)
 	}

@@ -3,7 +3,6 @@ package main
 import (
 	"fmt"
 
-	"github.com/tsukumogami/tsuku/internal/platform"
 	"github.com/tsukumogami/tsuku/internal/recipe"
 )
 
@@ -23,13 +22,7 @@ type retiredDependencies struct {
 // refuseRetiredDependency returns the refusal of the first retired recipe that
 // r names as a dependency on the given platform, directly or through another
 // one, and nil if there is none. It takes nothing as installed.
-func refuseRetiredDependency(r *recipe.Recipe, opts recipe.LoaderOptions, goos, goarch, linuxFamily string) error {
-	libc := ""
-	if goos == "linux" && linuxFamily != "" {
-		libc = platform.LibcForFamily(linuxFamily)
-	} else if goos == "linux" {
-		libc = platform.DetectLibc()
-	}
+func refuseRetiredDependency(r *recipe.Recipe, opts recipe.LoaderOptions, goos, goarch, libc string) error {
 	d := retiredDependencies{opts: opts, goos: goos, goarch: goarch, libc: libc, seen: map[string]bool{}}
 	return d.find(r)
 }

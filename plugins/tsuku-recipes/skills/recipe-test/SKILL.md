@@ -53,7 +53,12 @@ tsuku eval <tool> --require-embedded # fail if LLM fallback needed
 
 Pipe to `jq` for inspection: `tsuku eval <tool> | jq .`
 
-Exit codes: 0 = success, 3 = recipe not found, 4 = version not found, 5 = network error, 6 = the recipe couldn't be loaded for another reason, 8 = dependency failed.
+If the recipe excludes the target platform, `eval` exits 1 without writing a
+plan. On Linux it checks `supported_libc` and exclusions such as
+`linux/arm64/musl` against the requested family's libc (musl for Alpine,
+glibc for the others) or the host's libc when you omit `--linux-family`.
+
+Exit codes: 0 = success, 1 = general error (including unsupported platforms), 3 = recipe not found, 4 = version not found, 5 = network error, 6 = the recipe couldn't be loaded for another reason, 8 = dependency failed.
 
 ## Phase 3: Sandbox Install
 
@@ -86,7 +91,8 @@ worth repeating from a fresh `tsuku eval` before you trust the result.
 
 ### Cross-Family Testing
 
-Supported families: debian, rhel, alpine, arch, suse.
+Run the loop only for families the recipe supports. For example, leave out
+Alpine when the recipe lists only glibc.
 
 ```bash
 for family in debian rhel arch alpine suse; do

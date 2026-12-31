@@ -156,8 +156,10 @@ exclude this machine. `tsuku install`, `tsuku update` and `tsuku run` print it b
 they download the tool and then go on, so the tool may still install and work. Install
 and update also print it when the tool turns out to be up to date, and with `--quiet`.
 The warning doesn't change the exit code. With `--dry-run`, install and update refuse
-the tool and list its limits instead. Background updates, `--plan` and `--sandbox`
-don't print the warning.
+the tool and list its limits instead. `tsuku eval` also refuses an excluded
+target and exits 1 without a plan. On Linux it uses the libc of the family
+you name with `--linux-family`, or this machine's libc if you omit the flag.
+Background updates, `--plan` and `--sandbox` don't print the warning.
 
 **A retired recipe**: `recipe '<tool>' can't be installed anymore: <reason>` means that
 the recipe is kept only to say why the tool is gone and what to use instead, if there is
