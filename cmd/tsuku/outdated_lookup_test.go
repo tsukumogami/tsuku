@@ -5,7 +5,10 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/tsukumogami/tsuku/internal/config"
@@ -17,10 +20,15 @@ import (
 //   - current, old and young: the latest version is 2.0.0, and there is a 1.5.0
 //   - silent: the registry answers 503
 //   - partial: the versions are listed, but none is marked as the latest
-func pypiHome(t *testing.T) *config.Config {
+//
+// onLookup is called with the path of each request.
+func pypiHome(t *testing.T, onLookup ...func(path string)) *config.Config {
 	t.Helper()
 	const releases = `"releases":{"1.0.0":[],"1.5.0":[],"2.0.0":[]}`
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		for _, f := range onLookup {
+			f(r.URL.Path)
+		}
 		switch r.URL.Path {
 		case "/pypi/silent/json":
 			w.WriteHeader(http.StatusServiceUnavailable)
@@ -133,5 +141,75 @@ func TestOutdatedLookup_OverallVersionUnknown(t *testing.T) {
 	}
 	if !strings.Contains(got.stderr, "  partial: latest version regardless of the pin to 1: ") {
 		t.Errorf("stderr = %q, want partial with the cause", got.stderr)
+	}
+}
+
+// A tool is looked up once and listed once, however many versions of it are
+// installed, and only when its active version has an update.
+func TestOutdatedLookup_OncePerTool(t *testing.T) {
+	var mu sync.Mutex
+	lookups := make(map[string]int)
+	cfg := pypiHome(t, func(path string) {
+		mu.Lock()
+		defer mu.Unlock()
+		lookups[path]++
+	})
+	// The active version is the last one.
+	recordInstalled(t, cfg, "current", "", "1.0.0", "1.5.0", "2.0.0")
+	recordInstalled(t, cfg, "old", "", "1.0.0", "1.2.0", "1.5.0")
+	recordInstalled(t, cfg, "young", "", "2.0.0", "1.0.0") // after a rollback
+
+	for name, jsonOutput := range map[string]bool{"text": false, "json": true} {
+		t.Run(name, func(t *testing.T) {
+			clear(lookups)
+			got := runOutdated(t, jsonOutput)
+
+			for _, tool := range []string{"current", "old", "young"} {
+				if n := lookups["/pypi/"+tool+"/json"]; n != 1 {
+					t.Errorf("%s was looked up %d times, want once", tool, n)
+				}
+			}
+
+			var rows []string
+			if jsonOutput {
+				var out struct {
+					Updates []struct{ Name, Current, Latest string }
+				}
+				if err := json.Unmarshal([]byte(got.stdout), &out); err != nil {
+					t.Fatalf("stdout = %q: %v", got.stdout, err)
+				}
+				for _, u := range out.Updates {
+					rows = append(rows, u.Name+" "+u.Current+" "+u.Latest)
+				}
+			} else {
+				_, table, _ := strings.Cut(got.stdout, "LATEST")
+				for _, line := range strings.Split(table, "\n") {
+					if f := strings.Fields(line); len(f) == 3 {
+						rows = append(rows, strings.Join(f, " "))
+					}
+				}
+			}
+			if want := []string{"old 1.5.0 2.0.0", "young 1.0.0 2.0.0"}; !slices.Equal(rows, want) {
+				t.Errorf("rows = %q, want %q", rows, want)
+			}
+		})
+	}
+}
+
+// A tool whose active version is gone from disk can't be compared with the
+// latest one, so it isn't passed over.
+func TestOutdatedLookup_ActiveVersionMissing(t *testing.T) {
+	cfg := pypiHome(t)
+	recordInstalled(t, cfg, "old", "", "1.0.0", "1.2.0", "1.5.0")
+	if err := os.RemoveAll(cfg.ToolDir("old", "1.5.0")); err != nil {
+		t.Fatal(err)
+	}
+
+	got := runOutdated(t, false)
+	if strings.Contains(got.stdout, allUpToDate) {
+		t.Errorf("stdout = %q, want no %q", got.stdout, allUpToDate)
+	}
+	if n := strings.Count(got.stderr, "  old: "); n != 1 {
+		t.Errorf("stderr names old %d times, want once: %q", n, got.stderr)
 	}
 }
