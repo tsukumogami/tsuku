@@ -249,6 +249,10 @@ func (c *CachedRegistry) GetCacheStatus(name string) (*RefreshDetail, error) {
 	if err != nil {
 		return nil, err
 	}
+	if meta == nil {
+		// Without metadata, nothing says how old the recipe is.
+		return &RefreshDetail{Name: name, Status: "expired"}, nil
+	}
 
 	age := time.Since(meta.CachedAt)
 	status := "already fresh"

@@ -862,6 +862,21 @@ func TestCachedRegistry_GetCacheStatus(t *testing.T) {
 		t.Errorf("expected age around 2 hours, got %v", expiredStatus.Age)
 	}
 
+	// Check a cached recipe without a metadata file
+	if err := reg.CacheRecipe("no-meta-tool", freshContent); err != nil {
+		t.Fatalf("CacheRecipe failed: %v", err)
+	}
+	if err := os.Remove(reg.metaPath("no-meta-tool")); err != nil {
+		t.Fatal(err)
+	}
+	noMetaStatus, err := cached.GetCacheStatus("no-meta-tool")
+	if err != nil {
+		t.Fatalf("GetCacheStatus failed for no-meta-tool: %v", err)
+	}
+	if noMetaStatus == nil || noMetaStatus.Status != "expired" || noMetaStatus.Age != 0 {
+		t.Errorf("expected 'expired' without an age, got %+v", noMetaStatus)
+	}
+
 	// Check non-cached recipe
 	notCachedStatus, err := cached.GetCacheStatus("not-cached")
 	if err != nil {

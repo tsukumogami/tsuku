@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -481,5 +482,42 @@ func TestRunRegistryRefreshAll_ClearCacheSideEffect(t *testing.T) {
 
 	if loader.Count() != 0 {
 		t.Errorf("expected loader.Count() == 0 after ClearCache, got %d", loader.Count())
+	}
+}
+
+// A cached recipe without a metadata file has no known age, so the dry run
+// says that it would be refreshed, and goes on with the others.
+func TestRunRegistryDryRun_RecipeWithoutMetadata(t *testing.T) {
+	origQuiet := quietFlag
+	t.Cleanup(func() { quietFlag = origQuiet })
+	quietFlag = false
+
+	cacheDir := t.TempDir()
+	reg := registry.New(cacheDir)
+	for _, name := range []string{"fresh", "jq"} {
+		if err := reg.CacheRecipe(name, []byte("[metadata]\nname = \""+name+"\"\n")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Remove(filepath.Join(cacheDir, "j", "jq.meta.json")); err != nil {
+		t.Fatal(err)
+	}
+
+	got := runCommandOutcome(t, func() error {
+		runRegistryDryRun(registry.NewCachedRegistry(reg, time.Hour))
+		return nil
+	})
+
+	for _, want := range []string{
+		"  fresh: already fresh\n",
+		"  jq: would refresh\n",
+		"1 of 2 cached recipes would be refreshed.",
+	} {
+		if !strings.Contains(got.stdout, want) {
+			t.Errorf("stdout = %q, want %q", got.stdout, want)
+		}
+	}
+	if got.stderr != "" || got.exited {
+		t.Errorf("stderr = %q, exit code = %d, want nothing on stderr and a normal end", got.stderr, got.exit)
 	}
 }
