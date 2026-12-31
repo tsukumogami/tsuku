@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"os"
 	"runtime"
@@ -310,11 +311,25 @@ func runEval(cmd *cobra.Command, args []string) {
 	plan, err := exec.GeneratePlan(globalCtx, planCfg)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Error: failed to generate plan: %v\n", explainDependencyFailure(err))
+		if hint := runtimeDepsHint(err); hint != "" {
+			fmt.Fprintln(os.Stderr, hint)
+		}
 		exitWithCode(ExitGeneral)
 	}
 
 	// Output JSON to stdout
 	printJSON(plan)
+}
+
+// runtimeDepsHint names the flag that leaves out a runtime dependency no plan
+// could be made for, or returns "" when err is about something else.
+func runtimeDepsHint(err error) string {
+	var depErr *executor.RuntimeDependencyError
+	if !errors.As(err, &depErr) {
+		return ""
+	}
+	return fmt.Sprintf("%s needs %s only at run time. Use --no-runtime-deps for a plan without runtime dependencies; %s may not start until %s is there.",
+		depErr.Of, depErr.Name, depErr.Of, depErr.Name)
 }
 
 // installEvalDeps prompts the user to install eval-time dependencies.
