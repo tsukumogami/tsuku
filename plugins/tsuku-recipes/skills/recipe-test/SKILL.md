@@ -91,9 +91,10 @@ worth repeating from a fresh `tsuku eval` before you trust the result.
 
 The plan from `tsuku eval`, like the one `--sandbox` makes itself, installs a tool's
 runtime dependencies and links a library to the ones that are there. A library's
-runtime dependencies are installed only if they're in its `dependencies` too. If a step's `dependencies` name a tool with `runtime_dependencies`,
-an ordinary install leaves those out and the plan doesn't, so check that case with an
-ordinary install as well. With `--no-runtime-deps`, `tsuku eval` leaves all of this out,
+runtime dependencies are installed only if they're in its `dependencies` too. If a
+step's `dependencies` name a tool with `runtime_dependencies`, an ordinary install
+leaves those out and the plan doesn't, so check that case with an ordinary install as
+well. With `--no-runtime-deps`, `tsuku eval` leaves all of this out,
 as in golden files, and the program can fail to start on an image that lacks the library.
 
 ### Cross-Family Testing

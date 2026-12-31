@@ -154,6 +154,7 @@ func runPlanBasedInstall(planPath, toolName string) error {
 		if err != nil {
 			printInfof("Warning: failed to update state: %v\n", err)
 		}
+		requireRuntimeDeps(mgr, effectiveToolName, installOpts.RuntimeDependencies, warnf)
 
 		printInfo()
 		printInfo("Installation successful!")
@@ -205,6 +206,23 @@ func planRuntimeDeps(plan *executor.InstallationPlan, mgr *install.Manager, warn
 	collect(plan.Dependencies)
 
 	return runtimeDepVersions(actions.ResolveDependencies(r).Runtime, planned, mgr, warnf)
+}
+
+// requireRuntimeDeps records that tool needs deps, so that they aren't removed
+// as orphans when another tool that needs them goes. recordDependencyInstalls
+// does that only for those the plan installed, not for one that was there. A
+// tool the user installed by name is never an orphan and gets no entry; a
+// library has none.
+func requireRuntimeDeps(mgr *install.Manager, tool string, deps map[string]string, warnf warnFunc) {
+	for _, dep := range mapKeys(deps) {
+		ts, err := mgr.GetToolState(dep)
+		if err == nil && ts != nil && !ts.IsExplicit {
+			err = mgr.GetState().AddRequiredBy(dep, tool)
+		}
+		if err != nil {
+			warnf("failed to record that %s needs %s: %v", tool, dep, err)
+		}
+	}
 }
 
 // isSystemDependencyRecipe returns true if the plan only contains require_system steps.

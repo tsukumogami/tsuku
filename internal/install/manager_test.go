@@ -1988,3 +1988,35 @@ func TestManagerInstallWithOptions_NoStdoutEscape(t *testing.T) {
 		t.Errorf("reporter.Logs should be empty after install, got: %v", reporter.Logs)
 	}
 }
+
+// Only a program in the tool's directory gets a wrapper. A link to nowhere lets
+// a shell find the one the system's package manager installed.
+func TestCreateWrappersForBinaries_LinksAProgramThatIsNotThere(t *testing.T) {
+	cfg, cleanup := testutil.NewTestConfig(t)
+	defer cleanup()
+	mgr := New(cfg)
+	if err := os.MkdirAll(cfg.CurrentDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	bin := filepath.Join(cfg.ToolDir("tool", "1.0.0"), "bin")
+	if err := os.MkdirAll(bin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(bin, "here"), []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := mgr.createWrappersForBinaries(testCtx(), "tool", "1.0.0",
+		[]string{"bin/here", "bin/gone"}, map[string]string{"dep": "1.0.0"}); err != nil {
+		t.Fatal(err)
+	}
+	for name, wantLink := range map[string]bool{"here": false, "gone": true} {
+		info, err := os.Lstat(cfg.CurrentSymlink(name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if link := info.Mode()&os.ModeSymlink != 0; link != wantLink {
+			t.Errorf("%s is a link: %v, want %v", name, link, wantLink)
+		}
+	}
+}

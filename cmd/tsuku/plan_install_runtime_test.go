@@ -95,6 +95,53 @@ func TestEvalThenInstallPlan_ProgramFindsItsRuntimeDependency(t *testing.T) {
 	}
 }
 
+// The runtime dependency is there already, as another tool's dependency. It has
+// to stay when that tool goes.
+func TestInstallPlan_KeepsARuntimeDependencyThatWasThere(t *testing.T) {
+	for _, explicit := range []bool{false, true} {
+		t.Run(map[bool]string{false: "for another tool", true: "by name"}[explicit], func(t *testing.T) {
+			b := newBgUpdate(t)
+			planPath, plan := evalNeedyTool(t, nil)
+			installPlanFile(t, planPath)
+			mgr := install.New(b.cfg)
+			if err := mgr.GetState().UpdateTool(interpreter, func(ts *install.ToolState) {
+				ts.IsExplicit = explicit
+				ts.RequiredBy = []string{"othertool"}
+			}); err != nil {
+				t.Fatal(err)
+			}
+			plan.Tool = "needytool2"
+			data, err := json.Marshal(plan)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(planPath, data, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			installPlanFile(t, planPath)
+
+			if err := mgr.GetState().RemoveRequiredBy(interpreter, "othertool"); err != nil {
+				t.Fatal(err)
+			}
+			cleanupOrphans(mgr, interpreter)
+			ts, err := mgr.GetToolState(interpreter)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if ts == nil {
+				t.Fatal("the runtime dependency was removed")
+			}
+			want := []string{plan.Tool}
+			if explicit {
+				want = []string{}
+			}
+			if !reflect.DeepEqual(ts.RequiredBy, want) {
+				t.Errorf("required by %v, want %v", ts.RequiredBy, want)
+			}
+		})
+	}
+}
+
 // A program that the system's package manager installs isn't in the tool's
 // directory. What tsuku leaves on PATH for it mustn't hide the system's one.
 func TestInstall_RuntimeDependenciesDontHideASystemProgram(t *testing.T) {

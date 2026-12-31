@@ -266,8 +266,9 @@ the file genuinely declares nothing -- either because the tool has nothing to
 declare, or because an old export dropped it, and the file cannot say which.
 
 If a tool installed from a plan doesn't start because a program or library it
-runs with is missing, the plan may be from a tsuku that left runtime
-dependencies out, or made with `--no-runtime-deps`. Make it anew with
+runs with is missing, the plan may hold no runtime dependencies. That's so for
+one that `tsuku plan export` writes after an ordinary install, one from an older
+`tsuku eval`, and one made with `--no-runtime-deps`. Make it anew with
 `tsuku eval <tool>`: the plan then holds them.
 
 ## Shell Integration

@@ -225,7 +225,7 @@ if [[ -z "$PLATFORMS" ]]; then
 fi
 
 # make_plan <os:arch:family> [<tsuku eval argument>...]: the recipe's plan for that platform,
-# without its runtime dependencies, which no golden file has
+# without what it needs only at run time, which no golden file has
 make_plan() {
     local os arch family
     IFS=: read -r os arch family <<< "$1"
