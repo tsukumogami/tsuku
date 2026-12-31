@@ -874,6 +874,19 @@ func planTarget(cfg PlanConfig) platform.Target {
 	return platform.NewTarget(targetOS+"/"+targetArch, cfg.LinuxFamily, libc, cfg.GPU)
 }
 
+// RuntimeDependencyError reports that no plan could be made for a tool because
+// a dependency it needs only at run time has none. Without IncludeRuntimeDeps
+// that dependency isn't planned.
+type RuntimeDependencyError struct {
+	Name string // the dependency
+	Of   string // the tool that needs it at run time
+	Err  error
+}
+
+func (e *RuntimeDependencyError) Error() string { return e.Err.Error() }
+
+func (e *RuntimeDependencyError) Unwrap() error { return e.Err }
+
 // runtimeDepsForPlan returns the runtime dependencies of r that the plan
 // names: none without cfg.IncludeRuntimeDeps, and otherwise those the recipe
 // declares and the target platform supports. Like an ordinary install, it
@@ -982,7 +995,11 @@ func generateDependencyPlans(
 
 		depPlan, err := generateSingleDependencyPlan(ctx, depName, cfg, processed)
 		if err != nil {
-			return nil, fmt.Errorf("failed to generate plan for dependency %s: %w", depName, err)
+			err = fmt.Errorf("failed to generate plan for dependency %s: %w", depName, err)
+			if _, ok := deps.InstallTime[depName]; !ok {
+				err = &RuntimeDependencyError{Name: depName, Of: r.Metadata.Name, Err: err}
+			}
+			return nil, err
 		}
 		if depPlan != nil {
 			plans = append(plans, *depPlan)

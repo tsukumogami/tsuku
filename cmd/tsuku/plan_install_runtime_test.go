@@ -206,6 +206,42 @@ func TestEval_NoRuntimeDeps(t *testing.T) {
 	installPlanFile(t, planPath) // such a plan still installs
 }
 
+// When a dependency can't be planned, eval names it, and it names the flag that
+// leaves it out if the tool needs it only at run time.
+func TestEval_DependencyWithoutAPlan(t *testing.T) {
+	for _, tt := range []struct {
+		name                   string
+		installTime, namesFlag bool
+	}{
+		{"needed at run time", false, true},
+		{"needed at install time too", true, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			newBgUpdate(t)
+			noNetwork(t)
+			broken := scriptRecipe(interpreter, "echo interpreted")
+			broken.Steps = []recipe.Step{{Action: "download", Params: map[string]any{}}}
+			tool := scriptRecipe(needyTool, "exec "+interpreter, interpreter)
+			if tt.installTime {
+				tool.Metadata.Dependencies = []string{interpreter}
+			}
+			loader.CacheRecipe(interpreter, broken)
+			loader.CacheRecipe(needyTool, tool)
+
+			got := runCommandOutcome(t, func() error { evalCmd.Run(evalCmd, []string{needyTool}); return nil })
+			if !got.exited || got.exit != ExitGeneral {
+				t.Fatalf("exited = %v with code %d, want %d\n%s", got.exited, got.exit, ExitGeneral, got.stderr)
+			}
+			if want := "failed to generate plan for dependency " + interpreter; !strings.Contains(got.stderr, want) {
+				t.Errorf("stderr lacks %q:\n%s", want, got.stderr)
+			}
+			if has := strings.Contains(got.stderr, "--no-runtime-deps"); has != tt.namesFlag {
+				t.Errorf("stderr names the flag: %v, want %v:\n%s", has, tt.namesFlag, got.stderr)
+			}
+		})
+	}
+}
+
 func TestPlanRuntimeDeps(t *testing.T) {
 	nodejs := []executor.DependencyPlan{{Tool: "outer", Version: "1", Dependencies: []executor.DependencyPlan{
 		{Tool: "nodejs", Version: "22.0.0"},
