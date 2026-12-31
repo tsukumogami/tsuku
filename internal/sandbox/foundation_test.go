@@ -448,7 +448,8 @@ func TestFlattenDependencies_PreservesVerifyRecipeTypeAndRuntimeDeps(t *testing.
 				},
 				RecipeType: "tool",
 				// Without the names, the image's rust isn't linked to gcc-libs.
-				RuntimeDependencies: []string{"gcc-libs"},
+				RuntimeDependencies:     []string{"gcc-libs"},
+				RuntimeOnlyDependencies: []string{"gcc-libs"},
 			},
 		},
 	}
@@ -466,6 +467,9 @@ func TestFlattenDependencies_PreservesVerifyRecipeTypeAndRuntimeDeps(t *testing.
 	}
 	if got := result[0].Plan.RuntimeDependencies; len(got) != 1 || got[0] != "gcc-libs" {
 		t.Errorf("RuntimeDependencies = %v, want [gcc-libs]", got)
+	}
+	if got := result[0].Plan.RuntimeOnlyDependencies; len(got) != 1 || got[0] != "gcc-libs" {
+		t.Errorf("RuntimeOnlyDependencies = %v, want [gcc-libs]", got)
 	}
 }
 

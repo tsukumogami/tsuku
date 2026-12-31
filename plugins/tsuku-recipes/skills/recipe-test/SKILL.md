@@ -113,7 +113,8 @@ done
 ```
 
 For a recipe with `runtime_dependencies` (see above), replace the two commands in the
-loop with `tsuku install <tool> --sandbox --force --target-family "$family" --json`.
+loop with
+`tsuku install --recipe <recipe.toml> --sandbox --force --target-family "$family" --json`.
 
 Requires Docker or Podman. JSON output (`--json`) returns `passed`, exit codes, stdout, stderr, and duration.
 

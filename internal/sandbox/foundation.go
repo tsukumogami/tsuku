@@ -106,7 +106,8 @@ func dependencyToPlan(dep *executor.DependencyPlan, platform executor.Platform) 
 		Verify:         dep.Verify,
 		RecipeType:     dep.RecipeType,
 
-		RuntimeDependencies: dep.RuntimeDependencies,
+		RuntimeDependencies:     dep.RuntimeDependencies,
+		RuntimeOnlyDependencies: dep.RuntimeOnlyDependencies,
 	}
 }
 

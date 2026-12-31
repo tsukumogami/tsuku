@@ -4,11 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -94,8 +96,50 @@ func TestGeneratePlan_IncludeRuntimeDeps(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(string(data), "runtime_dependencies") {
+	if strings.Contains(string(data), "runtime_") {
 		t.Errorf("plan without the setting names runtime dependencies: %s", data)
+	}
+}
+
+// A source build is configured with what InstallTime holds. As in an ordinary
+// install, that is only what the recipe needs at install time, however the
+// plan nests its dependencies.
+func TestGeneratePlan_RuntimeDepsStayOutOfTheBuild(t *testing.T) {
+	needs := func(name string, runtimeDeps []string, installDeps ...string) *recipe.Recipe {
+		r := recipeWithStepDep(name, installDeps...)
+		r.Metadata.RuntimeDependencies = runtimeDeps
+		return r
+	}
+	// "shared" is needed to build root and to run "tool", below which the plan
+	// holds it.
+	root := needs("root", []string{"zeta", "alpha"}, "tool", "zlib")
+	loader := &mockRecipeLoader{recipes: map[string]*recipe.Recipe{
+		"tool": needs("tool", []string{"shared", "helper"}),
+		"zlib": needs("zlib", nil, "shared"),
+		"zeta": needs("zeta", nil, "below"), "alpha": needs("alpha", nil),
+		"shared": needs("shared", nil), "helper": needs("helper", nil), "below": needs("below", nil),
+	}}
+	plan, err := generateWithRuntimeDeps(t, root, loader, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := depTree(plan.Dependencies), "alpha tool[shared,helper](helper shared) zeta(below) zlib"; got != want {
+		t.Fatalf("dependencies = %q, want %q", got, want)
+	}
+	names := func(m map[string]string) string {
+		return strings.Join(slices.Sorted(maps.Keys(m)), " ")
+	}
+	resolved := buildResolvedDepsFromPlan(plan.Dependencies, plan.RuntimeOnlyDependencies...)
+	if got, want := names(resolved.InstallTime), "shared tool zlib"; got != want {
+		t.Errorf("root is built against %q, want %q", got, want)
+	}
+	if got, want := names(resolved.Runtime), "alpha below helper zeta"; got != want {
+		t.Errorf("root's runtime only = %q, want %q", got, want)
+	}
+	tool := plan.Dependencies[0]
+	resolved = buildResolvedDepsFromPlan(tool.Dependencies, tool.RuntimeOnlyDependencies...)
+	if got := names(resolved.InstallTime); got != "" {
+		t.Errorf("tool is built against %q, want nothing", got)
 	}
 }
 

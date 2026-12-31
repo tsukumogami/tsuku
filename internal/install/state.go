@@ -85,8 +85,10 @@ type Plan struct {
 	Binaries []string `json:"binaries,omitempty"`
 
 	// RuntimeDependencies names the runtime dependencies the plan installs
-	// and links the tool to. Most plans don't carry them.
-	RuntimeDependencies []string `json:"runtime_dependencies,omitempty"`
+	// and links the tool to. RuntimeOnlyDependencies names those installed
+	// tools that its steps aren't built against. Most plans carry neither.
+	RuntimeDependencies     []string `json:"runtime_dependencies,omitempty"`
+	RuntimeOnlyDependencies []string `json:"runtime_only_dependencies,omitempty"`
 }
 
 // PlanPlatform identifies the target platform for a plan.
@@ -124,7 +126,8 @@ type PlanDependency struct {
 	Verify       *PlanVerify      `json:"verify,omitempty"`
 	RecipeType   string           `json:"recipe_type,omitempty"`
 
-	RuntimeDependencies []string `json:"runtime_dependencies,omitempty"`
+	RuntimeDependencies     []string `json:"runtime_dependencies,omitempty"`
+	RuntimeOnlyDependencies []string `json:"runtime_only_dependencies,omitempty"`
 }
 
 // PlanVerify captures verification information from the recipe. Mirrors

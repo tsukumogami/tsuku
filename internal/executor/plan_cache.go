@@ -112,7 +112,8 @@ type planForHashing struct {
 	Verify        *verifyForHash   `json:"verify,omitempty"`
 	Version       string           `json:"version"`
 
-	RuntimeDependencies []string `json:"runtime_dependencies,omitempty"`
+	RuntimeDependencies     []string `json:"runtime_dependencies,omitempty"`
+	RuntimeOnlyDependencies []string `json:"runtime_only_dependencies,omitempty"`
 }
 
 // platformForHash is a normalized Platform for hashing.
@@ -142,7 +143,8 @@ type depForHashing struct {
 	Verify       *verifyForHash   `json:"verify,omitempty"`
 	Version      string           `json:"version"`
 
-	RuntimeDependencies []string `json:"runtime_dependencies,omitempty"`
+	RuntimeDependencies     []string `json:"runtime_dependencies,omitempty"`
+	RuntimeOnlyDependencies []string `json:"runtime_only_dependencies,omitempty"`
 }
 
 // verifyForHash is a normalized PlanVerify for hashing.
@@ -171,7 +173,8 @@ func planContentForHashing(plan *InstallationPlan) planForHashing {
 		Tool:       plan.Tool,
 		Version:    plan.Version,
 
-		RuntimeDependencies: plan.RuntimeDependencies,
+		RuntimeDependencies:     plan.RuntimeDependencies,
+		RuntimeOnlyDependencies: plan.RuntimeOnlyDependencies,
 	}
 
 	// Convert steps
@@ -218,7 +221,8 @@ func convertDepsForHashing(deps []DependencyPlan) []depForHashing {
 			Tool:         dep.Tool,
 			Version:      dep.Version,
 
-			RuntimeDependencies: dep.RuntimeDependencies,
+			RuntimeDependencies:     dep.RuntimeDependencies,
+			RuntimeOnlyDependencies: dep.RuntimeOnlyDependencies,
 		}
 
 		// Convert steps

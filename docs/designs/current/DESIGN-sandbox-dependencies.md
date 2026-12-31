@@ -43,7 +43,7 @@ The result is that `tsuku install curl --sandbox` now produces a plan containing
 
 ### How Plans Become Self-Contained
 
-When `RecipeLoader` is provided to `GeneratePlan()`, the plan generator recursively resolves all dependencies declared in the recipe's `dependencies` field, plus implicit dependencies from actions (e.g., `cmake_build` implies a cmake dependency). For each dependency, it loads the dependency recipe via `RecipeLoader`, generates a sub-plan, and embeds it in the parent plan's `Dependencies` field. With `IncludeRuntimeDeps`, which the sandbox sets, a tool's `runtime_dependencies` are embedded the same way, and each entry names its own in `RuntimeDependencies`.
+When `RecipeLoader` is provided to `GeneratePlan()`, the plan generator recursively resolves all dependencies declared in the recipe's `dependencies` field, plus implicit dependencies from actions (e.g., `cmake_build` implies a cmake dependency). For each dependency, it loads the dependency recipe via `RecipeLoader`, generates a sub-plan, and embeds it in the parent plan's `Dependencies` field. With `IncludeRuntimeDeps`, which the sandbox sets, a tool's `runtime_dependencies` are embedded the same way, and each entry names its own in `RuntimeDependencies`. `RuntimeOnlyDependencies` names the embedded tools that an entry isn't built against, so they stay out of a source build's environment.
 
 The plan format (v3) stores dependencies as a recursive tree of `DependencyPlan` entries. Each entry contains the tool name, version, its own nested dependencies, and the resolved installation steps. The `Platform` field on `InstallationPlan` records the OS, architecture, and Linux family the plan was generated for.
 

@@ -378,7 +378,7 @@ func (e *Executor) GeneratePlan(ctx context.Context, cfg PlanConfig) (*Installat
 	// This makes plans self-contained - they include all steps needed to install
 	// the tool and its dependencies. Dependencies form a tree structure.
 	var dependencies []DependencyPlan
-	var runtimeDependencies []string
+	var runtimeDependencies, runtimeOnlyDependencies []string
 	if cfg.RecipeLoader != nil {
 		processed := make(map[string]bool)
 		processed[e.recipe.Metadata.Name] = true // Avoid cycles back to root
@@ -388,6 +388,7 @@ func (e *Executor) GeneratePlan(ctx context.Context, cfg PlanConfig) (*Installat
 		}
 		dependencies = deps
 		runtimeDependencies = runtimeDepsForPlan(ctx, e.recipe, cfg)
+		runtimeOnlyDependencies = runtimeOnlyForPlan(ctx, e.recipe, deps, cfg)
 	}
 
 	// Compute plan-level deterministic flag: true only if ALL steps are deterministic
@@ -450,7 +451,8 @@ func (e *Executor) GeneratePlan(ctx context.Context, cfg PlanConfig) (*Installat
 		RecipeType:     string(e.recipe.Metadata.Type),
 		Binaries:       planBinaries,
 
-		RuntimeDependencies: runtimeDependencies,
+		RuntimeDependencies:     runtimeDependencies,
+		RuntimeOnlyDependencies: runtimeOnlyDependencies,
 	}, nil
 }
 
@@ -893,6 +895,45 @@ func runtimeDepsForPlan(ctx context.Context, r *recipe.Recipe, cfg PlanConfig) [
 	return names
 }
 
+// runtimeOnlyForPlan returns the tools in deps, the dependency plans of r, that
+// r doesn't reach through install-time dependencies alone.
+func runtimeOnlyForPlan(ctx context.Context, r *recipe.Recipe, deps []DependencyPlan, cfg PlanConfig) []string {
+	if !cfg.IncludeRuntimeDeps || cfg.RecipeLoader == nil {
+		return nil
+	}
+	target := planTarget(cfg)
+	installTime := make(map[string]bool)
+	var reach func(r *recipe.Recipe)
+	reach = func(r *recipe.Recipe) {
+		for name := range actions.ResolveDependenciesForTarget(r, target.OS(), target).InstallTime {
+			if installTime[name] {
+				continue
+			}
+			installTime[name] = true
+			// One that doesn't load isn't in deps, or has failed the plan.
+			if depRecipe, err := cfg.RecipeLoader.GetWithContext(ctx, name, recipe.LoaderOptions{
+				RequireEmbedded: cfg.RequireEmbedded,
+			}); err == nil {
+				reach(depRecipe)
+			}
+		}
+	}
+	reach(r)
+
+	var names []string
+	var collect func(deps []DependencyPlan)
+	collect = func(deps []DependencyPlan) {
+		for _, dep := range deps {
+			if !installTime[dep.Tool] {
+				names = append(names, dep.Tool)
+			}
+			collect(dep.Dependencies)
+		}
+	}
+	collect(deps)
+	return names
+}
+
 // generateDependencyPlans generates nested dependency plans for all install-time dependencies,
 // and for a tool's runtime dependencies when cfg.IncludeRuntimeDeps is set.
 // Each dependency is represented as a DependencyPlan with its own nested dependencies,
@@ -1036,7 +1077,8 @@ func generateSingleDependencyPlan(
 		Verify:       verify,
 		RecipeType:   plan.RecipeType,
 
-		RuntimeDependencies: runtimeDepsForPlan(ctx, depRecipe, cfg),
+		RuntimeDependencies:     runtimeDepsForPlan(ctx, depRecipe, cfg),
+		RuntimeOnlyDependencies: runtimeOnlyForPlan(ctx, depRecipe, nestedDeps, cfg),
 	}, nil
 }
 
