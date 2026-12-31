@@ -109,7 +109,9 @@ type PlanConfig struct {
 	// IncludeRuntimeDeps names the runtime dependencies of the tool and of its
 	// dependencies in the plan, and puts those of tools into it. Those of a
 	// library are only named, since an ordinary install doesn't bring them
-	// either: it links the library to the ones that are there. Without the
+	// either: it links the library to the ones that are there. For a tool that
+	// a step's `dependencies` bring, the plan has more than an ordinary install,
+	// which leaves that tool's runtime dependencies out (#3066). Without the
 	// setting, a plan holds only what a recipe needs at install time. The sandbox
 	// sets it, since it installs from nothing but the plan. `tsuku eval` does
 	// not, so golden files stay as they are. Needs RecipeLoader.

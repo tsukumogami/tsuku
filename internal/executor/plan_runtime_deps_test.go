@@ -142,6 +142,9 @@ func TestGeneratePlan_RuntimeDepsCircleAndDepth(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := validateResourceLimits(&InstallationPlan{Dependencies: plan.Dependencies[0].Dependencies}); err != nil {
+		t.Errorf("a plan one level less deep is refused: %v", err)
+	}
 	e, err := New(root)
 	if err != nil {
 		t.Fatal(err)
@@ -177,6 +180,9 @@ func TestExecutePlan_LinksDependencyToItsRuntimeDependency(t *testing.T) {
 	}
 	for _, tool := range needed {
 		if _, err := exec.LookPath(tool); err != nil {
+			if os.Getenv("GITHUB_ACTIONS") == "true" {
+				t.Fatalf("%s not on PATH: this test has to run in the hosted checks", tool)
+			}
 			t.Skipf("%s not on PATH", tool)
 		}
 	}

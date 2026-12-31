@@ -91,9 +91,11 @@ worth repeating from a fresh `tsuku eval` before you trust the result.
 
 For a recipe with `runtime_dependencies`, or one that depends on a library that has
 them, use `--sandbox` with the recipe or the tool's name instead. The plan `--sandbox`
-makes itself has what an ordinary install brings: a tool's runtime dependencies are
-installed, and a library is linked to the ones that are there. A library's runtime
-dependencies are installed only if they're in its `dependencies` too. The plan from
+makes itself installs a tool's runtime dependencies and links a library to the ones
+that are there. A library's runtime dependencies are installed only if they're in its
+`dependencies` too. If a step's `dependencies` name a tool with `runtime_dependencies`,
+an ordinary install leaves those out and the sandbox doesn't, so check that case with an
+ordinary install as well. The plan from
 `tsuku eval` leaves all of this out, so the program can fail to start on an image that
 lacks the library.
 
