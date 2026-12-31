@@ -647,11 +647,14 @@ tsuku update --all
 tsuku update --all --dry-run
 ```
 
+`tsuku outdated` lists a tool when its active version has an update. Older versions
+installed beside it aren't checked or listed.
+
 "All tools are up to date!" from `tsuku outdated` means that every tool was
 checked, apart from those pinned to an exact version, which it leaves out. A tool
 it couldn't check is named on stderr with the reason. That's the case when its
-recipe or its latest version couldn't be loaded, and always when its recipe
-doesn't say where versions come from:
+recipe or its latest version couldn't be loaded, when none of its versions on disk
+is active, and always when its recipe doesn't say where versions come from:
 
 ```
 Couldn't check for updates:

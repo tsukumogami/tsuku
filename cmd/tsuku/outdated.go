@@ -33,6 +33,9 @@ var outdatedCmd = &cobra.Command{
 	Short: "Check for outdated tools",
 	Long: `Check for newer versions of installed tools.
 
+A tool is listed when its active version has an update. Older versions
+installed beside it aren't checked.
+
 Tools that couldn't be checked are named on stderr with the reason, and with
 --json in "unchecked" too. The exit code stays 0. Tools pinned to an exact
 version are left out.`,
@@ -93,8 +96,8 @@ version are left out.`,
 		var toolUpdates []updateInfo
 		var heldTools []*toolsource.Held
 
-		// A tool is listed once per installed version, and reported once. List
-		// sorts by name, so the versions of a tool follow each other.
+		// Without an active version, a tool gets here once per installed version,
+		// and is reported once. List sorts by name, so these follow each other.
 		var unchecked []uncheckedTool
 		couldNotCheck := func(name string, err error) {
 			if n := len(unchecked); n == 0 || unchecked[n-1].Name != name {
@@ -102,9 +105,17 @@ version are left out.`,
 			}
 		}
 
+		hasActive := make(map[string]bool)
 		for _, tool := range tools {
-			// A "dev" that isn't active any more has been replaced.
-			if tool.Version == executor.DevVersion && !tool.IsActive {
+			if tool.IsActive {
+				hasActive[tool.Name] = true
+			}
+		}
+
+		for _, tool := range tools {
+			// List returns one entry per installed version. An update replaces
+			// the active one, so that's the one to check.
+			if !tool.IsActive && hasActive[tool.Name] {
 				continue
 			}
 
@@ -121,6 +132,11 @@ version are left out.`,
 				continue
 			}
 
+			if !tool.IsActive {
+				couldNotCheck(tool.Name, errors.New("none of its versions on disk is active"))
+				continue
+			}
+
 			// Load recipe using source-directed loading
 			r, err := loadRecipeForTool(ctx, tool.Name, state, cfg)
 			if err != nil {
@@ -129,19 +145,16 @@ version are left out.`,
 			}
 
 			if err := noUpdatesFor(tool.Name, r); err != nil {
-				if !jsonOutput && tool.IsActive {
+				if !jsonOutput {
 					printInfof("%v\n", err)
 				}
 				continue
 			}
 
 			// A tool whose source changed isn't an ordinary update: the
-			// version its recipe offers belongs to another program. It's
-			// listed once, for its active version.
+			// version its recipe offers belongs to another program.
 			if held := heldUpdate(ctx, tool.Name, state, r); held != nil {
-				if tool.IsActive {
-					heldTools = append(heldTools, held)
-				}
+				heldTools = append(heldTools, held)
 				continue
 			}
 
