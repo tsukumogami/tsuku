@@ -180,6 +180,26 @@ func TestDirectoryInstall_KeepsContentThatReplacedTheArchive(t *testing.T) {
 	}
 }
 
+// A step can put content of the same size at the archive's path right after the
+// extraction, before the file's modification time can show it.
+func TestDirectoryInstall_KeepsContentOfTheSameSize(t *testing.T) {
+	t.Parallel()
+	ctx := newDirectoryInstall(t, packedFile{"data.tar.gz", tarGz(t, packedFile{"bin/tool", "tool"})})
+	archive := filepath.Join(ctx.WorkDir, "data.tar.gz")
+	info, err := os.Stat(archive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	extractArchive(t, ctx, map[string]any{"archive": "data.tar.gz", "format": "tar.gz"})
+	if err := os.WriteFile(archive, bytes.Repeat([]byte("x"), int(info.Size())), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(archive, info.ModTime(), info.ModTime()); err != nil {
+		t.Fatal(err)
+	}
+	wantFiles(t, installDirectory(t, ctx, "bin/tool"), "bin/tool", "data.tar.gz")
+}
+
 func TestDirectoryInstall_KeepsArchiveNamedInOutputs(t *testing.T) {
 	t.Parallel()
 	ctx := newDirectoryInstall(t, packedFile{"tool-1.0.0.zip", zipArchive(t, packedFile{"bin/tool", "tool"})})
@@ -208,25 +228,36 @@ func TestDirectoryInstall_SeveralArchives(t *testing.T) {
 }
 
 // download_archive has a directory copy of its own, for plans that name it.
-func TestDownloadArchive_LeavesOutExtractedArchive(t *testing.T) {
+func TestDownloadArchive_ExtractedArchive(t *testing.T) {
 	t.Parallel()
 	const url = "https://example.invalid/tool.tar.gz"
-	src := filepath.Join(t.TempDir(), "tool.tar.gz")
-	if err := os.WriteFile(src, []byte(tarGz(t, packedFile{"bin/tool", "tool"})), 0644); err != nil {
-		t.Fatal(err)
+	for name, tt := range map[string]struct {
+		binaries []any
+		want     []string
+	}{
+		"left out":          {[]any{"bin/tool"}, []string{"bin/tool"}},
+		"named in binaries": {[]any{"bin/tool", "tool.tar.gz"}, []string{"bin/tool", "tool.tar.gz"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			src := filepath.Join(t.TempDir(), "tool.tar.gz")
+			if err := os.WriteFile(src, []byte(tarGz(t, packedFile{"bin/tool", "tool"})), 0644); err != nil {
+				t.Fatal(err)
+			}
+			ctx := newDirectoryInstall(t)
+			ctx.DownloadCacheDir = filepath.Join(t.TempDir(), "downloads")
+			if err := NewDownloadCache(ctx.DownloadCacheDir).Save(url, src, ""); err != nil {
+				t.Fatal(err)
+			}
+			err := (&DownloadArchiveAction{}).Execute(ctx, map[string]any{
+				"url":          url,
+				"binaries":     tt.binaries,
+				"install_mode": "directory",
+			})
+			if err != nil {
+				t.Fatalf("download_archive: %v", err)
+			}
+			wantFiles(t, filesUnder(t, ctx.InstallDir), tt.want...)
+		})
 	}
-	ctx := newDirectoryInstall(t)
-	ctx.DownloadCacheDir = filepath.Join(t.TempDir(), "downloads")
-	if err := NewDownloadCache(ctx.DownloadCacheDir).Save(url, src, ""); err != nil {
-		t.Fatal(err)
-	}
-	err := (&DownloadArchiveAction{}).Execute(ctx, map[string]any{
-		"url":          url,
-		"binaries":     []any{"bin/tool"},
-		"install_mode": "directory",
-	})
-	if err != nil {
-		t.Fatalf("download_archive: %v", err)
-	}
-	wantFiles(t, filesUnder(t, ctx.InstallDir), "bin/tool")
 }

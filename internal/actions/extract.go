@@ -207,7 +207,7 @@ func (a *ExtractAction) Execute(ctx *ExecutionContext, params map[string]interfa
 	reporter := ctx.GetReporter()
 	reporter.Status(fmt.Sprintf("   Extracting: %s", archiveName))
 
-	archiveInfo := statArchive(archivePath)
+	sum := archiveSum(archivePath)
 
 	// Extract based on format
 	var err error
@@ -224,7 +224,7 @@ func (a *ExtractAction) Execute(ctx *ExecutionContext, params map[string]interfa
 		return err
 	}
 
-	ctx.rememberExtracted(archivePath, archiveInfo)
+	ctx.rememberExtracted(archivePath, sum)
 	return nil
 }
 

@@ -8,7 +8,6 @@ import (
 )
 
 // CopyDirectory recursively copies a directory from src to dst, preserving symlinks
-// This is the canonical implementation used by all actions
 func CopyDirectory(src, dst string) error {
 	return CopyDirectoryExcluding(src, dst, "")
 }
@@ -22,7 +21,7 @@ func CopyDirectoryExcluding(src, dst, exclude string) error {
 
 // copyDirectory is CopyDirectoryExcluding with skipFile, which leaves out each
 // regular file it returns true for. A nil skipFile leaves out none.
-func copyDirectory(src, dst, exclude string, skipFile func(path string, info os.FileInfo) bool) error {
+func copyDirectory(src, dst, exclude string, skipFile func(path string) (bool, error)) error {
 	return filepath.Walk(src, func(path string, info os.FileInfo, err error) error {
 		if err != nil {
 			return err
@@ -63,8 +62,10 @@ func copyDirectory(src, dst, exclude string, skipFile func(path string, info os.
 			return os.MkdirAll(targetPath, info.Mode())
 		}
 
-		if skipFile != nil && skipFile(path, info) {
-			return nil
+		if skipFile != nil {
+			if skip, err := skipFile(path); err != nil || skip {
+				return err
+			}
 		}
 
 		// Copy file

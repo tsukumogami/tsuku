@@ -1,49 +1,47 @@
 package actions
 
-import (
-	"os"
-	"path/filepath"
-)
+import "path/filepath"
 
-// statArchive describes the archive at path before its extraction, or returns
-// nil when it isn't a regular file.
-func statArchive(path string) os.FileInfo {
-	info, err := os.Lstat(path)
-	if err != nil || !info.Mode().IsRegular() {
-		return nil
+// archiveSum returns the checksum of the archive at path before its extraction.
+// It returns "" when the file can't be read, which the extraction reports.
+func archiveSum(path string) string {
+	sum, err := computeSHA256(path)
+	if err != nil {
+		return ""
 	}
-	return info
+	return sum
 }
 
-// rememberExtracted records that the archive at path was extracted. info
-// describes the file as it was before the extraction, so that a file which has
-// replaced it since is told apart from it.
-func (ctx *ExecutionContext) rememberExtracted(path string, info os.FileInfo) {
-	if info == nil {
+// rememberExtracted records that the archive at path was extracted. sum is the
+// archive's checksum from before the extraction.
+func (ctx *ExecutionContext) rememberExtracted(path, sum string) {
+	if sum == "" {
 		return
 	}
 	if ctx.extractedArchives == nil {
-		ctx.extractedArchives = make(map[string]os.FileInfo)
+		ctx.extractedArchives = make(map[string]string)
 	}
-	ctx.extractedArchives[filepath.Clean(path)] = info
+	ctx.extractedArchives[filepath.Clean(path)] = sum
 }
 
 // isExtractedArchive reports whether the file at path is still the archive that
 // was extracted. An archive can hold a file with its own path, and a later step
-// can write there too. Either is content: extraction truncates and rewrites the
-// file in place, so size and modification time are compared besides identity.
-func (ctx *ExecutionContext) isExtractedArchive(path string, info os.FileInfo) bool {
-	archive, ok := ctx.extractedArchives[filepath.Clean(path)]
-	return ok &&
-		os.SameFile(archive, info) &&
-		archive.Size() == info.Size() &&
-		archive.ModTime().Equal(info.ModTime())
+// can write there too. Either is content, and only the checksum tells it apart
+// for certain: the file is rewritten in place, perhaps with the same size and
+// within the resolution of its modification time.
+func (ctx *ExecutionContext) isExtractedArchive(path string) (bool, error) {
+	want, ok := ctx.extractedArchives[filepath.Clean(path)]
+	if !ok {
+		return false, nil
+	}
+	got, err := computeSHA256(path)
+	return got == want, err
 }
 
 // copyWorkDir copies the work directory to the install directory. It leaves out
 // the .install directory, which the install directory usually is, and the
-// archives that were extracted, which nothing needs once their content is
-// there. An archive the recipe names in outputs is copied.
+// archives that were extracted. An archive the recipe names in outputs is
+// copied.
 func copyWorkDir(ctx *ExecutionContext, outputs []string) error {
 	vars := GetStandardVars(ctx.Version, ctx.InstallDir, ctx.WorkDir, ctx.LibsDir)
 	named := make(map[string]bool, len(outputs))
@@ -51,11 +49,14 @@ func copyWorkDir(ctx *ExecutionContext, outputs []string) error {
 		named[filepath.Join(ctx.WorkDir, ExpandVars(output, vars))] = true
 	}
 
-	return copyDirectory(ctx.WorkDir, ctx.InstallDir, ".install", func(path string, info os.FileInfo) bool {
-		if named[filepath.Clean(path)] || !ctx.isExtractedArchive(path, info) {
-			return false
+	return copyDirectory(ctx.WorkDir, ctx.InstallDir, ".install", func(path string) (bool, error) {
+		if named[filepath.Clean(path)] {
+			return false, nil
 		}
-		ctx.Log().Debug("leaving out extracted archive", "path", path)
-		return true
+		skip, err := ctx.isExtractedArchive(path)
+		if skip {
+			ctx.Log().Debug("leaving out extracted archive", "path", path)
+		}
+		return skip, err
 	})
 }
