@@ -224,12 +224,13 @@ if [[ -z "$PLATFORMS" ]]; then
     exit 2
 fi
 
-# make_plan <os:arch:family> [<tsuku eval argument>...]: the recipe's plan for that platform
+# make_plan <os:arch:family> [<tsuku eval argument>...]: the recipe's plan for that platform,
+# without its runtime dependencies, which no golden file has
 make_plan() {
     local os arch family
     IFS=: read -r os arch family <<< "$1"
     shift
-    local args=(--recipe "$RECIPE_PATH" --os "$os" --arch "$arch" --install-deps "$@")
+    local args=(--recipe "$RECIPE_PATH" --os "$os" --arch "$arch" --install-deps --no-runtime-deps "$@")
     if [[ -n "$family" ]]; then
         args+=(--linux-family "$family")
     fi

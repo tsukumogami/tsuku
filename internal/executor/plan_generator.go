@@ -113,8 +113,9 @@ type PlanConfig struct {
 	// a step's `dependencies` bring, the plan has more than an ordinary install,
 	// which leaves that tool's runtime dependencies out (#3066). Without the
 	// setting, a plan holds only what a recipe needs at install time. The sandbox
-	// sets it, since it installs from nothing but the plan. `tsuku eval` does
-	// not, so golden files stay as they are. Needs RecipeLoader.
+	// and `tsuku eval` set it, since `tsuku install --plan` installs from nothing
+	// but the plan. Golden files are made without it (`--no-runtime-deps`). Needs
+	// RecipeLoader.
 	IncludeRuntimeDeps bool
 	// KeyCacheDir is where the PGP keys for signature checks are cached. If
 	// empty, the executor's own directory is used (see SetKeyCacheDir), and

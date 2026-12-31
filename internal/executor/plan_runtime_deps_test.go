@@ -84,7 +84,7 @@ func TestGeneratePlan_IncludeRuntimeDeps(t *testing.T) {
 		t.Errorf("dependencies = %q, want %q", got, want)
 	}
 
-	// Without the setting, as for `tsuku eval`, nothing in the plan changes.
+	// Without the setting, as for golden files, nothing in the plan changes.
 	plan, err = generateWithRuntimeDeps(t, root, loader, false)
 	if err != nil {
 		t.Fatal(err)

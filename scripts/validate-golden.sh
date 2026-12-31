@@ -569,8 +569,9 @@ if is_recipe_excluded_from_code_validation "$RECIPE"; then
 fi
 
 # Generate a plan, constrained by a golden file, without the fields that change every time
+# and without the runtime dependencies, which no golden file has
 make_plan() {  # make_plan <recipe path> <golden file> <version> <os> <arch> <family>
-    local args=(--recipe "$1" --os "$4" --arch "$5" --version "$3" --install-deps --pin-from "$2")
+    local args=(--recipe "$1" --os "$4" --arch "$5" --version "$3" --install-deps --no-runtime-deps --pin-from "$2")
     if [[ -n "$6" ]]; then
         args+=(--linux-family "$6")
     fi

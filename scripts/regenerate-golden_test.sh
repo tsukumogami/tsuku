@@ -100,6 +100,7 @@ check "succeeds" [ "$rc" -eq 0 ]
 check "makes the plan for the version an install picks" plans_are v1.2.0-linux-amd64.json
 check "stores the plan without its date" [ "$(jq -c . "$plans/v1.2.0-linux-amd64.json")" = '{"tool":"foo","version":"1.2.0"}' ]
 check "makes the plan only once" [ "$(grep -c '^eval ' "$CALLS")" -eq 1 ]
+check "leaves the runtime dependencies out" [ "$(grep -c '^eval .*--no-runtime-deps' "$CALLS.args")" -eq 1 ]
 check "reads recipes only from the checkout" only_the_checkout
 check "keeps the background updater off" updater_off
 

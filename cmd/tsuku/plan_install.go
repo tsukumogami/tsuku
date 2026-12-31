@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 
+	"github.com/tsukumogami/tsuku/internal/actions"
 	"github.com/tsukumogami/tsuku/internal/config"
 	"github.com/tsukumogami/tsuku/internal/executor"
 	"github.com/tsukumogami/tsuku/internal/install"
@@ -121,6 +122,10 @@ func runPlanBasedInstall(planPath, toolName string) error {
 		}
 		installOpts.DesktopFiles = exec.GetDesktopFiles()
 
+		// Like an ordinary install, start the tool through a wrapper that has
+		// the tools it needs at run time on PATH.
+		installOpts.RuntimeDependencies = planRuntimeDeps(plan, mgr, warnf)
+
 		// Install to permanent location.
 		// Plan-based installs are always user-initiated via `tsuku install --plan`, so tag
 		// every event with SourceManual.
@@ -141,9 +146,10 @@ func runPlanBasedInstall(planPath, toolName string) error {
 		// shell caches they touched.
 		finishPostInstall(cfg, mgr, effectiveToolName, plan.Version, exec.GetCleanupActions(), warnf)
 
-		// Update state to mark as explicit installation
+		// Update state to mark as explicit installation, with what the tool runs with
 		err = mgr.GetState().UpdateTool(effectiveToolName, func(ts *install.ToolState) {
 			ts.IsExplicit = true
+			ts.RuntimeDependencies = mapKeys(installOpts.RuntimeDependencies)
 		})
 		if err != nil {
 			printInfof("Warning: failed to update state: %v\n", err)
@@ -165,6 +171,40 @@ func runPlanBasedInstall(planPath, toolName string) error {
 	}
 
 	return nil
+}
+
+// planRuntimeDeps returns the tools and libraries that the tool of an external
+// plan needs at run time, with their versions, as resolveRuntimeDeps does for a
+// recipe: those the plan names, and otherwise those that the actions of its
+// steps need, such as nodejs for npm_exec. The second kind is found in plans
+// that name none, too. A library has no program to start, so it gets none.
+func planRuntimeDeps(plan *executor.InstallationPlan, mgr *install.Manager, warnf warnFunc) map[string]string {
+	if plan.RecipeType == recipe.RecipeTypeLibrary {
+		return nil
+	}
+	r := &recipe.Recipe{Metadata: recipe.MetadataSection{
+		Name:                plan.Tool,
+		RuntimeDependencies: plan.RuntimeDependencies,
+	}}
+	for _, step := range plan.Steps {
+		r.Steps = append(r.Steps, recipe.Step{Action: step.Action, Params: step.Params})
+	}
+
+	// The plan's own versions come first: another one may be the active version.
+	// The tool's own dependency goes before one of the same name further down.
+	planned := make(map[string]string)
+	var collect func(deps []executor.DependencyPlan)
+	collect = func(deps []executor.DependencyPlan) {
+		for _, dep := range deps {
+			collect(dep.Dependencies)
+		}
+		for _, dep := range deps {
+			planned[dep.Tool] = dep.Version
+		}
+	}
+	collect(plan.Dependencies)
+
+	return runtimeDepVersions(actions.ResolveDependencies(r).Runtime, planned, mgr, warnf)
 }
 
 // isSystemDependencyRecipe returns true if the plan only contains require_system steps.
