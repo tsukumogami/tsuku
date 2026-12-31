@@ -106,9 +106,10 @@ alone, so reinstall a dependency by naming it. Anything the tool keeps in
 
 `--reinstall` re-runs the plan stored when the tool was installed, so it picks up
 a fix in tsuku itself but not a fix in the recipe — the stored plan still
-describes the old steps. Add `--fresh` to regenerate the plan from the current
-recipe: `tsuku install <tool> --fresh --reinstall`. Repairing modified files is
-the case where you want the stored plan, since it is what produced the originals.
+describes the old steps. A line on stderr says that the stored plan was used. Add
+`--fresh` to regenerate the plan from the current recipe: `tsuku install <tool>
+--fresh --reinstall`. Repairing modified files is the case where you want the
+stored plan, since it is what produced the originals.
 
 If the recipe of one of the tool's dependencies can't be fetched or read, `--reinstall`
 and `--fresh` can exit 8. The installed version stays as it is, so try

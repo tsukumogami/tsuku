@@ -26,6 +26,7 @@ type planRetrievalConfig struct {
 	Tool              string               // Tool name
 	VersionConstraint string               // The version to install (e.g., "14.1.0", "", "@lts")
 	Fresh             bool                 // If true, skip cache and regenerate plan
+	Reinstall         bool                 // If true, say so when the stored plan is used
 	OS                string               // Target OS (defaults to runtime.GOOS)
 	Arch              string               // Target arch (defaults to runtime.GOARCH)
 	DownloadCacheDir  string               // Directory for download cache (enables caching during Decompose)
@@ -196,6 +197,9 @@ func getOrGeneratePlanWith(
 			if execPlan != nil {
 				if err := executor.ValidateCachedPlan(execPlan, cacheKey); err == nil {
 					reporter.Status(fmt.Sprintf("Using cached plan for %s@%s", cfg.Tool, resolvedVersion))
+					if cfg.Reinstall {
+						reporter.Log("Reinstalling %s@%s from its stored plan. If its recipe has been repaired since, add --fresh to use the new recipe.", cfg.Tool, resolvedVersion)
+					}
 					return execPlan, nil
 				}
 				reporter.Status("Cached plan invalid, regenerating...")
@@ -750,6 +754,7 @@ func installWithDependencies(ctx context.Context, args installArgs, visited map[
 		Tool:              toolName,
 		VersionConstraint: reqVersion,
 		Fresh:             installFresh,
+		Reinstall:         reinstall,
 		DownloadCacheDir:  cfg.DownloadCacheDir,
 		RecipeLoader:      loader,
 		RequireEmbedded:   installRequireEmbedded,

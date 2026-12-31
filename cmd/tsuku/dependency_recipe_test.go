@@ -137,6 +137,8 @@ func TestInstall_StoredPlanAndDependencyRecipeLoadFailure(t *testing.T) {
 	installReinstall = true
 	if out := again(localRecipes(), registryAnswering(t, http.StatusServiceUnavailable)); out.exited {
 		t.Errorf("with the stored plan: exited with code %d, stderr = %q", out.exit, out.stderr)
+	} else if !strings.Contains(out.stderr, "from its stored plan") || !strings.Contains(out.stderr, "--fresh") {
+		t.Errorf("stderr = %q, want it to say that the stored plan was used and to name --fresh", out.stderr)
 	}
 
 	installFresh = true

@@ -446,8 +446,8 @@ func init() {
 	// .tsuku.toml named. Use --yes to answer consent questions.
 	installCmd.Flags().BoolVar(&installForce, "force", false,
 		"Skip security warnings and replace a tool installed from another source; with --from, also replace an existing local recipe")
-	installCmd.Flags().BoolVar(&installFresh, "fresh", false, "Force fresh plan generation, bypassing cached plans")
-	installCmd.Flags().BoolVar(&installReinstall, "reinstall", false, "Re-run the installation even if the version is already installed, replacing the files on disk")
+	installCmd.Flags().BoolVar(&installFresh, "fresh", false, "Make a new plan from the current recipe instead of using the stored one; for an installed version, use it with --reinstall")
+	installCmd.Flags().BoolVar(&installReinstall, "reinstall", false, "Re-run the installation even if the version is already installed, replacing the files on disk; a tool's stored plan is used unless you add --fresh")
 	installCmd.Flags().BoolVar(&installJSON, "json", false, "Emit structured JSON error output on failure")
 	installCmd.Flags().StringVar(&installPlanPath, "plan", "", "Install from a pre-computed plan file (use '-' for stdin)")
 	installCmd.Flags().BoolVar(&installSandbox, "sandbox", false, "Run installation in an isolated container for testing")

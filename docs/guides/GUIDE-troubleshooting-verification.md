@@ -188,6 +188,17 @@ Got: def456...
 
 ## General Troubleshooting
 
+### Reinstalling doesn't help
+
+`tsuku install yourtool --reinstall` repeats the stored plan, the steps from when that version was installed. That brings back modified or corrupted files, but if the recipe was at fault and has been repaired since, the old fault comes back too. Get the current recipe and make a new plan from it:
+
+```bash
+tsuku update-registry
+tsuku install yourtool --reinstall --fresh
+```
+
+A library always gets a new plan, so it doesn't need `--fresh`.
+
 ### Enable verbose output
 
 ```bash
