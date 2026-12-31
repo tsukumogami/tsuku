@@ -29,6 +29,7 @@ func scriptRecipe(name, script string, runtimeDeps ...string) *recipe.Recipe {
 		Steps: []recipe.Step{{Action: "run_command", Params: map[string]any{
 			"command": "mkdir -p {install_dir}/bin && printf '#!/bin/sh\\n" + script + "\\n' > " + bin + " && chmod 0755 " + bin,
 		}}},
+		Verify: &recipe.VerifySection{Command: name},
 	}
 }
 
@@ -91,6 +92,53 @@ func TestEvalThenInstallPlan_ProgramFindsItsRuntimeDependency(t *testing.T) {
 	}
 	if want := []string{interpreter}; !reflect.DeepEqual(ts.RuntimeDependencies, want) {
 		t.Errorf("recorded runtime dependencies = %v, want %v", ts.RuntimeDependencies, want)
+	}
+}
+
+// A program that the system's package manager installs isn't in the tool's
+// directory. What tsuku leaves on PATH for it mustn't hide the system's one.
+func TestInstall_RuntimeDependenciesDontHideASystemProgram(t *testing.T) {
+	for name, installIt := range map[string]func(t *testing.T){
+		"from a plan": func(t *testing.T) {
+			got := runCommandOutcome(t, func() error { evalCmd.Run(evalCmd, []string{needyTool}); return nil })
+			planPath := filepath.Join(t.TempDir(), "plan.json")
+			if err := os.WriteFile(planPath, []byte(got.stdout), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			installPlanFile(t, planPath)
+		},
+		"from the recipe": func(t *testing.T) {
+			err := runInstallWithReporter(globalCtx, installArgs{
+				Tool: needyTool, IsExplicit: true, Reporter: &countingReporter{},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := newBgUpdate(t)
+			noNetwork(t)
+			loader.CacheRecipe(interpreter, scriptRecipe(interpreter, "echo interpreted"))
+			loader.CacheRecipe(needyTool, &recipe.Recipe{
+				Metadata: recipe.MetadataSection{Name: needyTool, RuntimeDependencies: []string{interpreter}},
+				Steps:    []recipe.Step{{Action: "run_command", Params: map[string]any{"command": "true"}}},
+				Verify:   &recipe.VerifySection{Command: "true"},
+			})
+			installIt(t)
+
+			system := t.TempDir()
+			program := filepath.Join(system, needyTool)
+			if err := os.WriteFile(program, []byte("#!/bin/sh\necho system\n"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			cmd := exec.Command("/bin/sh", "-c", needyTool)
+			cmd.Env = []string{"PATH=" + b.cfg.CurrentDir + ":" + system}
+			out, err := cmd.CombinedOutput()
+			if err != nil || strings.TrimSpace(string(out)) != "system" {
+				t.Errorf("the system's program: %v, printed %q", err, out)
+			}
+		})
 	}
 }
 

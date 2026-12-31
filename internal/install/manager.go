@@ -571,13 +571,24 @@ func (m *Manager) createSymlinksForBinaries(ctx context.Context, toolName, versi
 // createWrappersForBinaries creates wrapper scripts for all binaries provided by a tool.
 // Wrapper scripts prepend runtime dependency bin directories to PATH before exec'ing the real binary.
 // ctx is accepted for future cancellation hooks.
+//
+// A binary that isn't in the tool's directory gets the plain link it would have
+// without runtime dependencies. The system's package manager installs such a
+// program, and a shell passes over a link that leads nowhere and finds it. A
+// wrapper would be found first and fail.
 func (m *Manager) createWrappersForBinaries(ctx context.Context, toolName, version string, binaries []string, runtimeDeps map[string]string) error {
 	if len(binaries) == 0 {
 		// Fallback: create wrapper for tool with same name as binary
-		return m.createBinaryWrapper(ctx, toolName, version, filepath.Join("bin", toolName), runtimeDeps)
+		binaries = []string{filepath.Join("bin", toolName)}
 	}
 
 	for _, binary := range binaries {
+		if _, err := os.Stat(filepath.Join(m.config.ToolDir(toolName, version), binary)); os.IsNotExist(err) {
+			if err := m.createBinarySymlink(ctx, toolName, version, binary); err != nil {
+				return fmt.Errorf("failed to create symlink for %s: %w", binary, err)
+			}
+			continue
+		}
 		if err := m.createBinaryWrapper(ctx, toolName, version, binary, runtimeDeps); err != nil {
 			return fmt.Errorf("failed to create wrapper for %s: %w", binary, err)
 		}
