@@ -78,7 +78,7 @@ When `tsuku install curl --sandbox` runs:
 
 **Deduplication at execution time**: During plan execution, the executor checks whether each dependency's installation directory already exists before running its steps (`internal/executor/executor.go`, line 595). If the directory exists, the dependency is skipped. This makes it safe for the same dependency to appear in multiple subtrees of the plan - it's only installed once.
 
-**Resource limits**: The executor validates dependency tree depth (max 5 levels) and total dependency count (max 100) before beginning installation (`validateResourceLimits()` in `internal/executor/executor.go`, line 813). Plans exceeding these limits are rejected immediately. This prevents pathological cases from recipes with runaway transitive dependencies.
+**Resource limits**: The executor validates dependency tree depth (max 10 levels) and total dependency count (max 100) before beginning installation (`validateResourceLimits()` in `internal/executor/executor.go`, line 813). Plans exceeding these limits are rejected immediately. This prevents pathological cases from recipes with runaway transitive dependencies.
 
 **Missing dependency recipes**: When a dependency has no recipe in the registry, plan generation skips it silently. The executor assumes the dependency is available in the execution environment (e.g., a system-installed tool). If it's actually missing, the build fails at the step that invokes it.
 

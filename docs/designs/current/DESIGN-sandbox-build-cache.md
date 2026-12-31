@@ -352,7 +352,7 @@ Foundation images are tagged for quick existence checks:
 tsuku/sandbox-foundation:{family}-{hash16}
 ```
 
-The hash is computed from the generated Dockerfile content (which encodes the full dependency chain). If the Dockerfile is identical, the image tag is identical. This serves as a fast lookup before running `docker build`.
+The hash is computed from the generated Dockerfile and the dependency plan files it copies. The Dockerfile names each dependency but not its version or steps, so the plans are part of the hash. If both are identical, the image tag is identical. This serves as a fast lookup before running `docker build`.
 
 ### Targeted Mount Structure
 
@@ -423,8 +423,8 @@ func FlattenDependencies(plan *executor.InstallationPlan) []FlatDep
 // GenerateFoundationDockerfile creates a Dockerfile for the dependency chain.
 func GenerateFoundationDockerfile(packageImage string, deps []FlatDep) string
 
-// FoundationImageName returns the image tag based on Dockerfile content hash.
-func FoundationImageName(family string, dockerfile string) string
+// FoundationImageName returns the image tag based on a hash of the Dockerfile and the plan files.
+func FoundationImageName(family string, dockerfile string, plans ...[]byte) string
 
 // BuildFoundationImage builds the foundation image if it doesn't exist.
 // Creates a temp build context with the tsuku binary and dependency plans,
@@ -453,7 +453,7 @@ BuildFromDockerfile(ctx context.Context, imageName string, contextDir string) er
 2. `FlattenDependencies(plan)` extracts the dependency tree into a topologically ordered flat list (each entry preserves its own dependency subtree)
 3. If no deps, skip foundation image build (use package image directly with targeted mounts)
 4. `GenerateFoundationDockerfile()` creates the Dockerfile with per-dep RUN commands
-5. `FoundationImageName()` hashes the Dockerfile to produce the image tag
+5. `FoundationImageName()` hashes the Dockerfile and the dependency plans to produce the image tag
 6. `runtime.ImageExists()` checks if the image is cached
 7. If not cached, `BuildFoundationImage()` creates build context and calls `runtime.Build()`
 8. Docker layer caching means only new/changed dependencies are actually built

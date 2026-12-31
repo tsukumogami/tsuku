@@ -83,6 +83,12 @@ dependency tree and verify block, which would make the sandbox run pass for the
 wrong reason. `plan export` warns when it hands you one, and `install --plan` warns
 when it reads one.
 
+For a recipe with `runtime_dependencies`, or one that depends on a library that has
+them, use `--sandbox` with the recipe or the tool's name instead. The plan `--sandbox`
+makes itself installs the runtime dependencies and links to them. The plan from
+`tsuku eval` leaves them out, so the program can fail to start on an image that lacks
+the library.
+
 That warning means the plan declares no dependencies, no verification and no recipe
 type, and carries no marker saying that is deliberate -- so a sandbox run driven
 from it proves less than it appears to. It does not fire on `tsuku eval` output or

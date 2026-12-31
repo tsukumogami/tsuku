@@ -1,0 +1,258 @@
+package executor
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"reflect"
+	"runtime"
+	"strings"
+	"testing"
+
+	"github.com/tsukumogami/tsuku/internal/actions"
+	"github.com/tsukumogami/tsuku/internal/recipe"
+)
+
+// runtimeDepRecipes is a tool that needs a library at install time, which
+// needs another at run time only.
+func runtimeDepRecipes() (*recipe.Recipe, map[string]*recipe.Recipe) {
+	root := recipeWithStepDep("root", "outer")
+	root.Metadata.RuntimeDependencies = []string{"extra", "elsewhere"}
+	outer := recipeWithStepDep("outer")
+	outer.Metadata.Type = recipe.RecipeTypeLibrary
+	outer.Metadata.RuntimeDependencies = []string{"inner"}
+	elsewhere := recipeWithStepDep("elsewhere")
+	elsewhere.Metadata.SupportedOS = []string{"darwin"}
+	return root, map[string]*recipe.Recipe{
+		"outer": outer, "inner": recipeWithStepDep("inner"),
+		"extra": recipeWithStepDep("extra"), "elsewhere": elsewhere,
+	}
+}
+
+func generateWithRuntimeDeps(t *testing.T, root *recipe.Recipe, loader actions.RecipeLoader, include bool) (*InstallationPlan, error) {
+	t.Helper()
+	e, err := New(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(e.Cleanup)
+	return e.GeneratePlan(context.Background(), PlanConfig{
+		OS: "linux", Arch: "amd64", LinuxFamily: "debian",
+		RecipeSource: "test", PinnedVersion: "1.0.0",
+		RecipeLoader: loader, IncludeRuntimeDeps: include,
+	})
+}
+
+// depTree renders a dependency tree with each entry's runtime dependencies.
+func depTree(deps []DependencyPlan) string {
+	var parts []string
+	for _, d := range deps {
+		s := d.Tool
+		if len(d.RuntimeDependencies) > 0 {
+			s += "[" + strings.Join(d.RuntimeDependencies, ",") + "]"
+		}
+		if len(d.Dependencies) > 0 {
+			s += "(" + depTree(d.Dependencies) + ")"
+		}
+		parts = append(parts, s)
+	}
+	return strings.Join(parts, " ")
+}
+
+func TestGeneratePlan_IncludeRuntimeDeps(t *testing.T) {
+	root, recipes := runtimeDepRecipes()
+	loader := &mockRecipeLoader{recipes: recipes}
+
+	plan, err := generateWithRuntimeDeps(t, root, loader, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// "elsewhere" doesn't support the target, so it is left out as in an
+	// ordinary install.
+	if want := []string{"extra"}; !reflect.DeepEqual(plan.RuntimeDependencies, want) {
+		t.Errorf("runtime dependencies = %v, want %v", plan.RuntimeDependencies, want)
+	}
+	if got, want := depTree(plan.Dependencies), "extra outer[inner](inner)"; got != want {
+		t.Errorf("dependencies = %q, want %q", got, want)
+	}
+
+	// Without the setting, as for `tsuku eval`, nothing in the plan changes.
+	plan, err = generateWithRuntimeDeps(t, root, loader, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := depTree(plan.Dependencies), "outer"; got != want {
+		t.Errorf("dependencies without the setting = %q, want %q", got, want)
+	}
+	data, err := json.Marshal(plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(data), "runtime_dependencies") {
+		t.Errorf("plan without the setting names runtime dependencies: %s", data)
+	}
+}
+
+func TestGeneratePlan_RuntimeDepRecipeLoadFailure(t *testing.T) {
+	root, recipes := runtimeDepRecipes()
+	cause := &recipe.HTTPError{StatusCode: 503}
+	loader := &failingRecipeLoader{
+		mockRecipeLoader: mockRecipeLoader{recipes: recipes},
+		errs:             map[string]error{"inner": cause},
+	}
+	_, err := generateWithRuntimeDeps(t, root, loader, true)
+	var depErr *actions.DependencyRecipeError
+	if !errors.As(err, &depErr) || depErr.Name != "inner" {
+		t.Fatalf("error = %v, want a DependencyRecipeError for inner", err)
+	}
+}
+
+func TestPlanHash_RuntimeDependencies(t *testing.T) {
+	plan := func(top, nested []string) *InstallationPlan {
+		return &InstallationPlan{
+			Tool: "root", RuntimeDependencies: top,
+			Dependencies: []DependencyPlan{{Tool: "outer", RuntimeDependencies: nested}},
+		}
+	}
+	none := ComputePlanContentHash(plan(nil, nil))
+	if ComputePlanContentHash(plan([]string{"extra"}, nil)) == none ||
+		ComputePlanContentHash(plan(nil, []string{"inner"})) == none {
+		t.Error("the plan's hash doesn't depend on its runtime dependencies")
+	}
+}
+
+// TestExecutePlan_LinksDependencyToItsRuntimeDependency installs a program
+// from a plan and starts it. The program needs libouter, which needs libinner.
+// Nothing but the run paths the install adds leads to either, so the program
+// starts only if both the tool and its dependency were linked.
+func TestExecutePlan_LinksDependencyToItsRuntimeDependency(t *testing.T) {
+	needed := []string{"cc", "patchelf"}
+	if runtime.GOOS == "darwin" {
+		needed = []string{"cc", "install_name_tool"}
+	}
+	for _, tool := range needed {
+		if _, err := exec.LookPath(tool); err != nil {
+			t.Skipf("%s not on PATH", tool)
+		}
+	}
+	bottles := buildLinkedBottles(t)
+
+	// The order of a plan with the runtime dependencies named, read back from
+	// a file as `tsuku install --plan` does.
+	named := linkedPlan(bottles, true)
+	data, err := json.Marshal(named)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fromFile InstallationPlan
+	if err := json.Unmarshal(data, &fromFile); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := installAndStart(t, &fromFile); err != nil {
+		t.Errorf("the program doesn't start: %v\n%s", err, out)
+	}
+
+	// A plan from before the field installs as it did, and its program doesn't
+	// find the libraries. This also shows that the check above can fail.
+	if out, err := installAndStart(t, linkedPlan(bottles, false)); err == nil {
+		t.Errorf("the program starts without the run paths, so this test proves nothing: %s", out)
+	}
+}
+
+// buildLinkedBottles compiles the program and its two libraries, each into a
+// folder of its own laid out like an unpacked Homebrew bottle.
+func buildLinkedBottles(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	ext, shared, name := ".so", "-shared", func(lib string) string { return "-Wl,-soname," + lib }
+	var extra []string
+	if runtime.GOOS == "darwin" {
+		ext, shared, name = ".dylib", "-dynamiclib", func(lib string) string { return "-Wl,-install_name,@rpath/" + lib }
+		extra = []string{"-Wl,-headerpad_max_install_names"}
+	} else {
+		extra = []string{"-Wl,--allow-shlib-undefined"}
+	}
+	compile := func(out, src string, args ...string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(out), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		c := filepath.Join(dir, filepath.Base(out)+".c")
+		if err := os.WriteFile(c, []byte(src), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		args = append([]string{"-o", out, c}, append(args, extra...)...)
+		if msg, err := exec.Command("cc", args...).CombinedOutput(); err != nil {
+			t.Fatalf("cc %v: %v\n%s", args, err, msg)
+		}
+	}
+	inner := filepath.Join(dir, "inner", "lib", "libinner"+ext)
+	outer := filepath.Join(dir, "outer", "lib", "libouter"+ext)
+	compile(inner, "int inner(void) { return 0; }\n", shared, "-fPIC", name("libinner"+ext))
+	compile(outer, "int inner(void);\nint outer(void) { return inner(); }\n", shared, "-fPIC", name("libouter"+ext), inner)
+	compile(filepath.Join(dir, "prog", "bin", "prog"), "int outer(void);\nint main(void) { return outer(); }\n", outer)
+	return dir
+}
+
+func linkedPlan(bottles string, named bool) *InstallationPlan {
+	steps := func(tool string) []ResolvedStep {
+		return []ResolvedStep{
+			{Action: "run_command", Params: map[string]any{"command": "cp -R '" + filepath.Join(bottles, tool) + "/.' ."}},
+			{Action: "homebrew_relocate", Params: map[string]any{"formula": tool}},
+			{Action: "run_command", Params: map[string]any{"command": "mkdir -p '{install_dir}' && for d in bin lib; do test ! -d $d || cp -R $d '{install_dir}/'; done"}},
+		}
+	}
+	names := func(name string) []string {
+		if !named {
+			return nil
+		}
+		return []string{name}
+	}
+	return &InstallationPlan{
+		FormatVersion: PlanFormatVersion, Tool: "prog", Version: "1.0.0", RecipeType: "tool",
+		Platform: Platform{OS: runtime.GOOS, Arch: runtime.GOARCH},
+		Steps:    steps("prog"), RuntimeDependencies: names("outer"),
+		Dependencies: []DependencyPlan{{
+			Tool: "outer", Version: "1.0.0", RecipeType: "library",
+			Steps: steps("outer"), RuntimeDependencies: names("inner"),
+			Dependencies: []DependencyPlan{{
+				Tool: "inner", Version: "1.0.0", RecipeType: "library", Steps: steps("inner"),
+			}},
+		}},
+	}
+}
+
+// installAndStart executes plan in a home of its own with only the stand-in
+// recipe `tsuku install --plan` has, moves the tool to its place and starts it.
+func installAndStart(t *testing.T, plan *InstallationPlan) (string, error) {
+	t.Helper()
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TSUKU_HOME", home)
+	for _, d := range []string{"tools", "libs"} {
+		if err := os.MkdirAll(filepath.Join(home, d), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e, err := NewWithVersion(&recipe.Recipe{Metadata: recipe.MetadataSection{Name: plan.Tool, Type: plan.RecipeType}}, plan.Version)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer e.Cleanup()
+	e.SetToolsDir(filepath.Join(home, "tools"))
+	e.SetLibsDir(filepath.Join(home, "libs"))
+	if err := e.ExecutePlan(context.Background(), plan); err != nil {
+		t.Fatalf("ExecutePlan: %v", err)
+	}
+	toolDir := filepath.Join(home, "tools", plan.Tool+"-"+plan.Version)
+	if err := copyDir(e.installDir, toolDir); err != nil {
+		t.Fatal(err)
+	}
+	out, err := exec.Command(filepath.Join(toolDir, "bin", "prog")).CombinedOutput()
+	return string(out), err
+}

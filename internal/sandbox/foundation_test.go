@@ -917,6 +917,39 @@ func TestBuildFoundationImage_Cached(t *testing.T) {
 	}
 }
 
+// An image must not be reused for the same dependencies once their plans
+// change, for example after a version bump or with other run paths.
+func TestBuildFoundationImage_NameFollowsPlanContent(t *testing.T) {
+	t.Parallel()
+
+	mock := &mockRuntime{
+		name: "docker", rootless: true,
+		imageExistsFunc: func(ctx context.Context, name string) (bool, error) { return true, nil },
+	}
+	exec := &Executor{logger: log.NewNoop(), tsukuBinary: createTempTsukuBinary(t)}
+	name := func(plan *executor.InstallationPlan) string {
+		t.Helper()
+		got, err := exec.BuildFoundationImage(context.Background(), mock, "tsuku/sandbox-cache:debian-abc", "debian",
+			[]FlatDep{{Tool: "ggml", Version: plan.Version, Plan: plan}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+
+	base := name(&executor.InstallationPlan{Tool: "ggml", Version: "1.0.0"})
+	if again := name(&executor.InstallationPlan{Tool: "ggml", Version: "1.0.0"}); again != base {
+		t.Errorf("same plan, different image: %q != %q", again, base)
+	}
+	if other := name(&executor.InstallationPlan{Tool: "ggml", Version: "1.0.1"}); other == base {
+		t.Error("another version of the dependency reuses the image")
+	}
+	linked := &executor.InstallationPlan{Tool: "ggml", Version: "1.0.0", RuntimeDependencies: []string{"libgomp"}}
+	if other := name(linked); other == base {
+		t.Error("a plan that names a runtime dependency reuses the image made without it")
+	}
+}
+
 func TestBuildFoundationImage_NotCached(t *testing.T) {
 	t.Parallel()
 
