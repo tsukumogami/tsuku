@@ -838,6 +838,11 @@ for VERSION in $VERSIONS; do
             continue
         fi
 
+        # No stored plan here means the platform is excluded, or the check above had ended the run
+        if [[ ! -f "$GOLDEN" ]]; then
+            continue
+        fi
+
         # Generate current plan with constrained evaluation (stripping non-deterministic fields)
         # The --pin-from flag extracts constraints from the golden file (pip versions,
         # go.sum, cargo.lock, etc.) to produce deterministic output.
@@ -846,7 +851,6 @@ for VERSION in $VERSIONS; do
         # files on disk predate it and regenerated ones carry it, and both must
         # compare equal -- stripping from both sides is what makes a future
         # PlanStorageVersion bump cost no regeneration.
-        # Note: missing platforms already caught by pre-check above
         if ! make_plan "$RECIPE_PATH" "$GOLDEN" "$VERSION_NO_V" "$os" "$arch" "$family" > "$ACTUAL"; then
             # A plan that cannot be generated is not a plan that matched. Counting it as
             # neither would let a recipe whose every eval fails pass having compared nothing.

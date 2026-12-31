@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Tests for scripts/validate-golden.sh --base-recipe: which differences between a changed
-# recipe's plan and the stored one pass, and which don't.
+# Tests for scripts/validate-golden.sh, most of them with --base-recipe: which differences
+# between a changed recipe's plan and the stored one pass, and which don't.
 #
 # Hermetic: the script runs in a small stand-in checkout with a stand-in `tsuku`. A
 # "recipe" here is a JSON file with the platforms it supports and the plan it gives.
@@ -288,6 +288,15 @@ check "an added platform whose downloads can't be read fails" 1 "couldn't tell w
 echo '{"exclusions":[{"recipe":"foo","platform":{"os":"darwin","arch":"arm64"}}]}' > "$T/testdata/golden/exclusions.json"
 run "$(recipe "$LINUX" "$P")" "{\"without\":\"darwin\",\"platforms\":$BOTH,\"plan\":$P}" "$(now "$P")"
 check "an added platform on the list of excluded ones isn't tried" 0 "up to date"
+
+run "$(recipe "$BOTH" "$P")" "{\"without\":\"darwin\",\"platforms\":$BOTH,\"plan\":$P}" "$(now "$P")"
+check "an excluded platform without a stored plan isn't planned" 0 "up to date"
+run none "$(recipe "$BOTH" "$P")" "$(now "$P")"
+check "... nor compared when there is a plan for it" 0 "up to date"
+run none "$(recipe "$BOTH" "$WHOLE")" "$(now "$P")"
+check "... and the other platforms are still compared" 1 "MISMATCH"
+run none "$(recipe "$BOTH" "$P")" "$P" linux-amd64 darwin-arm64
+check "an excluded platform with a stored plan is compared" 1 "darwin-arm64.json"
 echo '{"exclusions":[]}' > "$T/testdata/golden/exclusions.json"
 
 run "$(recipe null "$P")" "$(recipe "$BOTH" "$P")" "$(now "$P")"
