@@ -111,7 +111,11 @@ func runRegistryDryRun(cachedReg *registry.CachedRegistry) {
 		// The actual update-registry run force-fetches all recipes regardless of TTL;
 		// "already fresh" here does not mean a recipe would be skipped by the real command.
 		if status.Status == "expired" {
-			fmt.Printf("  %s: would refresh (cached %s ago)\n", name, formatAgeDuration(status.Age))
+			if status.Age > 0 {
+				fmt.Printf("  %s: would refresh (cached %s ago)\n", name, formatAgeDuration(status.Age))
+			} else {
+				fmt.Printf("  %s: would refresh\n", name)
+			}
 			expiredCount++
 		} else {
 			fmt.Printf("  %s: already fresh\n", name)
