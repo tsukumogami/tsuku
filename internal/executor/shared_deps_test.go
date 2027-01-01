@@ -323,7 +323,7 @@ func TestExecutePlan_LinksDependencyOrWarnsAboutAnInstalledOne(t *testing.T) {
 		}
 		return reporter
 	}
-	const advice = "tsuku install outer --reinstall"
+	const advice = "tsuku install outer@1.0.0 --reinstall"
 
 	broken := linkedPlan(bottles, false)
 	broken.Dependencies[0].Dependencies, broken.Dependencies = nil, append(broken.Dependencies, broken.Dependencies[0].Dependencies...)

@@ -233,6 +233,6 @@ func WarnMissingRunPaths(reporter progress.Reporter, libsDir, dir, name, version
 	if _, warned := warnedRunPaths.LoadOrStore(dir, true); warned {
 		return
 	}
-	reporter.Warn("%s %s is installed without a run path to %s, so programs that use it may not start. To repair it, run: tsuku install %s --reinstall",
-		name, version, strings.Join(missing, ", "), name)
+	reporter.Warn("%s %s is installed without a run path to %s, so programs that use it may not start. To repair it, run: tsuku install %s@%s --reinstall",
+		name, version, strings.Join(missing, ", "), name, version)
 }
