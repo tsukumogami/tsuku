@@ -42,6 +42,7 @@ func ToStoragePlan(plan *InstallationPlan) *install.Plan {
 
 		RuntimeDependencies:     plan.RuntimeDependencies,
 		RuntimeOnlyDependencies: plan.RuntimeOnlyDependencies,
+		SharedDependencies:      plan.SharedDependencies,
 	}
 }
 
@@ -79,6 +80,7 @@ func FromStoragePlan(plan *install.Plan) *InstallationPlan {
 
 		RuntimeDependencies:     plan.RuntimeDependencies,
 		RuntimeOnlyDependencies: plan.RuntimeOnlyDependencies,
+		SharedDependencies:      plan.SharedDependencies,
 	}
 }
 
@@ -140,6 +142,7 @@ func depsToStorage(deps []DependencyPlan) []install.PlanDependency {
 
 			RuntimeDependencies:     d.RuntimeDependencies,
 			RuntimeOnlyDependencies: d.RuntimeOnlyDependencies,
+			SharedDependencies:      d.SharedDependencies,
 		}
 	}
 	return out
@@ -161,6 +164,7 @@ func depsFromStorage(deps []install.PlanDependency) []DependencyPlan {
 
 			RuntimeDependencies:     d.RuntimeDependencies,
 			RuntimeOnlyDependencies: d.RuntimeOnlyDependencies,
+			SharedDependencies:      d.SharedDependencies,
 		}
 	}
 	return out

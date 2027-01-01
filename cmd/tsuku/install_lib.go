@@ -3,7 +3,10 @@ package main
 import (
 	"context"
 	"fmt"
+	"maps"
+	"path/filepath"
 	"runtime"
+	"slices"
 
 	"github.com/tsukumogami/tsuku/internal/actions"
 	"github.com/tsukumogami/tsuku/internal/config"
@@ -15,6 +18,16 @@ import (
 	"github.com/tsukumogami/tsuku/internal/validate"
 	"github.com/tsukumogami/tsuku/internal/verify"
 )
+
+// warnMissingRunPaths checks the run paths of an installed library that stays
+// as it is.
+func warnMissingRunPaths(reporter progress.Reporter, mgr *install.Manager, r *recipe.Recipe, version string) {
+	target := hostTarget()
+	deps := actions.ResolveDependenciesForTarget(r, target.OS(), target)
+	dir := mgr.LibDir(r.Metadata.Name, version)
+	executor.WarnMissingRunPaths(reporter, filepath.Dir(dir), dir, r.Metadata.Name, version,
+		r.Metadata.RuntimeDependencies, slices.Sorted(maps.Keys(deps.InstallTime)))
+}
 
 // installLibrary handles installation of library recipes
 // Libraries are installed to $TSUKU_HOME/libs/{name}-{version}/ and track used_by
@@ -39,6 +52,7 @@ func installLibrary(ctx context.Context, libName, reqVersion string, reinstall b
 	existingVersion := mgr.GetInstalledLibraryVersion(libName)
 	if existingVersion != "" && reqVersion == "" && !reinstall {
 		reporter.Status(fmt.Sprintf("Library %s@%s already installed, reusing", libName, existingVersion))
+		warnMissingRunPaths(reporter, mgr, r, existingVersion)
 		return nil
 	}
 
@@ -49,7 +63,7 @@ func installLibrary(ctx context.Context, libName, reqVersion string, reinstall b
 		// Create a visited map for dependency resolution
 		visited := make(map[string]bool)
 
-		for _, dep := range r.Metadata.Dependencies {
+		for _, dep := range linkOrder(r.Metadata.Dependencies, loadRecipe) {
 			reporter.Status(fmt.Sprintf("Resolving dependency '%s'...", dep))
 			// Install dependency (not explicit, parent is current library)
 			if err := installWithDependencies(ctx, installArgs{

@@ -90,6 +90,9 @@ type Plan struct {
 	// tools that its steps aren't built against. Most plans carry neither.
 	RuntimeDependencies     []string `json:"runtime_dependencies,omitempty"`
 	RuntimeOnlyDependencies []string `json:"runtime_only_dependencies,omitempty"`
+
+	// SharedDependencies: see executor.DependencyPlan.SharedDependencies.
+	SharedDependencies map[string]string `json:"shared_dependencies,omitempty"`
 }
 
 // PlanPlatform identifies the target platform for a plan.
@@ -129,6 +132,9 @@ type PlanDependency struct {
 
 	RuntimeDependencies     []string `json:"runtime_dependencies,omitempty"`
 	RuntimeOnlyDependencies []string `json:"runtime_only_dependencies,omitempty"`
+
+	// SharedDependencies: see executor.DependencyPlan.SharedDependencies.
+	SharedDependencies map[string]string `json:"shared_dependencies,omitempty"`
 }
 
 // PlanVerify captures verification information from the recipe. Mirrors

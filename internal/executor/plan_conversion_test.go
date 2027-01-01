@@ -69,6 +69,7 @@ func fullyPopulatedPlan() *InstallationPlan {
 
 				RuntimeDependencies:     []string{"ca-certificates"},
 				RuntimeOnlyDependencies: []string{"ca-certificates"},
+				SharedDependencies:      map[string]string{"zlib": "1.3.1"},
 				Steps: []ResolvedStep{
 					{
 						Action:        "extract",
@@ -118,6 +119,7 @@ func fullyPopulatedPlan() *InstallationPlan {
 
 		RuntimeDependencies:     []string{"openssl"},
 		RuntimeOnlyDependencies: []string{"openssl"},
+		SharedDependencies:      map[string]string{"zlib": "1.3.1"},
 	}
 }
 

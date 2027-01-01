@@ -543,6 +543,12 @@ func (e *Executor) ExecutePlan(ctx context.Context, plan *InstallationPlan) erro
 		resolvedDeps.RuntimeDependencies = plan.RuntimeDependencies
 	}
 
+	shared, err := e.sharedLibraries(plan.Tool, plan.SharedDependencies)
+	if err != nil {
+		return err
+	}
+	resolvedDeps.SharedLibraries = shared
+
 	// Create execution context from plan
 	execCtx := &actions.ExecutionContext{
 		Context:                 ctx,
@@ -798,17 +804,11 @@ func countDependencySteps(deps []DependencyPlan) int {
 	return count
 }
 
-// installDependencies installs all dependencies in depth-first order.
+// installDependencies installs all dependencies in the order of InstallOrder.
 // Each dependency is installed in its own work directory and copied to the final location.
 func (e *Executor) installDependencies(ctx context.Context, deps []DependencyPlan, platform Platform) error {
-	for _, dep := range deps {
-		// First install nested dependencies (depth-first)
-		if err := e.installDependencies(ctx, dep.Dependencies, platform); err != nil {
-			return err
-		}
-
-		// Then install this dependency
-		if err := e.installSingleDependency(ctx, &dep, platform); err != nil {
+	for _, dep := range InstallOrder(deps) {
+		if err := e.installSingleDependency(ctx, dep, platform); err != nil {
 			e.getReporter().Log("❌ %s@%s", dep.Tool, dep.Version)
 			return fmt.Errorf("failed to install dependency %s: %w", dep.Tool, err)
 		}
@@ -840,9 +840,16 @@ func (e *Executor) installSingleDependency(ctx context.Context, dep *DependencyP
 			if _, err := os.Stat(binDir); err == nil {
 				e.execPaths = append(e.execPaths, binDir)
 			}
+		} else {
+			e.warnMissingRunPaths(dep, finalDir)
 		}
 
 		return nil
+	}
+
+	shared, err := e.sharedLibraries(dep.Tool, dep.SharedDependencies)
+	if err != nil {
+		return err
 	}
 
 	e.getReporter().Status(fmt.Sprintf("Installing %s@%s", dep.Tool, dep.Version))
@@ -881,6 +888,7 @@ func (e *Executor) installSingleDependency(ctx context.Context, dep *DependencyP
 	// constraints from recipe parsing (e.g., "latest")
 	depResolvedDeps := buildResolvedDepsFromPlan(dep.Dependencies, dep.RuntimeOnlyDependencies...)
 	depResolvedDeps.RuntimeDependencies = dep.RuntimeDependencies
+	depResolvedDeps.SharedLibraries = shared
 
 	// Create execution context for this dependency.
 	//

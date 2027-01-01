@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -450,6 +451,7 @@ func TestFlattenDependencies_PreservesVerifyRecipeTypeAndRuntimeDeps(t *testing.
 				// Without the names, the image's rust isn't linked to gcc-libs.
 				RuntimeDependencies:     []string{"gcc-libs"},
 				RuntimeOnlyDependencies: []string{"gcc-libs"},
+				SharedDependencies:      map[string]string{"zlib": "1.3.1"},
 			},
 		},
 	}
@@ -470,6 +472,27 @@ func TestFlattenDependencies_PreservesVerifyRecipeTypeAndRuntimeDeps(t *testing.
 	}
 	if got := result[0].Plan.RuntimeOnlyDependencies; len(got) != 1 || got[0] != "gcc-libs" {
 		t.Errorf("RuntimeOnlyDependencies = %v, want [gcc-libs]", got)
+	}
+	if got := result[0].Plan.SharedDependencies; got["zlib"] != "1.3.1" {
+		t.Errorf("SharedDependencies = %v, want zlib 1.3.1", got)
+	}
+}
+
+// The image installs one dependency after the other, so a library has to come
+// after those it is linked to at run time, as in an ordinary install.
+func TestFlattenDependencies_RuntimeLibrariesFirst(t *testing.T) {
+	t.Parallel()
+	lib := func(name string, runtimeDeps ...string) executor.DependencyPlan {
+		return executor.DependencyPlan{Tool: name, Version: "1.0.0", RecipeType: "library", RuntimeDependencies: runtimeDeps}
+	}
+	var got []string
+	for _, dep := range FlattenDependencies(&executor.InstallationPlan{
+		Dependencies: []executor.DependencyPlan{lib("libpng"), lib("gettext"), lib("freetype", "libpng")},
+	}) {
+		got = append(got, dep.Tool)
+	}
+	if want := []string{"libpng", "freetype", "gettext"}; !slices.Equal(got, want) {
+		t.Errorf("order = %v, want %v", got, want)
 	}
 }
 

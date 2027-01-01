@@ -305,7 +305,7 @@ Recipe Build Output
 
 The plan's `Dependencies` field is a tree of `DependencyPlan` entries. The extraction process:
 
-1. **DFS traversal**: Walk the tree depth-first (leaves first), collecting all dependencies
+1. **DFS traversal**: Walk the tree depth-first (leaves first), collecting all dependencies. Libraries that another one is linked to come before it, in the same order the executor uses (`executor.InstallOrder`)
 2. **Deduplication**: If the same tool appears multiple times (shared transitive dep), keep the first occurrence
 3. **Sibling sort**: Within the same depth level, sort siblings alphabetically for determinism
 4. **Convert**: Each `DependencyPlan` becomes a standalone `InstallationPlan` JSON, preserving its nested `Dependencies` subtree intact. Each plan file is complete and valid -- tsuku can install it independently. The executor's skip logic deduplicates at runtime by checking whether each tool directory already exists from a previous layer
