@@ -101,6 +101,40 @@ func TestGetOrGeneratePlanWith_CacheHit(t *testing.T) {
 	}
 }
 
+// Only a reinstall that uses the stored plan says so.
+func TestGetOrGeneratePlanWith_ReinstallNamesTheStoredPlan(t *testing.T) {
+	stored := &install.Plan{
+		StorageVersion: install.PlanStorageVersion,
+		FormatVersion:  executor.PlanFormatVersion,
+		Tool:           "gh",
+		Version:        "2.40.0",
+		Platform:       install.PlanPlatform{OS: "linux", Arch: "amd64"},
+	}
+	for name, tc := range map[string]struct {
+		reinstall, fresh bool
+		stored           *install.Plan
+		want             int
+	}{
+		"reinstall from the stored plan": {reinstall: true, stored: stored, want: 1},
+		"reinstall with a new plan":      {reinstall: true, fresh: true, stored: stored},
+		"reinstall without a plan":       {reinstall: true},
+		"install from the stored plan":   {stored: stored},
+	} {
+		t.Run(name, func(t *testing.T) {
+			reporter := &countingReporter{}
+			cfg := planRetrievalConfig{Tool: "gh", OS: "linux", Arch: "amd64", Reinstall: tc.reinstall, Fresh: tc.fresh}
+			_, err := getOrGeneratePlanWith(context.Background(), &mockVersionResolver{version: "2.40.0"},
+				&mockPlanGenerator{plan: &executor.InstallationPlan{}}, &mockPlanCacheReader{plan: tc.stored}, cfg, reporter)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(reporter.Logs) != tc.want {
+				t.Errorf("logs = %q, want %d line(s)", reporter.Logs, tc.want)
+			}
+		})
+	}
+}
+
 // Ctrl-C isn't taken for an install with nothing to do.
 func TestGetOrGeneratePlanWith_CanceledIsNotNothingToInstall(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
