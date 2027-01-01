@@ -117,6 +117,9 @@ type PlanConfig struct {
 	// but the plan. Golden files are made without it (`--no-runtime-deps`). Needs
 	// RecipeLoader.
 	IncludeRuntimeDeps bool
+	// OmitSharedDeps leaves out DependencyPlan.SharedDependencies. Set it only
+	// for a plan that is compared with a golden file, which has none.
+	OmitSharedDeps bool
 	// KeyCacheDir is where the PGP keys for signature checks are cached. If
 	// empty, the executor's own directory is used (see SetKeyCacheDir), and
 	// without either a key is fetched anew for each check.
@@ -386,6 +389,11 @@ func (e *Executor) GeneratePlan(ctx context.Context, cfg PlanConfig) (*Installat
 		deps, err := generateDependencyPlans(ctx, e.recipe, cfg, processed)
 		if err != nil {
 			return nil, fmt.Errorf("failed to generate dependency plans: %w", err)
+		}
+		if !cfg.OmitSharedDeps {
+			if err := nameSharedDependencies(ctx, e.recipe.Metadata.Name, deps, cfg); err != nil {
+				return nil, fmt.Errorf("failed to generate dependency plans: %w", err)
+			}
 		}
 		dependencies = deps
 		runtimeDependencies = runtimeDepsForPlan(ctx, e.recipe, cfg)

@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strings"
 	"time"
 
@@ -24,9 +24,10 @@ type FlatDep struct {
 }
 
 // FlattenDependencies extracts and flattens the dependency tree from a plan.
-// Returns dependencies in topological order (leaves first, alphabetical
-// tiebreaking within siblings). Each plan preserves its dependency subtree
-// intact -- deduplication happens at runtime via the executor's skip logic.
+// Returns dependencies in the order the executor installs them (leaves first,
+// alphabetical tiebreaking within siblings). Each plan preserves its
+// dependency subtree intact -- deduplication happens at runtime via the
+// executor's skip logic.
 // Strips non-deterministic fields (GeneratedAt) from plans.
 // The parent plan's Platform is propagated to each dependency plan so that
 // plan validation inside the foundation Docker build succeeds.
@@ -39,46 +40,33 @@ func FlattenDependencies(plan *executor.InstallationPlan) []FlatDep {
 	seen := make(map[string]bool)
 	var result []FlatDep
 
-	flattenDFS(plan.Dependencies, plan.Platform, seen, &result)
-
-	return result
-}
-
-// flattenDFS walks the dependency tree depth-first, emitting leaves before
-// parents. Siblings at the same level are sorted alphabetically by tool name.
-// Deduplicates by tool+version key; first occurrence wins.
-// The platform parameter is propagated from the parent plan to each generated
-// InstallationPlan so that plan validation succeeds in the build container.
-func flattenDFS(deps []executor.DependencyPlan, platform executor.Platform, seen map[string]bool, result *[]FlatDep) {
-	// Sort siblings alphabetically by tool name
-	sorted := make([]executor.DependencyPlan, len(deps))
-	copy(sorted, deps)
-	sort.Slice(sorted, func(i, j int) bool {
-		return sorted[i].Tool < sorted[j].Tool
-	})
-
-	for _, dep := range sorted {
-		// Recurse into children first (leaves before parents)
-		if len(dep.Dependencies) > 0 {
-			flattenDFS(dep.Dependencies, platform, seen, result)
-		}
-
-		// Deduplicate by tool+version
+	for _, dep := range executor.InstallOrder(sortedByTool(plan.Dependencies)) {
+		// Deduplicate by tool+version; the first occurrence wins
 		key := dep.Tool + "+" + dep.Version
 		if seen[key] {
 			continue
 		}
 		seen[key] = true
-
-		// Convert DependencyPlan to standalone InstallationPlan
-		plan := dependencyToPlan(&dep, platform)
-
-		*result = append(*result, FlatDep{
+		result = append(result, FlatDep{
 			Tool:    dep.Tool,
 			Version: dep.Version,
-			Plan:    plan,
+			Plan:    dependencyToPlan(dep, plan.Platform),
 		})
 	}
+
+	return result
+}
+
+// sortedByTool returns a copy of the tree with siblings sorted by tool name.
+func sortedByTool(deps []executor.DependencyPlan) []executor.DependencyPlan {
+	sorted := slices.Clone(deps)
+	slices.SortStableFunc(sorted, func(a, b executor.DependencyPlan) int {
+		return strings.Compare(a.Tool, b.Tool)
+	})
+	for i := range sorted {
+		sorted[i].Dependencies = sortedByTool(sorted[i].Dependencies)
+	}
+	return sorted
 }
 
 // dependencyToPlan converts a DependencyPlan to a standalone InstallationPlan.
@@ -108,6 +96,7 @@ func dependencyToPlan(dep *executor.DependencyPlan, platform executor.Platform) 
 
 		RuntimeDependencies:     dep.RuntimeDependencies,
 		RuntimeOnlyDependencies: dep.RuntimeOnlyDependencies,
+		SharedDependencies:      dep.SharedDependencies,
 	}
 }
 

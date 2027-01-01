@@ -98,6 +98,11 @@ type InstallationPlan struct {
 	// install doesn't show them to a source build either. Set only when the
 	// plan was made with PlanConfig.IncludeRuntimeDeps.
 	RuntimeOnlyDependencies []string `json:"runtime_only_dependencies,omitempty"`
+
+	// SharedDependencies is DependencyPlan.SharedDependencies for a plan that
+	// was cut out of a larger one, as the sandbox does. A plan holds all its
+	// own dependencies, so a generated one never has this.
+	SharedDependencies map[string]string `json:"shared_dependencies,omitempty"`
 }
 
 // DependencyPlan represents a nested installation plan for a dependency.
@@ -120,6 +125,13 @@ type DependencyPlan struct {
 	RuntimeDependencies []string `json:"runtime_dependencies,omitempty"`
 	// See InstallationPlan.RuntimeOnlyDependencies
 	RuntimeOnlyDependencies []string `json:"runtime_only_dependencies,omitempty"`
+	// SharedDependencies holds the install-time dependencies, own and
+	// inherited, that aren't below this entry because another one needed them
+	// first: name to version. They are installed before this one, and a
+	// library gets run paths to the libraries among them. A source build's
+	// flags don't take them into account. Left out with
+	// PlanConfig.OmitSharedDeps, as in golden files.
+	SharedDependencies map[string]string `json:"shared_dependencies,omitempty"`
 }
 
 // PlanVerify captures verification information from the recipe.

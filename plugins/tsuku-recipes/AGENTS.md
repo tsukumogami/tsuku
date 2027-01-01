@@ -99,7 +99,8 @@ done
 
 The plan includes the tool's `runtime_dependencies`, unless you pass
 `--no-runtime-deps`, as the golden files need. Those of a library are only
-named: the library is linked to the ones that are there.
+named: the library is linked to the ones that are there. Those that are in the
+plan too are installed before it.
 
 The tsuku-recipe-test skill (skills/recipe-test/SKILL.md) is where to go once
 the recipe exists and you need to prove it installs, or find out why it doesn't:

@@ -66,6 +66,11 @@ type ResolvedDeps struct {
 	// read this field rather than Runtime, which mixes in action-implicit
 	// and step-level entries.
 	RuntimeDependencies []string
+
+	// SharedLibraries holds the installed libraries that a library needs at
+	// install time but that sit elsewhere in the plan: name to version. Only
+	// the run paths of a macOS library read it; a source build doesn't.
+	SharedLibraries map[string]string
 }
 
 // ResolveDependencies collects dependencies from a recipe by examining

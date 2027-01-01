@@ -195,6 +195,10 @@ func getOrGeneratePlanWith(
 			execPlan := executor.FromStoragePlan(cachedPlan)
 			if execPlan != nil {
 				if err := executor.ValidateCachedPlan(execPlan, cacheKey); err == nil {
+					// An older tsuku stored the plan without them.
+					if err := executor.NameSharedDependencies(ctx, execPlan, cfg.RecipeLoader, cfg.RequireEmbedded); err != nil && targetOS == "darwin" {
+						reporter.Warn("a library that %s needs may lack a run path to another one: %v", cfg.Tool, err)
+					}
 					reporter.Status(fmt.Sprintf("Using cached plan for %s@%s", cfg.Tool, resolvedVersion))
 					return execPlan, nil
 				}
@@ -588,7 +592,7 @@ func installWithDependencies(ctx context.Context, args installArgs, visited map[
 	if len(r.Metadata.Dependencies) > 0 {
 		reporter.Status(fmt.Sprintf("Checking dependencies for %s...", toolName))
 
-		for _, dep := range r.Metadata.Dependencies {
+		for _, dep := range linkOrder(r.Metadata.Dependencies, loadRecipe) {
 			reporter.Status(fmt.Sprintf("Resolving dependency '%s'...", dep))
 			// Install dependency (not explicit, parent is current tool).
 			// Dependencies don't have version constraints and are tracked
@@ -631,7 +635,7 @@ func installWithDependencies(ctx context.Context, args installArgs, visited map[
 	if len(r.Metadata.RuntimeDependencies) > 0 {
 		reporter.Status(fmt.Sprintf("Checking runtime dependencies for %s...", toolName))
 
-		for _, dep := range r.Metadata.RuntimeDependencies {
+		for _, dep := range linkOrder(r.Metadata.RuntimeDependencies, loadRecipe) {
 			reporter.Status(fmt.Sprintf("Resolving runtime dependency '%s'...", dep))
 			// Skip deps that don't apply to the current platform (e.g. a
 			// darwin-only dep declared by a cross-platform recipe). The skip

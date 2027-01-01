@@ -271,6 +271,16 @@ one that `tsuku plan export` writes after an ordinary install, one from an older
 `tsuku eval`, and one made with `--no-runtime-deps`. Make it anew with
 `tsuku eval <tool>`: the plan then holds them.
 
+## A Library Without a Run Path
+
+`<library> is installed without a run path to <other>` during an install means that
+an older tsuku left that library unable to find another one it needs. tsuku doesn't
+change a library that is already installed. Run the command that the warning
+gives, `tsuku install <library>@<version> --reinstall`. Keep the version: without it
+tsuku may install a newer one beside it, and the installed tools go on using the old
+one. Reinstalling the tool that uses the library doesn't repair it, and a version that
+can't be downloaded any more can't be repaired this way.
+
 ## Shell Integration
 
 tsuku needs two directories on your PATH: `$TSUKU_HOME/bin` (wrapper scripts) and `$TSUKU_HOME/tools/current` (active tool symlinks). The `shellenv` command sets this up.

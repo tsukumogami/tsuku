@@ -298,6 +298,7 @@ func runEval(cmd *cobra.Command, args []string) {
 		PinnedVersion:      pinnedVersion,
 		RequireEmbedded:    evalRequireEmbedded,
 		IncludeRuntimeDeps: !evalNoRuntimeDeps,
+		OmitSharedDeps:     evalNoRuntimeDeps, // golden files have none
 		OnWarning: func(action, message string) {
 			// Output warnings to stderr so they don't mix with JSON
 			fmt.Fprintf(os.Stderr, "Warning: %s\n", message)

@@ -68,7 +68,7 @@ When `tsuku install curl --sandbox` runs:
 5. The sandbox executor writes the plan to a workspace directory
 6. A container is created with the tsuku binary mounted
 7. Inside the container, `tsuku install --plan /workspace/plan.json` executes the plan
-8. The executor installs dependencies depth-first, then executes the main tool's steps
+8. The executor installs dependencies depth-first, with the libraries that another one is linked to before it, then executes the main tool's steps
 
 ### Dependency Resolution Behaviors
 

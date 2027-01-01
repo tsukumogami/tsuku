@@ -1414,10 +1414,30 @@ func (a *HomebrewRelocateAction) isMachOBinary(path string) bool {
 		bytes.Equal(magic, []byte{0xbe, 0xba, 0xfe, 0xca}) // Fat little-endian
 }
 
+// installTimeChainEntries returns a library's install-time dependencies, those
+// below its own plan entry and those that sit elsewhere in the plan, sorted by
+// name so that the run paths have the same order in every install.
+func installTimeChainEntries(deps ResolvedDeps) []chainEntry {
+	entries := make([]chainEntry, 0, len(deps.InstallTime)+len(deps.SharedLibraries))
+	for name, version := range deps.InstallTime {
+		entries = append(entries, chainEntry{name: name, version: version})
+	}
+	for name, version := range deps.SharedLibraries {
+		if _, ok := deps.InstallTime[name]; !ok {
+			entries = append(entries, chainEntry{name: name, version: version})
+		}
+	}
+	sort.Slice(entries, func(i, j int) bool {
+		return entries[i].name < entries[j].name
+	})
+	return entries
+}
+
 // fixLibraryInstallTimeChain is the install-time chain for Type == "library"
 // recipes. It walks ctx.Dependencies.InstallTime (populated from the legacy
-// metadata.dependencies field) and adds one @loader_path-relative RPATH
-// entry per declared dep to each .dylib in the library's lib/ directory.
+// metadata.dependencies field) and SharedLibraries, and adds one
+// @loader_path-relative RPATH entry per dep to each .dylib in the library's
+// lib/ directory.
 //
 // Path form: relative to the dylib's directory (loaderDir), computed by
 // computeChainRpaths, the same machinery as fixDylibRpathChain: the loader
@@ -1470,17 +1490,7 @@ func (a *HomebrewRelocateAction) fixLibraryInstallTimeChain(ctx *ExecutionContex
 		return nil
 	}
 
-	// Build chain entries from InstallTime, sorted by name for deterministic
-	// RPATH ordering. (Map iteration in Go is non-deterministic; without the
-	// sort, the emitted RPATHs would shuffle across runs and golden-fixture
-	// diffs would be noisy.)
-	entries := make([]chainEntry, 0, len(ctx.Dependencies.InstallTime))
-	for depName, depVersion := range ctx.Dependencies.InstallTime {
-		entries = append(entries, chainEntry{name: depName, version: depVersion})
-	}
-	sort.Slice(entries, func(i, j int) bool {
-		return entries[i].name < entries[j].name
-	})
+	entries := installTimeChainEntries(ctx.Dependencies)
 
 	if len(entries) == 0 {
 		// No dependencies, nothing to add

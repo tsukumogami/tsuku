@@ -47,9 +47,11 @@ The `-` tells tsuku to read the plan from stdin.
 
 The plan also holds the tools the program needs when it runs, such as `openjdk` for `maven`. `tsuku install --plan` installs them and puts them on the program's PATH, as an ordinary install does.
 
-A library's runtime dependencies are only named, not installed. The library is linked to the ones that are there.
+A library's runtime dependencies are only named, not installed. The library is linked to the ones that are there. Those that the plan holds for another reason are installed before it.
 
-Use `--no-runtime-deps` to leave runtime dependencies out. Golden files are made that way, so pass it when you compare a plan with one.
+Each dependency is in the plan once, below the first entry that needs it. A later entry that needs it too names it and its version in `shared_dependencies`. If one of those is neither in the plan nor installed, the install stops with an error.
+
+Use `--no-runtime-deps` to leave runtime dependencies and `shared_dependencies` out. Golden files are made that way, so pass it when you compare a plan with one.
 
 ### Tool Name Validation
 
